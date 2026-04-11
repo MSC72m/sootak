@@ -1,0 +1,99 @@
+# Phase 2 Plan - Transcription Pipeline MVP
+
+This plan follows `docs/implementation-phases.md` and `docs/final-spec.md` for Phase 2.
+
+## Scope
+
+Implement only Phase 2 foundations in small increments:
+
+1. `POST /v1/transcriptions` ingestion endpoint.
+2. Prepare queue message contract and enqueue path.
+3. `q.transcription.prepare` worker baseline behavior.
+4. Polling endpoints for status, partial, and final result.
+5. `q.transcription.chunk` baseline contract and worker scaffold.
+
+Out of scope for this pass:
+
+- Full ASR integration.
+- Full chunk planner/export implementation.
+- Client adapters (Bale/Telegram/Rubika).
+- AI feature execution.
+
+## Step Breakdown
+
+## Step 1 - Ingestion contract and persistence
+
+Problem:
+- Need deterministic `POST /v1/transcriptions` with idempotency and object storage upload.
+
+Tasks:
+- Validate multipart input and `source_channel`.
+- Upload raw audio to S3 key layout.
+- Persist transcription row with `queued` status.
+- Return 202 response with canonical poll URLs.
+
+Acceptance:
+- Endpoint returns API shape from `docs/api-contracts-v1.md`.
+
+Status: in progress
+
+## Step 2 - Prepare queue contract and publisher
+
+Problem:
+- Need stable internal `transcription.prepare.v1` payload and queue handoff.
+
+Tasks:
+- Define typed envelope and payload model.
+- Publish to `q.transcription.prepare`.
+- Use deterministic idempotency key.
+
+Acceptance:
+- Message structure matches `docs/internal-schemas-v1.md`.
+
+Status: in progress
+
+## Step 3 - Prepare worker baseline
+
+Problem:
+- Need a minimal worker behavior to move jobs from `queued` to `processing` and record events.
+
+Tasks:
+- Add Taskiq worker entrypoint.
+- Consume `transcription.prepare.v1` payload.
+- Mark transcription status `processing`.
+- Persist event log entry for observability.
+
+Acceptance:
+- Jobs transition to `processing` when prepare task runs.
+
+Status: pending
+
+## Step 4 - Polling endpoints baseline
+
+Problem:
+- Need stable polling contract before chunk/ASR depth.
+
+Tasks:
+- Implement status endpoint with progress fields.
+- Implement partial endpoint with `since_revision` and `204` behavior.
+- Implement result endpoint with `409` when not ready.
+
+Acceptance:
+- Endpoints match `docs/api-contracts-v1.md` behavior.
+
+Status: in progress
+
+## Step 5 - Chunk worker scaffold
+
+Problem:
+- Need early worker boundary for later chunking/ASR integration.
+
+Tasks:
+- Define `transcription.chunk.v1` message model.
+- Add `q.transcription.chunk` task handler scaffold.
+- Persist placeholder chunk progress updates safely.
+
+Acceptance:
+- Typed contract and runnable scaffold exist without implementing full ASR path.
+
+Status: pending

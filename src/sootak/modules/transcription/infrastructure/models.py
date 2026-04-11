@@ -1,0 +1,92 @@
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from sootak.platform.db.base import Base
+
+
+class UserModel(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    preferred_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    output_style: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class TranscriptionModel(Base):
+    __tablename__ = "transcriptions"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('queued','processing','partial_available','completed','failed','canceled')",
+            name="ck_transcriptions_status",
+        ),
+        Index("ix_transcriptions_user_created", "user_id", "created_at"),
+        Index("ix_transcriptions_status_created", "status", "created_at"),
+        Index("ix_transcriptions_updated", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    source_channel: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32), default="queued")
+    audio_object_key: Mapped[str] = mapped_column(Text())
+    chunk_total: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_done: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_failed: Mapped[int] = mapped_column(Integer, default=0)
+    assembled_until_chunk: Mapped[int] = mapped_column(Integer, default=-1)
+    partial_revision: Mapped[int] = mapped_column(Integer, default=0)
+    partial_text: Mapped[str] = mapped_column(Text(), default="")
+    raw_complete_text: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IdempotencyRecordModel(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (Index("ix_idempotency_scope_key", "scope", "scope_key", unique=True),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(32))
+    scope_key: Mapped[str] = mapped_column(String(255))
+    result_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TranscriptionEventModel(Base):
+    __tablename__ = "transcription_events"
+    __table_args__ = (
+        Index("ix_transcription_events_tid_created", "transcription_id", "created_at"),
+        Index("ix_transcription_events_type_created", "event_type", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(100))
+    event_version: Mapped[int] = mapped_column(Integer, default=1)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON)
+    trace_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
