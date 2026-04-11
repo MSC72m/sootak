@@ -35,7 +35,7 @@ Tasks:
 Acceptance:
 - Endpoint returns API shape from `docs/api-contracts-v1.md`.
 
-Status: in progress
+Status: completed
 
 ## Step 2 - Prepare queue contract and publisher
 
@@ -50,7 +50,7 @@ Tasks:
 Acceptance:
 - Message structure matches `docs/internal-schemas-v1.md`.
 
-Status: in progress
+Status: completed
 
 ## Step 3 - Prepare worker baseline
 
@@ -66,7 +66,7 @@ Tasks:
 Acceptance:
 - Jobs transition to `processing` when prepare task runs.
 
-Status: pending
+Status: in progress
 
 ## Step 4 - Polling endpoints baseline
 
@@ -81,7 +81,7 @@ Tasks:
 Acceptance:
 - Endpoints match `docs/api-contracts-v1.md` behavior.
 
-Status: in progress
+Status: completed
 
 ## Step 5 - Chunk worker scaffold
 
@@ -96,4 +96,4 @@ Tasks:
 Acceptance:
 - Typed contract and runnable scaffold exist without implementing full ASR path.
 
-Status: pending
+Status: in progress

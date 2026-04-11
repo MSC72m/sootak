@@ -73,6 +73,15 @@ class TranscriptionRepository(Protocol):
         payload: dict[str, object],
     ) -> Transcription | None: ...
 
+    async def append_event(
+        self,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        event_type: str,
+        payload: dict[str, object],
+    ) -> None: ...
+
 
 class QueuePublisherPort(Protocol):
     async def publish_prepare(

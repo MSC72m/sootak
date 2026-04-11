@@ -74,6 +74,17 @@ class TranscriptionService:
             trace_id=trace_id,
         )
 
+        await self._repository.append_event(
+            transcription_id=transcription_id,
+            trace_id=trace_id,
+            event_type="job.created.v1",
+            payload={
+                "source_channel": source_channel,
+                "has_language_hint": language_hint is not None,
+                "audio_object_key": audio_object_key,
+            },
+        )
+
         return CreateTranscriptionResponse(
             transcription_id=entity.id,
             status=entity.status,

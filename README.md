@@ -1,33 +1,36 @@
 ## Sootak Voice Processing
 
-FastAPI ingest API + Celery worker pipeline for voice messages.
+FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 
 ### Architecture
 
-- API ingests file upload.
-- API uploads raw audio to S3-compatible storage.
-- API enqueues an event-driven Celery chain.
-- Workers download from S3, normalize with ffmpeg, transcribe with Whisper, then store result JSON back to S3.
+- API ingests file upload and persists a transcription job.
+- API uploads raw audio to S3-compatible storage (MinIO in local dev).
+- API enqueues `transcription.prepare.v1` for async processing.
+- Worker consumes queue tasks and updates job state/events.
 
 ### Services
 
-- `rabbitmq`: Celery broker.
+- `postgres`: source of truth for jobs/events.
+- `rabbitmq`: Taskiq broker.
 - `minio`: local S3-compatible object storage.
 - `app`: FastAPI service.
-- `worker`: Celery worker for transcription queue.
+- `worker`: Taskiq worker for transcription queues.
 
 ### Environment Variables
 
-- `CELERY_BROKER_URL` (default `amqp://admin:admin@rabbitmq:5672//`)
-- `CELERY_RESULT_BACKEND` (default `rpc://`)
-- `CELERY_TASK_QUEUE_TRANSCRIPTION` (default `transcription`)
+- `POSTGRES_DSN` (default `postgresql+asyncpg://postgres:postgres@localhost:5432/sootak`)
+- `RABBITMQ_URL` (default `amqp://admin:admin@localhost:5672/`)
+- `QUEUE_NAME_PREPARE` (default `q.transcription.prepare`)
+- `QUEUE_NAME_CHUNK` (default `q.transcription.chunk`)
 - `S3_BUCKET_NAME` (default `voice-messages`)
 - `S3_REGION` (default `us-east-1`)
 - `S3_ACCESS_KEY_ID` (default `minioadmin`)
 - `S3_SECRET_ACCESS_KEY` (default `minioadmin`)
 - `S3_ENDPOINT_URL` (default `http://minio:9000`)
 - `S3_ADDRESSING_STYLE` (default `path`)
-- `WHISPER_MODEL_NAME` (default `base`)
+- `CHUNK_MIN_SEC`, `CHUNK_TARGET_SEC`, `CHUNK_MAX_SEC`
+- `CHUNK_SEARCH_RADIUS_SEC`, `CHUNK_SILENCE_NOISE_DB`, `CHUNK_SILENCE_MIN_DURATION_SEC`
 - `RUNFLARE_APT_MIRROR` (optional build arg for apt mirror override)
 - `RABBITMQ_IMAGE`, `MINIO_IMAGE`, `MINIO_MC_IMAGE` (optional image mirror overrides)
 
@@ -39,8 +42,10 @@ docker compose up --build
 
 ### API
 
-- `POST /v1/messages/ingest` with multipart `file` to upload + enqueue.
-- `GET /v1/tasks/{task_id}` to check Celery task state and result.
+- `POST /v1/transcriptions` with multipart `file` and `source_channel` to create job.
+- `GET /v1/transcriptions/{transcription_id}` for status/progress.
+- `GET /v1/transcriptions/{transcription_id}/partial` for progressive transcript revisions.
+- `GET /v1/transcriptions/{transcription_id}/result` for final raw transcript.
 - `GET /health` for health check.
 
 ### Notes About Mirrors

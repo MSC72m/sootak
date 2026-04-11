@@ -101,6 +101,26 @@ class SqlAlchemyTranscriptionRepository:
         await self._session.refresh(row)
         return _to_entity(row)
 
+    async def append_event(
+        self,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        event_type: str,
+        payload: dict[str, object],
+    ) -> None:
+        self._session.add(
+            TranscriptionEventModel(
+                id=new_id("evt"),
+                transcription_id=transcription_id,
+                event_type=event_type,
+                event_version=1,
+                payload=payload,
+                trace_id=trace_id,
+            )
+        )
+        await self._session.commit()
+
 
 def _to_entity(row: TranscriptionModel) -> Transcription:
     return Transcription(
