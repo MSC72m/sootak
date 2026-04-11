@@ -66,7 +66,7 @@ Tasks:
 Acceptance:
 - Jobs transition to `processing` when prepare task runs.
 
-Status: completed (baseline with deterministic mock chunk dispatch)
+Status: completed (integrated with PyAV chunk planning/export via async wrapper)
 
 ## Step 4 - Polling endpoints baseline
 
@@ -97,3 +97,18 @@ Acceptance:
 - Typed contract and runnable scaffold exist without implementing full ASR path.
 
 Status: completed (scaffold with safe progress/partial aggregation updates)
+
+## Step 6 - Replace mock chunking with real chunking integration
+
+Problem:
+- Prepare worker must use `modules/audio_chunking` spec path rather than generated mock chunk ranges.
+
+Tasks:
+- Implement `modules/audio_chunking` service using PyAV analysis + planner + export.
+- Wrap heavy chunking operations in `asyncio.to_thread` for worker safety.
+- Persist chunk rows based on chunking output and upload chunk artifacts/manifest/analysis logs.
+
+Acceptance:
+- `q.transcription.prepare` creates chunk records from real audio boundaries and dispatches chunk tasks.
+
+Status: completed (PyAV service integrated in prepare worker)
