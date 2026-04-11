@@ -90,3 +90,30 @@ class TranscriptionEventModel(Base):
     payload: Mapped[dict[str, object]] = mapped_column(JSON)
     trace_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TranscriptionChunkModel(Base):
+    __tablename__ = "transcription_chunks"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('pending','processing','done','failed','canceled')",
+            name="ck_transcription_chunks_status",
+        ),
+        Index("ix_tchunks_tid_chunk_index", "transcription_id", "chunk_index", unique=True),
+        Index("ix_tchunks_tid_status", "transcription_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    start_sec: Mapped[float] = mapped_column()
+    end_sec: Mapped[float] = mapped_column()
+    chunk_object_key: Mapped[str] = mapped_column(Text())
+    transcript_raw: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )

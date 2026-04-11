@@ -95,6 +95,19 @@ class QueuePublisherPort(Protocol):
         trace_id: str,
     ) -> None: ...
 
+    async def publish_chunk(
+        self,
+        *,
+        transcription_id: str,
+        chunk_id: str,
+        chunk_index: int,
+        chunk_object_key: str,
+        start_sec: float,
+        end_sec: float,
+        language_hint: str | None,
+        trace_id: str,
+    ) -> None: ...
+
 
 class StoragePort(Protocol):
     async def upload_raw_audio(

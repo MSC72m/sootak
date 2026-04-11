@@ -1,6 +1,6 @@
 from sootak.common.config import get_settings
-from sootak.platform.queue.contracts import build_prepare_message
-from sootak.platform.queue.worker import transcription_prepare_task
+from sootak.platform.queue.contracts import build_chunk_message, build_prepare_message
+from sootak.platform.queue.worker import transcription_chunk_task, transcription_prepare_task
 
 
 class QueuePublisher:
@@ -34,3 +34,27 @@ class QueuePublisher:
             },
         )
         await transcription_prepare_task.kiq(message.model_dump(mode="json"))
+
+    async def publish_chunk(
+        self,
+        *,
+        transcription_id: str,
+        chunk_id: str,
+        chunk_index: int,
+        chunk_object_key: str,
+        start_sec: float,
+        end_sec: float,
+        language_hint: str | None,
+        trace_id: str,
+    ) -> None:
+        message = build_chunk_message(
+            transcription_id=transcription_id,
+            chunk_id=chunk_id,
+            chunk_index=chunk_index,
+            chunk_object_key=chunk_object_key,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            language_hint=language_hint,
+            trace_id=trace_id,
+        )
+        await transcription_chunk_task.kiq(message.model_dump(mode="json"))

@@ -66,7 +66,7 @@ Tasks:
 Acceptance:
 - Jobs transition to `processing` when prepare task runs.
 
-Status: in progress
+Status: completed (baseline with deterministic mock chunk dispatch)
 
 ## Step 4 - Polling endpoints baseline
 
@@ -96,4 +96,4 @@ Tasks:
 Acceptance:
 - Typed contract and runnable scaffold exist without implementing full ASR path.
 
-Status: in progress
+Status: completed (scaffold with safe progress/partial aggregation updates)

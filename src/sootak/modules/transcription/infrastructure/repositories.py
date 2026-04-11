@@ -6,6 +6,7 @@ from sootak.common.ids import new_id
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.infrastructure.models import (
     IdempotencyRecordModel,
+    TranscriptionChunkModel,
     TranscriptionEventModel,
     TranscriptionModel,
     UserModel,
@@ -119,6 +120,86 @@ class SqlAlchemyTranscriptionRepository:
                 trace_id=trace_id,
             )
         )
+        await self._session.commit()
+
+    async def create_chunks(
+        self,
+        *,
+        transcription_id: str,
+        chunks: list[dict[str, object]],
+    ) -> None:
+        rows: list[TranscriptionChunkModel] = []
+        for chunk in chunks:
+            rows.append(
+                TranscriptionChunkModel(
+                    id=str(chunk["chunk_id"]),
+                    transcription_id=transcription_id,
+                    chunk_index=int(chunk["chunk_index"]),
+                    status="pending",
+                    start_sec=float(chunk["start_sec"]),
+                    end_sec=float(chunk["end_sec"]),
+                    chunk_object_key=str(chunk["chunk_object_key"]),
+                )
+            )
+
+        self._session.add_all(rows)
+
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is not None:
+            transcription.chunk_total = len(chunks)
+
+        await self._session.commit()
+
+    async def mark_chunk_done(
+        self,
+        *,
+        transcription_id: str,
+        chunk_id: str,
+        transcript_raw: str,
+    ) -> None:
+        chunk = await self._session.get(TranscriptionChunkModel, chunk_id)
+        if chunk is None:
+            return
+
+        if chunk.status == "done":
+            return
+
+        chunk.status = "done"
+        chunk.transcript_raw = transcript_raw
+
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is None:
+            await self._session.commit()
+            return
+
+        transcription.chunk_done = (transcription.chunk_done or 0) + 1
+        await self._session.flush()
+
+        next_index = (transcription.assembled_until_chunk or -1) + 1
+        assembled_parts: list[str] = []
+        while True:
+            stmt: Select[tuple[TranscriptionChunkModel]] = select(TranscriptionChunkModel).where(
+                TranscriptionChunkModel.transcription_id == transcription_id,
+                TranscriptionChunkModel.chunk_index == next_index,
+                TranscriptionChunkModel.status == "done",
+            )
+            row = (await self._session.execute(stmt)).scalar_one_or_none()
+            if row is None:
+                break
+            assembled_parts.append(row.transcript_raw or "")
+            next_index += 1
+
+        if assembled_parts:
+            transcription.assembled_until_chunk = next_index - 1
+            transcription.partial_text = (transcription.partial_text + " " + " ".join(assembled_parts)).strip()
+            transcription.partial_revision = (transcription.partial_revision or 0) + 1
+            transcription.status = "partial_available"
+
+        if transcription.chunk_total > 0 and transcription.chunk_done >= transcription.chunk_total:
+            transcription.status = "completed"
+            transcription.raw_complete_text = transcription.partial_text
+            transcription.completed_at = utcnow()
+
         await self._session.commit()
 
 

@@ -67,3 +67,33 @@ class ChunkPayload(BaseModel):
     start_sec: float
     end_sec: float
     language_hint: str | None = None
+
+
+def build_chunk_message(
+    *,
+    transcription_id: str,
+    chunk_id: str,
+    chunk_index: int,
+    chunk_object_key: str,
+    start_sec: float,
+    end_sec: float,
+    language_hint: str | None,
+    trace_id: str,
+) -> MessageEnvelope:
+    payload = ChunkPayload(
+        transcription_id=transcription_id,
+        chunk_id=chunk_id,
+        chunk_index=chunk_index,
+        chunk_object_key=chunk_object_key,
+        start_sec=start_sec,
+        end_sec=end_sec,
+        language_hint=language_hint,
+    )
+    return MessageEnvelope(
+        message_id=new_id("msg"),
+        type="transcription.chunk.v1",
+        occurred_at=datetime.now(tz=UTC),
+        trace_id=trace_id,
+        idempotency_key=f"transcription.chunk:{chunk_id}",
+        payload=payload.model_dump(),
+    )
