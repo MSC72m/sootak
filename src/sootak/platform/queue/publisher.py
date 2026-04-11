@@ -1,6 +1,8 @@
+from taskiq.kicker import AsyncKicker
+
 from sootak.common.config import get_settings
+from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import build_chunk_message, build_prepare_message
-from sootak.platform.queue.worker import transcription_chunk_task, transcription_prepare_task
 
 
 class QueuePublisher:
@@ -33,7 +35,12 @@ class QueuePublisher:
                 "silence_min_duration_sec": self._settings.chunk_silence_min_duration_sec,
             },
         )
-        await transcription_prepare_task.kiq(message.model_dump(mode="json"))
+        kicker = AsyncKicker(
+            task_name="transcription.prepare.v1",
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_prepare},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_chunk(
         self,
@@ -57,4 +64,9 @@ class QueuePublisher:
             language_hint=language_hint,
             trace_id=trace_id,
         )
-        await transcription_chunk_task.kiq(message.model_dump(mode="json"))
+        kicker = AsyncKicker(
+            task_name="transcription.chunk.v1",
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_chunk},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))

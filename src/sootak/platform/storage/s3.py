@@ -1,8 +1,10 @@
 import json
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import aioboto3
+import aiofiles
 from fastapi import UploadFile
 
 from sootak.common.config import get_settings
@@ -43,7 +45,7 @@ class S3Storage:
         return key
 
     async def download_to_tempfile(self, *, key: str) -> str:
-        tmp_path = Path("/tmp") / f"sootak-{key.replace('/', '_')}"
+        suffix = Path(key).suffix or ".bin"
         async with self._session.client(
             "s3",
             endpoint_url=self._settings.s3_endpoint_url,
@@ -53,11 +55,15 @@ class S3Storage:
         ) as client:
             response = await client.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
             body = await response["Body"].read()
-            tmp_path.write_bytes(body)
-        return str(tmp_path)
+        with tempfile.NamedTemporaryFile(prefix="sootak-", suffix=suffix, delete=False) as tmp:
+            tmp_name = tmp.name
+        async with aiofiles.open(tmp_name, "wb") as tmp:
+            await tmp.write(body)
+        return tmp_name
 
     async def upload_file(self, *, key: str, path: str, metadata: dict[str, str]) -> str:
-        data = Path(path).read_bytes()
+        async with aiofiles.open(path, "rb") as file_obj:
+            data = await file_obj.read()
         async with self._session.client(
             "s3",
             endpoint_url=self._settings.s3_endpoint_url,

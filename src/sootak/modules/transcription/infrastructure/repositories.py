@@ -1,4 +1,5 @@
-from sqlalchemy import Select, select
+from sqlalchemy import Select, delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.contracts import utcnow
@@ -121,6 +122,51 @@ class SqlAlchemyTranscriptionRepository:
             )
         )
         await self._session.commit()
+
+    async def claim_internal_message(self, *, idempotency_key: str) -> bool:
+        record = IdempotencyRecordModel(
+            id=new_id("idem"),
+            scope="internal_message",
+            scope_key=idempotency_key,
+            result_ref=None,
+        )
+        self._session.add(record)
+        try:
+            await self._session.commit()
+            return True
+        except IntegrityError:
+            await self._session.rollback()
+            return False
+
+    async def complete_internal_message(self, *, idempotency_key: str, result_ref: str) -> None:
+        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
+            IdempotencyRecordModel.scope == "internal_message",
+            IdempotencyRecordModel.scope_key == idempotency_key,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return
+        row.result_ref = result_ref
+        await self._session.commit()
+
+    async def release_internal_message(self, *, idempotency_key: str) -> None:
+        stmt = delete(IdempotencyRecordModel).where(
+            IdempotencyRecordModel.scope == "internal_message",
+            IdempotencyRecordModel.scope_key == idempotency_key,
+            IdempotencyRecordModel.result_ref.is_(None),
+        )
+        await self._session.execute(stmt)
+        await self._session.commit()
+
+    async def find_internal_message_result(self, *, idempotency_key: str) -> str | None:
+        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
+            IdempotencyRecordModel.scope == "internal_message",
+            IdempotencyRecordModel.scope_key == idempotency_key,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        return row.result_ref
 
     async def create_chunks(
         self,

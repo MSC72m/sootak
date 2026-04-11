@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     chunk_silence_noise_db: float = -38.0
     chunk_silence_min_duration_sec: float = 0.25
 
+    asr_api_base_url: str = "https://api.openai.com/v1"
+    asr_api_key: str = ""
+    asr_model: str = "whisper-1"
+    asr_timeout_sec: int = 120
+
     retention_raw_audio_days: int = 7
     retention_chunks_days: int = 3
     retention_outputs_days: int = 30

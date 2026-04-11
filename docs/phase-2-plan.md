@@ -112,3 +112,19 @@ Acceptance:
 - `q.transcription.prepare` creates chunk records from real audio boundaries and dispatches chunk tasks.
 
 Status: completed (PyAV service integrated in prepare worker)
+
+## Step 7 - Standards hardening for async workers
+
+Problem:
+- Initial scaffold had reliability/perf gaps versus async worker standards and queue idempotency rules.
+
+Tasks:
+- Use OpenAI async client for ASR in chunk worker path.
+- Move queue publishing to broker-backed publisher (not worker function calls).
+- Add internal-message idempotency claim/complete/release flow for at-least-once semantics.
+- Use async file operations (`aiofiles`) in storage and ASR upload paths.
+
+Acceptance:
+- Worker paths satisfy non-blocking async standards and idempotent message processing requirements.
+
+Status: completed
