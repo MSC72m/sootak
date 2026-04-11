@@ -1,0 +1,41 @@
+from sootak.platform.queue.contracts import build_chunk_message, build_prepare_message
+
+
+def test_build_prepare_message_contract_fields() -> None:
+    message = build_prepare_message(
+        transcription_id="trn_1",
+        user_id="usr_1",
+        source_channel="web",
+        audio_object_key="raw/2026/04/trn_1/input.wav",
+        language_hint="fa",
+        trace_id="trc_1",
+        chunk_config={
+            "min_sec": 15.0,
+            "target_sec": 25.0,
+            "max_sec": 40.0,
+            "search_radius_sec": 6.0,
+            "silence_noise_db": -38.0,
+            "silence_min_duration_sec": 0.25,
+        },
+    )
+
+    assert message.type == "transcription.prepare.v1"
+    assert message.idempotency_key == "transcription.prepare:trn_1"
+    assert message.payload["transcription_id"] == "trn_1"
+
+
+def test_build_chunk_message_contract_fields() -> None:
+    message = build_chunk_message(
+        transcription_id="trn_1",
+        chunk_id="chk_1",
+        chunk_index=3,
+        chunk_object_key="chunks/2026/04/trn_1/000003.wav",
+        start_sec=30.0,
+        end_sec=40.0,
+        language_hint=None,
+        trace_id="trc_1",
+    )
+
+    assert message.type == "transcription.chunk.v1"
+    assert message.idempotency_key == "transcription.chunk:chk_1"
+    assert message.payload["chunk_index"] == 3

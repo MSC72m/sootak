@@ -31,7 +31,10 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `S3_ADDRESSING_STYLE` (default `path`)
 - `CHUNK_MIN_SEC`, `CHUNK_TARGET_SEC`, `CHUNK_MAX_SEC`
 - `CHUNK_SEARCH_RADIUS_SEC`, `CHUNK_SILENCE_NOISE_DB`, `CHUNK_SILENCE_MIN_DURATION_SEC`
-- `RUNFLARE_APT_MIRROR` (optional build arg for apt mirror override)
+- `USE_MIRROR` (`true|false`, default `false`)
+- `RUNFLARE_DEBIAN_MIRROR` (default `http://mirror-linux.runflare.com/debian`)
+- `RUNFLARE_PYPI_MIRROR` (default `https://mirror-pypi.runflare.com/simple`)
+- `RUNFLARE_DOCKER_MIRROR` (host docker daemon mirror hint)
 - `RABBITMQ_IMAGE`, `MINIO_IMAGE`, `MINIO_MC_IMAGE` (optional image mirror overrides)
 
 ### Run
@@ -50,7 +53,16 @@ docker compose up --build
 
 ### Notes About Mirrors
 
-I could not reach `runflare.com` from this environment due to TLS/network errors, so mirror integration is implemented as configurable overrides:
+Mirror integration is controlled by `USE_MIRROR`:
 
-- Docker image mirror: set `RABBITMQ_IMAGE`, `MINIO_IMAGE`, `MINIO_MC_IMAGE`.
-- Apt mirror: set `RUNFLARE_APT_MIRROR` at build time.
+- If `USE_MIRROR=true`, Docker build uses:
+  - Debian/apt mirror from `RUNFLARE_DEBIAN_MIRROR`
+  - pip/uv mirror from `RUNFLARE_PYPI_MIRROR`
+- If `USE_MIRROR=false`, default upstream mirrors are used.
+- For Docker registry mirrors, configure your host daemon mirror with `RUNFLARE_DOCKER_MIRROR`.
+
+### Tests
+
+```bash
+uv run pytest -q
+```

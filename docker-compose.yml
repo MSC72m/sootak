@@ -45,7 +45,9 @@ services:
     build:
       context: .
       args:
-        RUNFLARE_APT_MIRROR: ${RUNFLARE_APT_MIRROR:-}
+        USE_MIRROR: ${USE_MIRROR:-false}
+        RUNFLARE_APT_MIRROR: ${RUNFLARE_DEBIAN_MIRROR:-}
+        RUNFLARE_PYPI_MIRROR: ${RUNFLARE_PYPI_MIRROR:-}
     ports:
       - "8000:8000"
     depends_on:
@@ -82,7 +84,9 @@ services:
     build:
       context: .
       args:
-        RUNFLARE_APT_MIRROR: ${RUNFLARE_APT_MIRROR:-}
+        USE_MIRROR: ${USE_MIRROR:-false}
+        RUNFLARE_APT_MIRROR: ${RUNFLARE_DEBIAN_MIRROR:-}
+        RUNFLARE_PYPI_MIRROR: ${RUNFLARE_PYPI_MIRROR:-}
     depends_on:
       - postgres
       - rabbitmq
