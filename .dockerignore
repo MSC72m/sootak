@@ -1,0 +1,82 @@
+# VCS
+.git
+.gitignore
+.gitattributes
+
+# Python cache/artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Build/distribution artifacts
+build/
+dist/
+site/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Packaging / lock/cache files not needed in image context
+.cache/
+uv-cache/
+.cache/
+.maturin/
+
+# IDE/editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Test artifacts
+junit.xml
+coverage.xml
+
+# Docs and local-only files
+docs/_build/
+*.local
+.env
+.env.*
+!.env.example
+
+# Docker-related files not required in build context
+docker-compose*.yml
+compose*.yml
+
+# Node artifacts (if present)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Keep Dockerfile and dependency manifests in context for stable caching
+# (do not ignore: Dockerfile, pyproject.toml, uv.lock)

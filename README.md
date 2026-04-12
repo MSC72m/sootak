@@ -40,7 +40,15 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 ### Run
 
 ```bash
-docker compose up --build
+DOCKER_BUILDKIT=1 docker build \
+  --build-arg USE_MIRROR=true \
+  --build-arg APT_MIRROR=http://mirror.kernel.ir/debian \
+  --build-arg APT_SECURITY_MIRROR=http://mirror.kernel.ir/debian-security \
+  --build-arg PYPI_MIRROR=https://repo.ito.gov.ir/python \
+  --build-arg PYPI_EXTRA_MIRROR= \
+  -t sootak:latest .
+
+DOCKER_BUILDKIT=1 docker run -d
 ```
 
 ### API
