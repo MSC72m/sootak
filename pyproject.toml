@@ -25,6 +25,7 @@ dependencies = [
     "pytest>=8.4.2",
     "pytest-asyncio>=1.2.0",
     "uvicorn>=0.43.0",
+    "webrtcvad>=2.0.10",
 ]
 
 [tool.ruff]
@@ -37,3 +38,6 @@ select = ["E", "F", "I", "UP"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 pythonpath = ["src"]
+
+[tool.uv]
+index-url = "https://mirror-pypi.runflare.com/simple"

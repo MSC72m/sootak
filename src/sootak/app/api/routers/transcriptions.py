@@ -1,5 +1,6 @@
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/transcriptions", tags=["transcriptions"])
 
 @router.post("", response_model=CreateTranscriptionResponse, status_code=status.HTTP_202_ACCEPTED)
 async def create_transcription(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     source_channel: str = Form(...),
     language_hint: str | None = Form(default=None),
@@ -34,13 +36,15 @@ async def create_transcription(
     service: TranscriptionService = Depends(get_transcription_service),
 ) -> CreateTranscriptionResponse:
     try:
-        return await service.create_transcription(
+        response, plan = await service.create_transcription(
             file=file,
             source_channel=source_channel,
             language_hint=language_hint,
             single_speaker_mode=single_speaker_mode,
             idempotency_key=idempotency_key,
         )
+        background_tasks.add_task(service.finalize_upload_and_enqueue, plan=plan)
+        return response
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
 

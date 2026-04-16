@@ -19,42 +19,20 @@ services:
       RABBITMQ_DEFAULT_USER: admin
       RABBITMQ_DEFAULT_PASS: admin
 
-  minio:
-    image: ${MINIO_IMAGE:-minio/minio:latest}
-    command: server /data --console-address ":9001"
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-
-  minio-create-bucket:
-    image: ${MINIO_MC_IMAGE:-minio/mc:latest}
-    depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c '
-      until (/usr/bin/mc alias set local http://minio:9000 minioadmin minioadmin) do echo "...waiting..."; sleep 1; done;
-      /usr/bin/mc mb -p local/voice-messages || true;
-      /usr/bin/mc anonymous set download local/voice-messages || true;
-      exit 0;
-      '
-
   app:
     build:
       context: .
       args:
-        USE_MIRROR: ${USE_MIRROR:-false}
-        RUNFLARE_APT_MIRROR: ${RUNFLARE_DEBIAN_MIRROR:-}
-        RUNFLARE_PYPI_MIRROR: ${RUNFLARE_PYPI_MIRROR:-}
+        USE_MIRROR: ${USE_MIRROR:-true}
+        APT_MIRROR: ${APT_MIRROR:-http://mirror.kernel.ir/debian}
+        APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-http://mirror.kernel.ir/debian-security}
+        PYPI_MIRROR: ${PYPI_MIRROR:-https://mirror-pypi.runflare.com/simple}
+        PYPI_EXTRA_MIRROR: ${PYPI_EXTRA_MIRROR:-}
     ports:
       - "8000:8000"
     depends_on:
       - postgres
       - rabbitmq
-      - minio
-      - minio-create-bucket
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -63,35 +41,39 @@ services:
       RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
       QUEUE_NAME_PREPARE: q.transcription.prepare
       QUEUE_NAME_CHUNK: q.transcription.chunk
-      S3_BUCKET_NAME: voice-messages
-      S3_REGION: us-east-1
-      S3_ACCESS_KEY_ID: minioadmin
-      S3_SECRET_ACCESS_KEY: minioadmin
-      S3_ENDPOINT_URL: http://minio:9000
-      S3_ADDRESSING_STYLE: path
-      CHUNK_MIN_SEC: 15
-      CHUNK_TARGET_SEC: 25
-      CHUNK_MAX_SEC: 40
-      CHUNK_SEARCH_RADIUS_SEC: 6
-      CHUNK_SILENCE_NOISE_DB: -38
-      CHUNK_SILENCE_MIN_DURATION_SEC: 0.25
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
+      CHUNK_MIN_SEC: ${CHUNK_MIN_SEC:-15}
+      CHUNK_TARGET_SEC: ${CHUNK_TARGET_SEC:-25}
+      CHUNK_MAX_SEC: ${CHUNK_MAX_SEC:-40}
+      CHUNK_SEARCH_RADIUS_SEC: ${CHUNK_SEARCH_RADIUS_SEC:-6}
+      CHUNK_SILENCE_NOISE_DB: ${CHUNK_SILENCE_NOISE_DB:-38}
+      CHUNK_SILENCE_MIN_DURATION_SEC: ${CHUNK_SILENCE_MIN_DURATION_SEC:-0.25}
+      ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://api.openai.com/v1}
+      ASR_API_KEY: ${ASR_API_KEY:-}
+      ASR_MODEL: ${ASR_MODEL:-whisper-1}
+      ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
-    command: uv run uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000
+    command: uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000
 
   worker:
     build:
       context: .
       args:
-        USE_MIRROR: ${USE_MIRROR:-false}
-        RUNFLARE_APT_MIRROR: ${RUNFLARE_DEBIAN_MIRROR:-}
-        RUNFLARE_PYPI_MIRROR: ${RUNFLARE_PYPI_MIRROR:-}
+        USE_MIRROR: ${USE_MIRROR:-true}
+        APT_MIRROR: ${APT_MIRROR:-http://mirror.kernel.ir/debian}
+        APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-http://mirror.kernel.ir/debian-security}
+        PYPI_MIRROR: ${PYPI_MIRROR:-https://mirror-pypi.runflare.com/simple}
+        PYPI_EXTRA_MIRROR: ${PYPI_EXTRA_MIRROR:-}
     depends_on:
       - postgres
       - rabbitmq
-      - minio
-      - minio-create-bucket
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -100,22 +82,26 @@ services:
       RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
       QUEUE_NAME_PREPARE: q.transcription.prepare
       QUEUE_NAME_CHUNK: q.transcription.chunk
-      S3_BUCKET_NAME: voice-messages
-      S3_REGION: us-east-1
-      S3_ACCESS_KEY_ID: minioadmin
-      S3_SECRET_ACCESS_KEY: minioadmin
-      S3_ENDPOINT_URL: http://minio:9000
-      S3_ADDRESSING_STYLE: path
-      CHUNK_MIN_SEC: 15
-      CHUNK_TARGET_SEC: 25
-      CHUNK_MAX_SEC: 40
-      CHUNK_SEARCH_RADIUS_SEC: 6
-      CHUNK_SILENCE_NOISE_DB: -38
-      CHUNK_SILENCE_MIN_DURATION_SEC: 0.25
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
+      CHUNK_MIN_SEC: ${CHUNK_MIN_SEC:-15}
+      CHUNK_TARGET_SEC: ${CHUNK_TARGET_SEC:-25}
+      CHUNK_MAX_SEC: ${CHUNK_MAX_SEC:-40}
+      CHUNK_SEARCH_RADIUS_SEC: ${CHUNK_SEARCH_RADIUS_SEC:-6}
+      CHUNK_SILENCE_NOISE_DB: ${CHUNK_SILENCE_NOISE_DB:-38}
+      CHUNK_SILENCE_MIN_DURATION_SEC: ${CHUNK_SILENCE_MIN_DURATION_SEC:-0.25}
+      ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://api.openai.com/v1}
+      ASR_API_KEY: ${ASR_API_KEY:-}
+      ASR_MODEL: ${ASR_MODEL:-whisper-1}
+      ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
-    command: uv run taskiq worker sootak.platform.queue.broker:broker sootak.platform.queue.worker
+    command: taskiq worker sootak.platform.queue.broker:broker sootak.platform.queue.worker
 
 volumes:
   postgres-data:

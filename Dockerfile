@@ -1,19 +1,18 @@
 # syntax=docker/dockerfile:1.7
 
 ############################
-# Builder stage (pip-only)
+# Builder base (stable apt + uv)
 ############################
-FROM python:3.13-slim AS builder
+FROM python:3.13-slim AS builder-base
 
-ARG USE_MIRROR=false
+ARG USE_MIRROR=true
 ARG APT_MIRROR=http://mirror.kernel.ir/debian
 ARG APT_SECURITY_MIRROR=http://mirror.kernel.ir/debian-security
-ARG PYPI_MIRROR=https://repo.ito.gov.ir/python
+ARG PYPI_MIRROR=https://mirror-pypi.runflare.com/simple
 ARG PYPI_EXTRA_MIRROR=
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
@@ -27,7 +26,7 @@ RUN if [ "$USE_MIRROR" = "true" ]; then \
       fi; \
     fi
 
-# Build deps (only in builder) for any wheels that may need compilation
+# Build deps for packages that need compilation
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && \
@@ -40,50 +39,74 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libssl-dev && \
     rm -rf /var/lib/apt/lists/*
 
-# Create dedicated venv for copy to runtime
-RUN python -m venv /opt/venv
+# Install uv (from selected mirror strategy)
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
+    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_EXTRA_MIRROR" ]; then \
+      pip install --no-compile -i "$PYPI_MIRROR" --extra-index-url "$PYPI_EXTRA_MIRROR" uv \
+      || pip install --no-compile -i "$PYPI_MIRROR" uv; \
+    elif [ "$USE_MIRROR" = "true" ]; then \
+      pip install --no-compile -i "$PYPI_MIRROR" uv; \
+    else \
+      pip install --no-compile uv; \
+    fi
+
+############################
+# Builder stage (app deps)
+############################
+FROM builder-base AS builder
+
+ARG USE_MIRROR=true
+ARG PYPI_MIRROR=https://mirror-pypi.runflare.com/simple
+ARG PYPI_EXTRA_MIRROR=
+
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_LINK_MODE=copy \
+    UV_NATIVE_TLS=1 \
+    UV_COMPILE_BYTECODE=1
+
+WORKDIR /app
+
+RUN uv venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 
-# Copy dependency descriptor first for max cache reuse
-COPY pyproject.toml ./
+# Copy lock + manifest first for maximal cache reuse
+COPY pyproject.toml uv.lock README.md ./
 
-# Install project dependencies via pip (no uv)
-RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
-    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_EXTRA_MIRROR" ]; then \
-      pip install --no-compile -i "$PYPI_MIRROR" --extra-index-url "$PYPI_EXTRA_MIRROR" .; \
-    elif [ "$USE_MIRROR" = "true" ]; then \
-      pip install --no-compile -i "$PYPI_MIRROR" .; \
-    else \
-      pip install --no-compile .; \
-    fi
+# Install locked third-party dependencies only
+RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    if [ "$USE_MIRROR" = "true" ]; then \
+      export UV_DEFAULT_INDEX="$PYPI_MIRROR"; \
+      if [ -n "$PYPI_EXTRA_MIRROR" ]; then \
+        export UV_INDEX="$PYPI_EXTRA_MIRROR"; \
+      fi; \
+    fi; \
+    uv sync --frozen --no-dev --no-install-project --no-editable
 
-# Copy source after deps to avoid busting dependency layer cache
+# Copy source later so dependency layer stays cached
 COPY . .
 
-# Install project package itself (if needed after source copy)
-RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
-    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_EXTRA_MIRROR" ]; then \
-      pip install --no-compile -i "$PYPI_MIRROR" --extra-index-url "$PYPI_EXTRA_MIRROR" .; \
-    elif [ "$USE_MIRROR" = "true" ]; then \
-      pip install --no-compile -i "$PYPI_MIRROR" .; \
-    else \
-      pip install --no-compile .; \
-    fi
+# Install project from lockfile (non-editable)
+RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    if [ "$USE_MIRROR" = "true" ]; then \
+      export UV_DEFAULT_INDEX="$PYPI_MIRROR"; \
+      if [ -n "$PYPI_EXTRA_MIRROR" ]; then \
+        export UV_INDEX="$PYPI_EXTRA_MIRROR"; \
+      fi; \
+    fi; \
+    uv sync --frozen --no-dev --no-editable
 
 
 ############################
-# Runtime stage
+# Runtime base (stable apt)
 ############################
-FROM python:3.13-slim AS runtime
+FROM python:3.13-slim AS runtime-base
 
-ARG USE_MIRROR=false
+ARG USE_MIRROR=true
 ARG APT_MIRROR=http://mirror.kernel.ir/debian
 ARG APT_SECURITY_MIRROR=http://mirror.kernel.ir/debian-security
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src \
-    PATH=/opt/venv/bin:$PATH
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
@@ -104,8 +127,18 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
-# Copy prepared virtualenv + app code
-COPY --from=builder /opt/venv /opt/venv
-COPY --from=builder /app /app
+############################
+# Runtime stage
+############################
+FROM runtime-base AS runtime
 
-CMD ["uvicorn", "sootak.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENV PYTHONPATH=/app/src \
+    PATH=/opt/venv/bin:$PATH
+
+WORKDIR /app
+
+# Copy prepared virtualenv only
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /app/src /app/src
+
+CMD ["uvicorn", "sootak.app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

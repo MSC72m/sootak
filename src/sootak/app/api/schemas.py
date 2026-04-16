@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 
 TranscriptionStatus = Literal[
+    "uploading",
     "queued",
     "processing",
     "partial_available",

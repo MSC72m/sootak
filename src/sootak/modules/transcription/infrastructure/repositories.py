@@ -25,6 +25,7 @@ class SqlAlchemyTranscriptionRepository:
         user_id: str,
         source_channel: str,
         audio_object_key: str,
+        status: str,
         idempotency_key: str | None,
     ) -> Transcription:
         if idempotency_key:
@@ -42,12 +43,13 @@ class SqlAlchemyTranscriptionRepository:
         if user is None:
             user = UserModel(id=user_id)
             self._session.add(user)
+            await self._session.flush()
 
         row = TranscriptionModel(
             id=transcription_id,
             user_id=user_id,
             source_channel=source_channel,
-            status="queued",
+            status=status,
             audio_object_key=audio_object_key,
         )
         self._session.add(row)
@@ -121,6 +123,23 @@ class SqlAlchemyTranscriptionRepository:
                 trace_id=trace_id,
             )
         )
+        await self._session.commit()
+
+    async def set_status(
+        self,
+        *,
+        transcription_id: str,
+        status: str,
+    ) -> None:
+        row = await self._session.get(TranscriptionModel, transcription_id)
+        if row is None:
+            return
+        row.status = status
+        if status == "uploading":
+            row.started_at = None
+            row.completed_at = None
+        if status in {"failed", "completed", "canceled"} and row.completed_at is None:
+            row.completed_at = utcnow()
         await self._session.commit()
 
     async def claim_internal_message(self, *, idempotency_key: str) -> bool:
@@ -245,6 +264,38 @@ class SqlAlchemyTranscriptionRepository:
             transcription.status = "completed"
             transcription.raw_complete_text = transcription.partial_text
             transcription.completed_at = utcnow()
+
+        await self._session.commit()
+
+    async def mark_chunk_failed(
+        self,
+        *,
+        transcription_id: str,
+        chunk_id: str,
+        error_message: str,
+    ) -> None:
+        chunk = await self._session.get(TranscriptionChunkModel, chunk_id)
+        if chunk is None:
+            return
+
+        if chunk.status == "done":
+            return
+
+        is_new_failure = chunk.status != "failed"
+        if is_new_failure:
+            chunk.status = "failed"
+            chunk.transcript_raw = error_message
+
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is not None:
+            if is_new_failure and (transcription.chunk_failed or 0) >= 0:
+                if transcription.chunk_done + transcription.chunk_failed < transcription.chunk_total:
+                    transcription.chunk_failed = (transcription.chunk_failed or 0) + 1
+            if transcription.chunk_total > 0 and (
+                (transcription.chunk_done or 0) + (transcription.chunk_failed or 0)
+            ) >= transcription.chunk_total:
+                transcription.status = "failed"
+                transcription.completed_at = utcnow()
 
         await self._session.commit()
 

@@ -10,6 +10,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        extra="ignore",
     )
 
     app_name: str = "sootak"
@@ -34,6 +35,13 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = "minioadmin"
     s3_endpoint_url: str = "http://localhost:9000"
     s3_addressing_style: Literal["path", "virtual"] = "path"
+    s3_connect_timeout_sec: int = 30
+    s3_read_timeout_sec: int = 600
+    s3_retries_max_attempts: int = 3
+    s3_upload_multipart_threshold_mb: int = 8
+    s3_upload_multipart_chunksize_mb: int = 8
+    s3_upload_max_concurrency: int = 10
+    upload_spool_chunk_size_kb: int = 1024
 
     chunk_min_sec: float = 15.0
     chunk_target_sec: float = 25.0
@@ -46,10 +54,15 @@ class Settings(BaseSettings):
     asr_api_key: str = ""
     asr_model: str = "whisper-1"
     asr_timeout_sec: int = 120
+    asr_provider: Literal["openai_whisper"] = "openai_whisper"
+    asr_fallback_on_error: bool = False
+
+    upload_temp_dir: str = "/tmp"
 
     retention_raw_audio_days: int = 7
     retention_chunks_days: int = 3
     retention_outputs_days: int = 30
+    ffmpeg_binary: str = "ffmpeg"
 
 
 @lru_cache(maxsize=1)

@@ -1,6 +1,4 @@
 from pathlib import Path
-
-import aiofiles
 from openai import AsyncOpenAI
 
 from sootak.common.config import get_settings
@@ -21,13 +19,11 @@ class OpenAiAsrAdapter:
             raise ValidationError("ASR_API_KEY is required")
 
         path = Path(file_path)
-        async with aiofiles.open(path, "rb") as file_obj:
-            file_bytes = await file_obj.read()
-
-        response = await self._client.audio.transcriptions.create(
-            model=self._settings.asr_model,
-            file=(path.name, file_bytes),
-            language=language_hint,
-        )
+        with path.open("rb") as file_obj:
+            response = await self._client.audio.transcriptions.create(
+                model=self._settings.asr_model,
+                file=file_obj,
+                language=language_hint,
+            )
         text = getattr(response, "text", "") or ""
         return text.strip()

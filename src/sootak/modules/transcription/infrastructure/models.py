@@ -35,7 +35,7 @@ class TranscriptionModel(Base):
     __tablename__ = "transcriptions"
     __table_args__ = (
         CheckConstraint(
-            "status in ('queued','processing','partial_available','completed','failed','canceled')",
+            "status in ('uploading','queued','processing','partial_available','completed','failed','canceled')",
             name="ck_transcriptions_status",
         ),
         Index("ix_transcriptions_user_created", "user_id", "created_at"),

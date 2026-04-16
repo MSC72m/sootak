@@ -7,6 +7,7 @@ from sootak.modules.transcription.infrastructure.repositories import (
 )
 from sootak.platform.db.session import get_db_session
 from sootak.platform.queue.publisher import QueuePublisher
+from sootak.platform.storage.s3 import S3Storage
 
 
 def get_transcription_service(
@@ -14,4 +15,5 @@ def get_transcription_service(
 ) -> TranscriptionService:
     repository = SqlAlchemyTranscriptionRepository(session)
     publisher = QueuePublisher()
-    return TranscriptionService(repository=repository, queue_publisher=publisher)
+    storage = S3Storage()
+    return TranscriptionService(repository=repository, queue_publisher=publisher, storage=storage)

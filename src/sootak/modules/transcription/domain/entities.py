@@ -4,6 +4,7 @@ from typing import Literal
 
 
 TranscriptionStatus = Literal[
+    "uploading",
     "queued",
     "processing",
     "partial_available",

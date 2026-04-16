@@ -12,6 +12,11 @@ Implement only Phase 2 foundations in small increments:
 4. Polling endpoints for status, partial, and final result.
 5. `q.transcription.chunk` baseline contract and worker scaffold.
 
+Current implementation note:
+
+- Ingestion uses background upload orchestration with explicit `uploading -> queued` transition before prepare queue publish.
+- This keeps API responsive for large files while preserving deterministic keying and event tracking.
+
 Out of scope for this pass:
 
 - Full ASR integration.
@@ -35,7 +40,7 @@ Tasks:
 Acceptance:
 - Endpoint returns API shape from `docs/api-contracts-v1.md`.
 
-Status: completed
+Status: completed (updated with responsive background-upload ingestion flow)
 
 ## Step 2 - Prepare queue contract and publisher
 

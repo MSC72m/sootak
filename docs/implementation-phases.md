@@ -23,6 +23,11 @@ This document names and scopes implementation phases for agent execution.
 - Inline aggregation watermark updates.
 - Polling endpoints for status/partial/result.
 
+Phase 2 status in this repository:
+
+- Functionally complete with equivalent route naming under `/v1/transcriptions` and queue names `q.transcription.prepare` / `q.transcription.chunk`.
+- Includes responsive ingestion (`uploading -> queued`) and end-to-end chunked transcription processing.
+
 ## Phase 3 - Bale Integration First
 
 - Bale adapter authentication and identity mapping.
