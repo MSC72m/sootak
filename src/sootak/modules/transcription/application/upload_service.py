@@ -36,6 +36,30 @@ class UploadService:
         self._storage = storage
         self._settings = get_settings()
 
+    async def _load_upload_session_or_404(self, *, upload_id: str) -> "UploadSessionModel":
+        session = await self._repository.get_upload_session(upload_id=upload_id)
+        if session is None:
+            raise NotFoundError("upload session not found")
+        return session
+
+    async def _assert_signable(self, *, session: "UploadSessionModel") -> None:
+        upload_status = session.status
+        match upload_status:
+            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED | UploadStatus.UPLOADED:
+                raise ValidationError(f"cannot sign parts for upload in status {upload_status}")
+            case _:
+                pass
+
+    async def _assert_completable(self, *, session: "UploadSessionModel") -> None:
+        upload_status = session.status
+        match upload_status:
+            case UploadStatus.UPLOADED:
+                return  # ok, return early
+            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED:
+                raise ValidationError(f"cannot complete upload in status {upload_status}")
+            case _:
+                pass
+
     async def initiate(self, *, data: InitiateUploadInput) -> InitiateUploadOutput:
         if data.source_channel.value not in ALLOWED_SOURCE_CHANNELS:
             allowed = "|".join(channel.value for channel in SourceChannel)
@@ -146,16 +170,8 @@ class UploadService:
         )
 
     async def sign_parts(self, *, upload_id: str, part_numbers: list[int]) -> SignUploadPartsOutput:
-        session = await self._repository.get_upload_session(upload_id=upload_id)
-        if session is None:
-            raise NotFoundError("upload session not found")
-
-        upload_status = session.status
-        match upload_status:
-            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED | UploadStatus.UPLOADED:
-                raise ValidationError(f"cannot sign parts for upload in status {upload_status}")
-            case _:
-                pass
+        session = await self._load_upload_session_or_404(upload_id=upload_id)
+        await self._assert_signable(session=session)
 
         key = session.object_key
         multipart_upload_id = session.multipart_upload_id
@@ -195,22 +211,16 @@ class UploadService:
         return SignUploadPartsOutput(upload_id=upload_id, parts=signed)
 
     async def complete(self, *, data: CompleteUploadInput) -> CompleteUploadOutput:
-        session = await self._repository.get_upload_session(upload_id=data.upload_id)
-        if session is None:
-            raise NotFoundError("upload session not found")
+        session = await self._load_upload_session_or_404(upload_id=data.upload_id)
+        await self._assert_completable(session=session)
 
         upload_status = session.status
-        match upload_status:
-            case UploadStatus.UPLOADED:
-                return CompleteUploadOutput(
-                    upload_id=data.upload_id,
-                    status=UploadStatus.UPLOADED,
-                    progress_percentage=100,
-                )
-            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED:
-                raise ValidationError(f"cannot complete upload in status {upload_status}")
-            case _:
-                pass
+        if upload_status == UploadStatus.UPLOADED:
+            return CompleteUploadOutput(
+                upload_id=data.upload_id,
+                status=UploadStatus.UPLOADED,
+                progress_percentage=100,
+            )
 
         if not data.parts:
             raise ValidationError("parts are required")
@@ -279,9 +289,7 @@ class UploadService:
         )
 
     async def report_progress(self, *, upload_id: str, uploaded_parts: int) -> UploadProgressOutput:
-        session = await self._repository.get_upload_session(upload_id=upload_id)
-        if session is None:
-            raise NotFoundError("upload session not found")
+        session = await self._load_upload_session_or_404(upload_id=upload_id)
 
         status = session.status
         if status in {
