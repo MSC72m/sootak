@@ -47,14 +47,17 @@ It is optimized for this repository's product and architecture direction.
 ### SHOULD
 
 - Prefer composition over inheritance.
+- Reuse long-lived, thread-safe/async-safe infrastructure clients as process-level singletons where practical (broker, storage session wrappers, ASR SDK clients, cache clients, publishers).
 - Prefer pure, side-effect-free helpers for business logic.
 - Keep functions short, focused, and single-purpose.
 - Use early returns to flatten control flow.
 - Use `match/case` when it materially improves readability over deep `if/elif`.
+- Prefer `list`/`dict`/`set` comprehensions over manual `for` + `append`/assignment loops when this keeps code clear and removes mutable accumulator boilerplate.
 
 ### MUST NOT
 
 - Over-engineer abstractions before a real second use case.
+- Recreate heavy infra clients per request/task when safe singleton reuse is available.
 - Create queue-per-micro-step pipelines.
 - Put platform-specific client logic into transcription domain modules.
 - Run expensive AI rewrite/refinement in default raw transcription path.
@@ -193,6 +196,11 @@ It is optimized for this repository's product and architecture direction.
 - Never block event loop with CPU-heavy or sync network operations.
 - Set queue concurrency/prefetch from config, not hardcoded literals.
 - Keep task payloads versioned (`*.v1`) and backward compatible.
+- For independent I/O operations, prefer fanout execution with `asyncio.gather(...)` over serialized awaits.
+- Use `asyncio.create_task(...)` + `asyncio.gather(...)` when explicit fire-and-join orchestration improves readability/ownership.
+- Bound large fanout workloads (chunked gather or semaphore) to avoid unbounded connection/memory pressure.
+- External provider calls (ASR, LLM, etc.) should use explicit rate-limit control with central config and bounded wait behavior to avoid 429/retry storms.
+- Prefer global rate-limit coordination in multi-instance deployments (shared cache/store) with local fallback for resiliency.
 
 ## 6) Database and Persistence Rules
 
@@ -215,6 +223,7 @@ It is optimized for this repository's product and architecture direction.
 - Local file-level constants are allowed at top of file in `ALL_CAPS`.
 - No hidden magic values in core logic.
 - Defaults must be explicit and documented.
+- Runtime-tunable operational policies (provider RPM/TPM, burst, on/off) should have DB-backed source-of-truth and explicit cache invalidation strategy.
 
 ## 8) Domain Rules for Voice/Audio/STT/AI
 
@@ -229,6 +238,9 @@ It is optimized for this repository's product and architecture direction.
 
 - Structured logs must include `trace_id`; include `job_id`/`chunk_id` where applicable.
 - Track queue depth, retries, processing latency, completion rate, and first-partial latency.
+- Track limiter metrics (wait time, deny count, fallback mode usage, budget reservation failures).
+- For MVP observability without external TSDB, prefer low-cardinality DB-backed aggregated metrics with fixed time buckets.
+- Metric writes on hot paths must remain bounded and aggregate-friendly (no per-request raw event rows by default).
 - Enforce retention/lifecycle cleanup policies from docs.
 - Never log secrets or full sensitive payloads by default.
 - Use strict storage key scoping by user/job.
@@ -278,6 +290,7 @@ It is optimized for this repository's product and architecture direction.
 
 - God services that orchestrate everything with hidden side effects.
 - Shared mutable global state across workers.
+- Per-request/per-task construction of heavy infrastructure clients that can be safely reused.
 - Deep inheritance trees for business logic.
 - Non-idempotent consumers and duplicate side effects.
 - Tight coupling between domain and external SDK response shapes.
@@ -314,6 +327,8 @@ It is optimized for this repository's product and architecture direction.
 - Is backpressure strategy explicit (queue and API side)?
 - If `to_thread` exists, is it explicitly justified and scoped to unavoidable sync or CPU-bound work only?
 - Are async-native alternatives checked first (SDK/client/filesystem/path libs) before adding thread offload?
+- Are independent I/O calls fanned out with `asyncio.gather(...)` where ordering is not required?
+- Can append-style accumulation loops be replaced with clear comprehensions?
 
 ## 14) PR Review Checklist (Agent Gate)
 

@@ -26,6 +26,7 @@ dependencies = [
     "uvicorn>=0.43.0",
     "webrtcvad>=2.0.10",
     "aiopathlib>=0.7.0",
+    "redis>=6.4.0",
 ]
 
 [tool.ruff]

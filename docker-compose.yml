@@ -19,6 +19,11 @@ services:
       RABBITMQ_DEFAULT_USER: admin
       RABBITMQ_DEFAULT_PASS: admin
 
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
   app:
     build:
       context: .
@@ -33,6 +38,7 @@ services:
     depends_on:
       - postgres
       - rabbitmq
+      - redis
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -41,6 +47,7 @@ services:
       RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
       QUEUE_NAME_PREPARE: q.transcription.prepare
       QUEUE_NAME_CHUNK: q.transcription.chunk
+      QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
@@ -57,6 +64,14 @@ services:
       ASR_API_KEY: ${ASR_API_KEY:-}
       ASR_MODEL: ${ASR_MODEL:-whisper-1}
       ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      METRICS_DB_ENABLED: ${METRICS_DB_ENABLED:-true}
+      METRICS_FLUSH_INTERVAL_SEC: ${METRICS_FLUSH_INTERVAL_SEC:-10}
+      METRICS_QUEUE_MAXSIZE: ${METRICS_QUEUE_MAXSIZE:-10000}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
@@ -74,6 +89,7 @@ services:
     depends_on:
       - postgres
       - rabbitmq
+      - redis
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -82,6 +98,20 @@ services:
       RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
       QUEUE_NAME_PREPARE: q.transcription.prepare
       QUEUE_NAME_CHUNK: q.transcription.chunk
+      QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
+      WORKER_PROCESSES: ${WORKER_PROCESSES:-4}
+      WORKER_MAX_ASYNC_TASKS: ${WORKER_MAX_ASYNC_TASKS:-25}
+      WORKER_MAX_PREFETCH: ${WORKER_MAX_PREFETCH:-100}
+      WORKER_PREPARE_IO_FANOUT: ${WORKER_PREPARE_IO_FANOUT:-20}
+      ASR_RATE_LIMIT_ENABLED: ${ASR_RATE_LIMIT_ENABLED:-true}
+      ASR_RATE_LIMIT_REFRESH_SEC: ${ASR_RATE_LIMIT_REFRESH_SEC:-3}
+      ASR_DEFAULT_REQUESTS_PER_MINUTE: ${ASR_DEFAULT_REQUESTS_PER_MINUTE:-500}
+      ASR_DEFAULT_TOKENS_PER_MINUTE: ${ASR_DEFAULT_TOKENS_PER_MINUTE:-500000}
+      ASR_DEFAULT_BURST_REQUESTS: ${ASR_DEFAULT_BURST_REQUESTS:-20}
+      ASR_RATE_LIMIT_SAFETY_FACTOR: ${ASR_RATE_LIMIT_SAFETY_FACTOR:-1.0}
+      ASR_ESTIMATED_TOKENS_PER_MB: ${ASR_ESTIMATED_TOKENS_PER_MB:-25000}
+      ASR_MIN_TOKENS_PER_REQUEST: ${ASR_MIN_TOKENS_PER_REQUEST:-200}
+      ASR_GLOBAL_RATE_LIMIT_ENABLED: ${ASR_GLOBAL_RATE_LIMIT_ENABLED:-true}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
@@ -98,10 +128,18 @@ services:
       ASR_API_KEY: ${ASR_API_KEY:-}
       ASR_MODEL: ${ASR_MODEL:-whisper-1}
       ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      METRICS_DB_ENABLED: ${METRICS_DB_ENABLED:-true}
+      METRICS_FLUSH_INTERVAL_SEC: ${METRICS_FLUSH_INTERVAL_SEC:-10}
+      METRICS_QUEUE_MAXSIZE: ${METRICS_QUEUE_MAXSIZE:-10000}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
-    command: taskiq worker sootak.platform.queue.broker:broker sootak.platform.queue.worker
+    command: taskiq worker sootak.platform.queue.broker:broker sootak.platform.queue.worker --workers ${WORKER_PROCESSES:-4} --max-async-tasks ${WORKER_MAX_ASYNC_TASKS:-25} --max-prefetch ${WORKER_MAX_PREFETCH:-100}
 
 volumes:
   postgres-data:

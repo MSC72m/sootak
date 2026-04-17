@@ -2,6 +2,8 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
@@ -158,6 +160,43 @@ class TranscriptionChunkModel(Base):
     chunk_object_key: Mapped[str] = mapped_column(Text())
     transcript_raw: Mapped[str | None] = mapped_column(Text(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AsrProviderLimitModel(Base):
+    __tablename__ = "asr_provider_limits"
+
+    provider: Mapped[str] = mapped_column(String(64), primary_key=True)
+    requests_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=500)
+    tokens_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=500000)
+    burst_requests: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class OperationalMetricModel(Base):
+    __tablename__ = "operational_metrics"
+    __table_args__ = (
+        Index("ix_operational_metrics_name_bucket", "metric_name", "bucket_start"),
+    )
+
+    metric_name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    bucket_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    tags_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tags: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+    sample_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    sum_value: Mapped[float] = mapped_column(nullable=False, default=0.0)
+    min_value: Mapped[float | None] = mapped_column(nullable=True)
+    max_value: Mapped[float | None] = mapped_column(nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

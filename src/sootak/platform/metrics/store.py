@@ -1,0 +1,193 @@
+import asyncio
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import lru_cache
+
+from sqlalchemy import select
+
+from sootak.common.config import get_settings
+from sootak.modules.transcription.infrastructure.models import OperationalMetricModel
+from sootak.platform.db.session import SessionFactory
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _MetricAggregate:
+    tags: dict[str, str]
+    sample_count: int = 0
+    sum_value: float = 0.0
+    min_value: float | None = None
+    max_value: float | None = None
+
+    def add(self, value: float) -> None:
+        numeric = float(value)
+        self.sample_count += 1
+        self.sum_value += numeric
+        self.min_value = numeric if self.min_value is None else min(self.min_value, numeric)
+        self.max_value = numeric if self.max_value is None else max(self.max_value, numeric)
+
+
+class DbMetricsStore:
+    def __init__(self) -> None:
+        self._settings = get_settings()
+        self._enabled = self._settings.metrics_db_enabled
+        self._flush_interval_sec = max(1, self._settings.metrics_flush_interval_sec)
+        self._queue_maxsize = max(100, self._settings.metrics_queue_maxsize)
+
+        self._queue: asyncio.Queue[tuple[str, float, dict[str, str]]] = asyncio.Queue(
+            maxsize=self._queue_maxsize
+        )
+        self._started = False
+        self._start_lock = asyncio.Lock()
+        self._shutdown_event = asyncio.Event()
+        self._worker_task: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        if not self._enabled:
+            return
+        if self._started:
+            return
+        async with self._start_lock:
+            if self._started:
+                return
+            self._shutdown_event.clear()
+            self._worker_task = asyncio.create_task(self._run(), name="db-metrics-flusher")
+            self._started = True
+
+    async def shutdown(self) -> None:
+        if not self._started:
+            return
+        self._shutdown_event.set()
+        if self._worker_task is not None:
+            await self._worker_task
+        self._worker_task = None
+        self._started = False
+
+    async def record(
+        self,
+        *,
+        metric_name: str,
+        value: float,
+        tags: dict[str, str] | None = None,
+    ) -> None:
+        if not self._enabled:
+            return
+        await self.start()
+
+        normalized_tags = dict(sorted((tags or {}).items()))
+        item = (metric_name, float(value), normalized_tags)
+        try:
+            self._queue.put_nowait(item)
+        except asyncio.QueueFull:
+            logger.warning(
+                "metrics queue is full; dropping sample",
+                extra={"metric_name": metric_name},
+            )
+
+    async def list_recent(self, *, metric_name: str | None = None, limit: int = 200) -> list[dict[str, object]]:
+        safe_limit = max(1, min(limit, 1000))
+        async with SessionFactory() as session:
+            stmt = select(OperationalMetricModel).order_by(OperationalMetricModel.bucket_start.desc())
+            if metric_name:
+                stmt = stmt.where(OperationalMetricModel.metric_name == metric_name)
+            rows = (await session.execute(stmt.limit(safe_limit))).scalars().all()
+
+        result: list[dict[str, object]] = []
+        for row in rows:
+            avg = float(row.sum_value) / max(1, int(row.sample_count))
+            result.append(
+                {
+                    "metric_name": row.metric_name,
+                    "bucket_start": row.bucket_start.isoformat(),
+                    "tags": row.tags,
+                    "sample_count": int(row.sample_count),
+                    "sum_value": float(row.sum_value),
+                    "avg_value": avg,
+                    "min_value": float(row.min_value) if row.min_value is not None else None,
+                    "max_value": float(row.max_value) if row.max_value is not None else None,
+                }
+            )
+        return result
+
+    async def _run(self) -> None:
+        while not self._shutdown_event.is_set():
+            try:
+                await asyncio.wait_for(self._shutdown_event.wait(), timeout=self._flush_interval_sec)
+            except TimeoutError:
+                pass
+            await self._flush_once()
+        await self._flush_once()
+
+    async def _flush_once(self) -> None:
+        drained: list[tuple[str, float, dict[str, str]]] = []
+        while True:
+            try:
+                drained.append(self._queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+
+        if not drained:
+            return
+
+        bucket_start = datetime.now(UTC).replace(second=0, microsecond=0)
+        aggregates: dict[tuple[str, str], _MetricAggregate] = {}
+
+        for metric_name, value, tags in drained:
+            tags_json = json.dumps(tags, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+            tags_hash = hashlib.sha256(tags_json.encode("ascii")).hexdigest()
+            key = (metric_name, tags_hash)
+            aggregate = aggregates.get(key)
+            if aggregate is None:
+                aggregate = _MetricAggregate(tags=tags)
+                aggregates[key] = aggregate
+            aggregate.add(value)
+
+        async with SessionFactory() as session:
+            for (metric_name, tags_hash), aggregate in aggregates.items():
+                stmt = select(OperationalMetricModel).where(
+                    OperationalMetricModel.metric_name == metric_name,
+                    OperationalMetricModel.bucket_start == bucket_start,
+                    OperationalMetricModel.tags_hash == tags_hash,
+                )
+                row = (await session.execute(stmt)).scalar_one_or_none()
+                if row is None:
+                    row = OperationalMetricModel(
+                        metric_name=metric_name,
+                        bucket_start=bucket_start,
+                        tags_hash=tags_hash,
+                        tags=aggregate.tags,
+                        sample_count=aggregate.sample_count,
+                        sum_value=aggregate.sum_value,
+                        min_value=aggregate.min_value,
+                        max_value=aggregate.max_value,
+                    )
+                    session.add(row)
+                    continue
+
+                row.sample_count += aggregate.sample_count
+                row.sum_value += aggregate.sum_value
+                if aggregate.min_value is not None:
+                    row.min_value = (
+                        aggregate.min_value
+                        if row.min_value is None
+                        else min(row.min_value, aggregate.min_value)
+                    )
+                if aggregate.max_value is not None:
+                    row.max_value = (
+                        aggregate.max_value
+                        if row.max_value is None
+                        else max(row.max_value, aggregate.max_value)
+                    )
+                row.tags = aggregate.tags
+
+            await session.commit()
+
+
+@lru_cache(maxsize=1)
+def get_metrics_store() -> DbMetricsStore:
+    return DbMetricsStore()

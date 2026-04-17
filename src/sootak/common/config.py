@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     rabbitmq_url: str = "amqp://admin:admin@localhost:5672/"
     queue_name_prepare: str = "q.transcription.prepare"
     queue_name_chunk: str = "q.transcription.chunk"
+    queue_broker_qos: int = 100
+
+    worker_processes: int = 4
+    worker_max_async_tasks: int = 25
+    worker_max_prefetch: int = 100
+    worker_prepare_io_fanout: int = 20
 
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7
@@ -57,6 +63,25 @@ class Settings(BaseSettings):
     asr_timeout_sec: int = 120
     asr_provider: Literal["openai_whisper"] = "openai_whisper"
     asr_fallback_on_error: bool = False
+    asr_rate_limit_enabled: bool = True
+    asr_rate_limit_refresh_sec: int = 3
+    asr_default_requests_per_minute: int = 500
+    asr_default_tokens_per_minute: int = 500000
+    asr_default_burst_requests: int = 20
+    asr_rate_limit_safety_factor: float = 1.0
+    asr_estimated_tokens_per_mb: int = 25000
+    asr_min_tokens_per_request: int = 200
+    asr_global_rate_limit_enabled: bool = True
+
+    redis_enabled: bool = False
+    redis_host: str = "localhost"
+    redis_port: int = 6379
+    redis_db: int = 0
+    redis_password: str = ""
+
+    metrics_db_enabled: bool = True
+    metrics_flush_interval_sec: int = 10
+    metrics_queue_maxsize: int = 10000
 
     download_temp_dir: str = "/tmp"
 

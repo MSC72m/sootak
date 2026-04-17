@@ -14,6 +14,7 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `postgres`: source of truth for jobs/events.
 - `rabbitmq`: Taskiq broker.
 - `minio`: local S3-compatible object storage.
+- `redis`: distributed cache for ASR rate-limit config.
 - `app`: FastAPI service.
 - `worker`: Taskiq worker for transcription queues.
 
@@ -23,6 +24,8 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `RABBITMQ_URL` (default `amqp://admin:admin@localhost:5672/`)
 - `QUEUE_NAME_PREPARE` (default `q.transcription.prepare`)
 - `QUEUE_NAME_CHUNK` (default `q.transcription.chunk`)
+- `QUEUE_BROKER_QOS` (default `100`)
+- `WORKER_PROCESSES`, `WORKER_MAX_ASYNC_TASKS`, `WORKER_MAX_PREFETCH`, `WORKER_PREPARE_IO_FANOUT`
 - `S3_BUCKET_NAME` (default `voice-messages`)
 - `S3_REGION` (default `us-east-1`)
 - `S3_ACCESS_KEY_ID` (default `minioadmin`)
@@ -31,6 +34,20 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `S3_ADDRESSING_STYLE` (default `path`)
 - `CHUNK_MIN_SEC`, `CHUNK_TARGET_SEC`, `CHUNK_MAX_SEC`
 - `CHUNK_SEARCH_RADIUS_SEC`, `CHUNK_SILENCE_NOISE_DB`, `CHUNK_SILENCE_MIN_DURATION_SEC`
+- `ASR_RATE_LIMIT_ENABLED` (default `true`)
+- `ASR_RATE_LIMIT_REFRESH_SEC` (default `3`)
+- `ASR_DEFAULT_REQUESTS_PER_MINUTE` (default `500`)
+- `ASR_DEFAULT_TOKENS_PER_MINUTE` (default `500000`)
+- `ASR_DEFAULT_BURST_REQUESTS` (default `20`)
+- `ASR_RATE_LIMIT_SAFETY_FACTOR` (default `1.0`)
+- `ASR_ESTIMATED_TOKENS_PER_MB` (default `25000`)
+- `ASR_MIN_TOKENS_PER_REQUEST` (default `200`)
+- `ASR_GLOBAL_RATE_LIMIT_ENABLED` (default `true`)
+- `REDIS_ENABLED` (default `false`)
+- `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, `REDIS_PASSWORD`
+- `METRICS_DB_ENABLED` (default `true`)
+- `METRICS_FLUSH_INTERVAL_SEC` (default `10`, recommended `5-10`)
+- `METRICS_QUEUE_MAXSIZE` (default `10000`)
 - `USE_MIRROR` (`true|false`, default `false`)
 - `RUNFLARE_DEBIAN_MIRROR` (default `http://mirror-linux.runflare.com/debian`)
 - `RUNFLARE_PYPI_MIRROR` (default `https://mirror-pypi.runflare.com/simple`)
@@ -58,6 +75,14 @@ DOCKER_BUILDKIT=1 docker run -d
 - `GET /v1/transcriptions/{transcription_id}/partial` for progressive transcript revisions.
 - `GET /v1/transcriptions/{transcription_id}/result` for final raw transcript.
 - `GET /health` for health check.
+- `PUT /v1/internal/admin/asr-limits` to upsert ASR provider limits.
+- `GET /v1/internal/admin/asr-limits/{provider}` to inspect effective limits.
+- `DELETE /v1/internal/admin/asr-limits/{provider}` to remove provider-specific override.
+- `GET /v1/internal/admin/metrics` to query DB-backed operational metrics.
+
+### ASR Limiting Docs
+
+- See `docs/asr-rate-limiting-v1.md` for architecture, diagrams, and tuning guidance.
 
 ### Notes About Mirrors
 

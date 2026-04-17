@@ -360,6 +360,101 @@ Response `200`:
 v1 behavior:
 - may return `501 Not Implemented` until payment activation phase.
 
+## 4.15 Internal Admin: Upsert ASR Provider Limits
+
+`PUT /v1/internal/admin/asr-limits`
+
+Purpose:
+- Internal control-plane endpoint for live ASR rate-limit tuning.
+- Updates DB source-of-truth and invalidates memory + Redis caches.
+
+Body (`application/json`):
+- `provider` required (`openai_whisper` currently)
+- `requests_per_minute` required integer > 0
+- `tokens_per_minute` required integer > 0
+- `burst_requests` required integer > 0
+- `is_enabled` required boolean
+
+Response `200`:
+
+```json
+{
+  "provider": "openai_whisper",
+  "requests_per_minute": 500,
+  "tokens_per_minute": 500000,
+  "burst_requests": 20,
+  "is_enabled": true
+}
+```
+
+## 4.16 Internal Admin: Get ASR Provider Limits
+
+`GET /v1/internal/admin/asr-limits/{provider}`
+
+Response `200`:
+
+```json
+{
+  "provider": "openai_whisper",
+  "requests_per_minute": 500,
+  "tokens_per_minute": 500000,
+  "burst_requests": 20,
+  "is_enabled": true
+}
+```
+
+## 4.17 Internal Admin: Delete ASR Provider Override
+
+`DELETE /v1/internal/admin/asr-limits/{provider}`
+
+Behavior:
+- Removes provider override row from DB.
+- Effective runtime config falls back to typed application defaults.
+
+Response `200`:
+
+```json
+{
+  "provider": "openai_whisper",
+  "deleted": true
+}
+```
+
+Internal endpoint policy:
+- These endpoints are operational/admin contracts (not product-facing).
+- Restrict to admin/trusted network access.
+- Apply auditing/logging for all mutations.
+
+## 4.18 Internal Admin: Query Operational Metrics
+
+`GET /v1/internal/admin/metrics?metric_name=...&limit=200`
+
+Purpose:
+- Read DB-backed aggregated runtime metrics for workers and rate limiter behavior.
+
+Query params:
+- `metric_name` optional exact filter.
+- `limit` optional integer (max 1000).
+
+Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "metric_name": "asr_limiter_wait_ms",
+      "bucket_start": "2026-04-17T21:40:00+00:00",
+      "tags": {"provider": "openai_whisper"},
+      "sample_count": 84,
+      "sum_value": 2319.4,
+      "avg_value": 27.612,
+      "min_value": 0.1,
+      "max_value": 201.2
+    }
+  ]
+}
+```
+
 ## 5) Error Shape
 
 ```json

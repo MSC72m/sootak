@@ -1,7 +1,7 @@
-import asyncio
 from datetime import UTC, datetime, timedelta
 from math import ceil
 
+from sootak.common.async_runtime import gather_with_fanout_limit
 from sootak.common.errors import InternalError
 from sootak.common.errors import NotFoundError
 from sootak.common.errors import ValidationError
@@ -166,8 +166,8 @@ class UploadService:
             if part_number <= 0 or part_number > total_parts:
                 raise ValidationError("part_numbers contain out-of-range values")
 
-        signed_urls = await asyncio.gather(
-            *(
+        signed_urls = await gather_with_fanout_limit(
+            [
                 self._storage.sign_upload_part(
                     key=key,
                     multipart_upload_id=multipart_upload_id,
@@ -175,7 +175,8 @@ class UploadService:
                     expires_in_sec=self._settings.s3_presign_expire_sec,
                 )
                 for part_number in unique_part_numbers
-            )
+            ],
+            max_concurrency=self._settings.s3_upload_max_concurrency,
         )
         signed = [
             SignedPartUrl(part_number=part_number, url=url)
