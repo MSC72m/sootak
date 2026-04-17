@@ -25,6 +25,10 @@ from sootak.modules.transcription.domain.events import TranscriptionEventType
 from sootak.platform.db.base import Base
 
 
+def _enum_values(enum_cls: type) -> list[str]:
+    return [str(member.value) for member in enum_cls]
+
+
 class UserModel(Base):
     __tablename__ = "users"
 
@@ -51,10 +55,22 @@ class TranscriptionModel(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     source_channel: Mapped[SourceChannel] = mapped_column(
-        Enum(SourceChannel, native_enum=False, validate_strings=True, length=32)
+        Enum(
+            SourceChannel,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=32,
+        )
     )
     status: Mapped[TranscriptionStatus] = mapped_column(
-        Enum(TranscriptionStatus, native_enum=False, validate_strings=True, length=32),
+        Enum(
+            TranscriptionStatus,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=32,
+        ),
         default=TranscriptionStatus.QUEUED,
     )
     audio_object_key: Mapped[str] = mapped_column(Text())
@@ -87,7 +103,13 @@ class UploadSessionModel(Base):
     transcription_id: Mapped[str | None] = mapped_column(ForeignKey("transcriptions.id"), nullable=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     source_channel: Mapped[SourceChannel] = mapped_column(
-        Enum(SourceChannel, native_enum=False, validate_strings=True, length=32),
+        Enum(
+            SourceChannel,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=32,
+        ),
         nullable=False,
     )
     object_key: Mapped[str] = mapped_column(Text(), nullable=False)
@@ -100,7 +122,13 @@ class UploadSessionModel(Base):
     uploaded_bytes: Mapped[int] = mapped_column(Integer, default=0)
     progress_percentage: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[UploadStatus] = mapped_column(
-        Enum(UploadStatus, native_enum=False, validate_strings=True, length=32),
+        Enum(
+            UploadStatus,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=32,
+        ),
         default=UploadStatus.INITIATED,
     )
     error_message: Mapped[str | None] = mapped_column(Text(), nullable=True)
@@ -133,7 +161,13 @@ class TranscriptionEventModel(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
     event_type: Mapped[TranscriptionEventType] = mapped_column(
-        Enum(TranscriptionEventType, native_enum=False, validate_strings=True, length=100)
+        Enum(
+            TranscriptionEventType,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=100,
+        )
     )
     event_version: Mapped[int] = mapped_column(Integer, default=1)
     payload: Mapped[dict[str, object]] = mapped_column(JSON)
@@ -152,7 +186,13 @@ class TranscriptionChunkModel(Base):
     transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
     chunk_index: Mapped[int] = mapped_column(Integer)
     status: Mapped[ChunkStatus] = mapped_column(
-        Enum(ChunkStatus, native_enum=False, validate_strings=True, length=32),
+        Enum(
+            ChunkStatus,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=32,
+        ),
         default=ChunkStatus.PENDING,
     )
     start_sec: Mapped[float] = mapped_column()

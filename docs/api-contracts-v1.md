@@ -368,6 +368,11 @@ Purpose:
 - Internal control-plane endpoint for live ASR rate-limit tuning.
 - Updates DB source-of-truth and invalidates memory + Redis caches.
 
+Operational notes:
+- Intended for SRE/backend operators, not end-user clients.
+- Safe to call while workers are processing; new limits propagate on next refresh/invalidation cycle.
+- Recommended workflow: start conservative, observe deny/wait metrics, then tune upward.
+
 Body (`application/json`):
 - `provider` required (`openai_whisper` currently)
 - `requests_per_minute` required integer > 0
@@ -390,6 +395,10 @@ Response `200`:
 ## 4.16 Internal Admin: Get ASR Provider Limits
 
 `GET /v1/internal/admin/asr-limits/{provider}`
+
+Meaning:
+- Returns the currently effective limit policy for a provider key.
+- Use this endpoint to confirm a previous update has propagated.
 
 Response `200`:
 
@@ -432,6 +441,14 @@ Internal endpoint policy:
 Purpose:
 - Read DB-backed aggregated runtime metrics for workers and rate limiter behavior.
 
+Metric semantics:
+- `sample_count`: number of observed samples in the bucket.
+- `sum_value`: total of all sample values in the bucket.
+- `avg_value`: computed as `sum_value / sample_count`.
+- `min_value` / `max_value`: extrema within the bucket.
+- `tags`: low-cardinality dimensions (for example `provider=openai_whisper`, `result=ok`).
+- `bucket_start`: UTC start time of aggregation bucket (minute-granularity currently).
+
 Query params:
 - `metric_name` optional exact filter.
 - `limit` optional integer (max 1000).
@@ -454,6 +471,27 @@ Response `200`:
   ]
 }
 ```
+
+Current metric catalog (v1):
+- `asr_limiter_wait_ms`: end-to-end limiter waiting time before ASR call.
+- `asr_estimated_tokens`: estimated token budget consumed per ASR call.
+- `asr_global_reserve`: global reservation outcomes, tagged by `result=ok|denied|fallback_local`.
+- `asr_local_wait_s`: local fallback wait duration when global reservation is unavailable.
+- `worker_prepare_duration_ms`: prepare worker total handling duration.
+- `worker_prepare_chunk_count`: number of chunks emitted by prepare phase.
+- `worker_chunk_duration_ms`: chunk worker handling duration.
+- `worker_chunk_transcript_chars`: produced transcript length for completed chunk tasks.
+
+How to add a new metric (engineering contract):
+1. Choose a stable `metric_name` that reflects one concern only.
+2. Use low-cardinality `tags` only (`provider`, `result`, `phase`); avoid IDs like `job_id`/`chunk_id`.
+3. Emit via the shared metrics store in hot paths (buffered, async, non-blocking).
+4. Update this document with name, unit, and interpretation.
+5. Validate with `GET /v1/internal/admin/metrics?metric_name=<name>` after deployment.
+
+Retention and volume guidance:
+- Metrics are aggregate buckets, not raw event rows, to keep write/read cost predictable.
+- Prefer increasing aggregation coverage over adding high-cardinality dimensions.
 
 ## 5) Error Shape
 
