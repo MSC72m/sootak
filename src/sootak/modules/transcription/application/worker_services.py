@@ -1,5 +1,6 @@
 import logging
 import time
+from typing import Awaitable, Callable
 
 from sootak.common.async_runtime import gather_with_fanout_limit
 from sootak.common.async_runtime import BaseLimiter
@@ -24,6 +25,54 @@ logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
 
 
+async def _run_idempotent_worker_job(
+    *,
+    repository: WorkerTranscriptionRepository,
+    envelope: MessageEnvelope,
+    payload: PreparePayload | ChunkPayload,
+    core_work: Callable[[], Awaitable[tuple[str, dict[str, Any]]]],
+    error_handler: Callable[[Exception], Awaitable[None]],
+    metric_name_prefix: str,
+) -> None:
+    """
+    Common worker job template for idempotent async processing.
+
+    Returns (result_ref, metrics_tags)
+    """
+    started = time.monotonic()
+    claimed = await repository.claim_internal_message(idempotency_key=envelope.idempotency_key)
+    if not claimed:
+        result_ref = await repository.find_internal_message_result(
+            idempotency_key=envelope.idempotency_key
+        )
+        if result_ref:
+            return
+        raise RuntimeError("message is already being processed")
+
+    try:
+        result_ref, extra_tags = await core_work()
+        await repository.complete_internal_message(
+            idempotency_key=envelope.idempotency_key,
+            result_ref=result_ref,
+        )
+        duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+        tags = {"result": "ok", **extra_tags}
+        await metrics_store.record(
+            metric_name=f"{metric_name_prefix}_duration_ms",
+            value=duration_ms,
+            tags=tags,
+        )
+    except (RuntimeError, ValueError, ValidationError) as exc:
+        duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+        await metrics_store.record(
+            metric_name=f"{metric_name_prefix}_duration_ms",
+            value=duration_ms,
+            tags={"result": "error"},
+        )
+        await error_handler(exc)
+        raise
+
+
 class PrepareTranscriptionWorkerService:
     def __init__(
         self,
@@ -40,17 +89,7 @@ class PrepareTranscriptionWorkerService:
         self._settings = get_settings()
 
     async def handle(self, envelope: MessageEnvelope, payload: PreparePayload) -> None:
-        started = time.monotonic()
-        claimed = await self._repository.claim_internal_message(idempotency_key=envelope.idempotency_key)
-        if not claimed:
-            result_ref = await self._repository.find_internal_message_result(
-                idempotency_key=envelope.idempotency_key
-            )
-            if result_ref:
-                return
-            raise RuntimeError("prepare message is already being processed")
-
-        try:
+        async def core_work() -> tuple[str, dict[str, Any]]:
             raw_path = await self._storage.download_to_tempfile(key=payload.audio_object_key)
             chunk_config = ChunkConfig(
                 min_sec=payload.chunk_config["min_sec"],
@@ -159,28 +198,9 @@ class PrepareTranscriptionWorkerService:
                 max_concurrency=self._settings.worker_prepare_io_fanout,
             )
 
-            await self._repository.complete_internal_message(
-                idempotency_key=envelope.idempotency_key,
-                result_ref=payload.transcription_id,
-            )
-            duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
-            await metrics_store.record(
-                metric_name="worker_prepare_duration_ms",
-                value=duration_ms,
-                tags={"result": "ok"},
-            )
-            await metrics_store.record(
-                metric_name="worker_prepare_chunk_count",
-                value=float(len(chunks)),
-                tags={"result": "ok"},
-            )
-        except (RuntimeError, ValueError, ValidationError):
-            duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
-            await metrics_store.record(
-                metric_name="worker_prepare_duration_ms",
-                value=duration_ms,
-                tags={"result": "error"},
-            )
+            return payload.transcription_id, {"chunk_count": float(len(chunks))}
+
+        async def error_handler(exc: Exception) -> None:
             logger.exception(
                 "prepare worker failed",
                 extra={
@@ -190,7 +210,15 @@ class PrepareTranscriptionWorkerService:
                 },
             )
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
-            raise
+
+        await _run_idempotent_worker_job(
+            repository=self._repository,
+            envelope=envelope,
+            payload=payload,
+            core_work=core_work,
+            error_handler=error_handler,
+            metric_name_prefix="worker_prepare",
+        )
 
 
 class TranscribeChunkWorkerService:
@@ -208,17 +236,7 @@ class TranscribeChunkWorkerService:
         self._asr_call_limiter = asr_call_limiter
 
     async def handle(self, envelope: MessageEnvelope, payload: ChunkPayload) -> None:
-        started = time.monotonic()
-        claimed = await self._repository.claim_internal_message(idempotency_key=envelope.idempotency_key)
-        if not claimed:
-            result_ref = await self._repository.find_internal_message_result(
-                idempotency_key=envelope.idempotency_key
-            )
-            if result_ref:
-                return
-            raise RuntimeError("chunk message is already being processed")
-
-        try:
+        async def core_work() -> tuple[str, dict[str, Any]]:
             chunk_local_path = await self._storage.download_to_tempfile(key=payload.chunk_object_key)
             if self._asr_call_limiter is None:
                 transcript_raw = await self._asr_adapter.transcribe_file(
@@ -248,28 +266,9 @@ class TranscribeChunkWorkerService:
                     transcript_raw=transcript_raw,
                 ),
             )
-            await self._repository.complete_internal_message(
-                idempotency_key=envelope.idempotency_key,
-                result_ref=payload.chunk_id,
-            )
-            duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
-            await metrics_store.record(
-                metric_name="worker_chunk_duration_ms",
-                value=duration_ms,
-                tags={"result": "ok"},
-            )
-            await metrics_store.record(
-                metric_name="worker_chunk_transcript_chars",
-                value=float(len(transcript_raw)),
-                tags={"result": "ok"},
-            )
-        except (RuntimeError, ValueError, ValidationError) as exc:
-            duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
-            await metrics_store.record(
-                metric_name="worker_chunk_duration_ms",
-                value=duration_ms,
-                tags={"result": "error"},
-            )
+            return payload.chunk_id, {"transcript_chars": float(len(transcript_raw))}
+
+        async def error_handler(exc: Exception) -> None:
             message = str(exc).strip()
             await self._repository.mark_chunk_failed(
                 transcription_id=payload.transcription_id,
@@ -296,4 +295,12 @@ class TranscribeChunkWorkerService:
                 },
             )
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
-            raise
+
+        await _run_idempotent_worker_job(
+            repository=self._repository,
+            envelope=envelope,
+            payload=payload,
+            core_work=core_work,
+            error_handler=error_handler,
+            metric_name_prefix="worker_chunk",
+        )
