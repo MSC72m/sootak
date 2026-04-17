@@ -8,36 +8,20 @@ from sootak.modules.transcription.application.upload_service import UploadServic
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
-from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
+from sootak.platform.container.providers import get_asr_limit_provider, get_publisher, get_storage
 from sootak.platform.db.session import get_db_session
 from sootak.platform.metrics.store import DbMetricsStore
 from sootak.platform.metrics.store import get_metrics_store
-from sootak.platform.queue.publisher import QueuePublisher
-from sootak.platform.storage.s3 import S3Storage
 
 
 @lru_cache(maxsize=1)
-def get_queue_publisher() -> QueuePublisher:
-    return QueuePublisher()
-
-
-@lru_cache(maxsize=1)
-def get_s3_storage() -> S3Storage:
-    return S3Storage()
-
-
-@lru_cache(maxsize=1)
-def get_asr_limit_provider() -> AsrLimitConfigProvider:
-    return AsrLimitConfigProvider()
-
-
 def get_db_metrics_store() -> DbMetricsStore:
     return get_metrics_store()
 
 
 def get_transcription_service(
     session: AsyncSession = Depends(get_db_session),
-    queue_publisher: QueuePublisher = Depends(get_queue_publisher),
+    queue_publisher = Depends(get_publisher),
 ) -> TranscriptionService:
     repository = SqlAlchemyTranscriptionRepository(session)
     return TranscriptionService(repository=repository, queue_publisher=queue_publisher)
@@ -45,7 +29,7 @@ def get_transcription_service(
 
 def get_upload_service(
     session: AsyncSession = Depends(get_db_session),
-    storage: S3Storage = Depends(get_s3_storage),
+    storage = Depends(get_storage),
 ) -> UploadService:
     repository = SqlAlchemyTranscriptionRepository(session)
     return UploadService(

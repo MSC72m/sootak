@@ -1,57 +1,26 @@
 from typing import Any
 
 from sootak.common.config import get_settings
-from sootak.modules.audio_chunking.service import AudioChunkingService
 from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
 )
 from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
-from sootak.platform.asr.call_limiter import AsrCallLimiter
-from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
-from sootak.platform.asr.factory import build_asr_adapter
+from sootak.platform.container.providers import (
+    get_asr_adapter,
+    get_asr_call_limiter,
+    get_asr_limit_provider,
+    get_chunking,
+    get_publisher,
+    get_storage,
+)
 from sootak.platform.db.session import SessionFactory
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, MessageType, PreparePayload
-from sootak.platform.queue.publisher import QueuePublisher
-from sootak.platform.storage.s3 import S3Storage
 from functools import lru_cache
 
 
 settings = get_settings()
-
-
-@lru_cache(maxsize=1)
-def get_asr_adapter():
-    return build_asr_adapter()
-
-
-@lru_cache(maxsize=1)
-def get_asr_limit_provider() -> AsrLimitConfigProvider:
-    return AsrLimitConfigProvider()
-
-
-@lru_cache(maxsize=1)
-def get_asr_call_limiter() -> AsrCallLimiter:
-    return AsrCallLimiter(
-        provider=settings.asr_provider,
-        config_provider=get_asr_limit_provider(),
-    )
-
-
-@lru_cache(maxsize=1)
-def get_storage() -> S3Storage:
-    return S3Storage()
-
-
-@lru_cache(maxsize=1)
-def get_chunking() -> AudioChunkingService:
-    return AudioChunkingService()
-
-
-@lru_cache(maxsize=1)
-def get_publisher() -> QueuePublisher:
-    return QueuePublisher()
 
 
 @broker.task(task_name=MessageType.TRANSCRIPTION_PREPARE_V1)
