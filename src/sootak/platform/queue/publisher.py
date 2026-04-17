@@ -3,6 +3,7 @@ from taskiq.kicker import AsyncKicker
 from sootak.common.config import get_settings
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import build_chunk_message, build_prepare_message
+from sootak.platform.storage.chunk_config import default_chunk_config
 
 
 class QueuePublisher:
@@ -26,14 +27,7 @@ class QueuePublisher:
             audio_object_key=audio_object_key,
             language_hint=language_hint,
             trace_id=trace_id,
-            chunk_config={
-                "min_sec": self._settings.chunk_min_sec,
-                "target_sec": self._settings.chunk_target_sec,
-                "max_sec": self._settings.chunk_max_sec,
-                "search_radius_sec": self._settings.chunk_search_radius_sec,
-                "silence_noise_db": self._settings.chunk_silence_noise_db,
-                "silence_min_duration_sec": self._settings.chunk_silence_min_duration_sec,
-            },
+            chunk_config=default_chunk_config(),
         )
         kicker = AsyncKicker(
             task_name="transcription.prepare.v1",

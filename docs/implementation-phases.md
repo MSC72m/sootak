@@ -26,7 +26,9 @@ This document names and scopes implementation phases for agent execution.
 Phase 2 status in this repository:
 
 - Functionally complete with equivalent route naming under `/v1/transcriptions` and queue names `q.transcription.prepare` / `q.transcription.chunk`.
-- Includes responsive ingestion (`uploading -> queued`) and end-to-end chunked transcription processing.
+- Includes responsive direct-upload ingestion (`initiated -> uploading -> uploaded`) and end-to-end chunked transcription processing.
+- Includes direct upload control plane under `/v1/uploads/*` for presigned multipart ingestion.
+- Keeps `POST /v1/transcriptions` canonical; completed `upload_id` can be reused there to avoid re-upload.
 
 ## Phase 3 - Bale Integration First
 

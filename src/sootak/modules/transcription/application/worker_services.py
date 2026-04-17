@@ -1,3 +1,4 @@
+from sootak.common.errors import ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.config import ChunkConfig
 from sootak.modules.transcription.application.contracts import (
@@ -130,7 +131,7 @@ class PrepareTranscriptionWorkerService:
                 idempotency_key=envelope.idempotency_key,
                 result_ref=payload.transcription_id,
             )
-        except Exception:
+        except (RuntimeError, ValueError, ValidationError):
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
             raise
 
@@ -184,7 +185,7 @@ class TranscribeChunkWorkerService:
                 idempotency_key=envelope.idempotency_key,
                 result_ref=payload.chunk_id,
             )
-        except Exception as exc:
+        except (RuntimeError, ValueError, ValidationError) as exc:
             message = str(exc).strip()
             await self._repository.mark_chunk_failed(
                 transcription_id=payload.transcription_id,

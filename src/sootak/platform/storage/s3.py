@@ -1,6 +1,4 @@
-import asyncio
 import json
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,9 +7,12 @@ import aioboto3
 import aiofiles
 import boto3
 from botocore.config import Config
-from boto3.s3.transfer import TransferConfig
-from fastapi import UploadFile
+from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError
+from sootak.modules.transcription.application.upload_contracts import UploadPartETag
 from sootak.common.config import get_settings
+from sootak.common.errors import InternalError
+from sootak.common.errors import ValidationError
 
 
 class S3Storage:
@@ -24,109 +25,136 @@ class S3Storage:
             retries={"max_attempts": self._settings.s3_retries_max_attempts, "mode": "standard"},
             s3={"addressing_style": self._settings.s3_addressing_style},
         )
-        self._transfer_config = TransferConfig(
-            multipart_threshold=self._settings.s3_upload_multipart_threshold_mb * 1024 * 1024,
-            multipart_chunksize=self._settings.s3_upload_multipart_chunksize_mb * 1024 * 1024,
-            max_concurrency=self._settings.s3_upload_max_concurrency,
-            use_threads=True,
-        )
 
-    def build_raw_audio_key(self, *, transcription_id: str, filename: str | None) -> str:
+    def build_raw_audio_key(self, *, upload_id: str, filename: str | None) -> str:
         timestamp = datetime.now(tz=UTC)
         suffix = Path(filename or "audio.bin").suffix.lstrip(".") or "bin"
-        return f"raw/{timestamp:%Y/%m}/{transcription_id}/input.{suffix}"
+        return f"raw/{timestamp:%Y/%m}/{upload_id}/input.{suffix}"
 
-    def build_raw_audio_metadata(self, *, transcription_id: str, user_id: str) -> dict[str, str]:
-        return {
-            "job-id": transcription_id,
-            "user-id": user_id,
-            "artifact-type": "raw",
-            "created-at": datetime.now(tz=UTC).isoformat(),
+    def _boto_client(self) -> Any:
+        return boto3.client(
+            "s3",
+            endpoint_url=self._settings.s3_endpoint_url,
+            region_name=self._settings.s3_region,
+            aws_access_key_id=self._settings.s3_access_key_id,
+            aws_secret_access_key=self._settings.s3_secret_access_key,
+            config=self._client_config,
+        )
+
+    async def create_multipart_upload(
+        self,
+        *,
+        key: str,
+        content_type: str,
+        metadata: dict[str, str],
+    ) -> str:
+        try:
+            async with self._session.client(
+                "s3",
+                endpoint_url=self._settings.s3_endpoint_url,
+                region_name=self._settings.s3_region,
+                aws_access_key_id=self._settings.s3_access_key_id,
+                aws_secret_access_key=self._settings.s3_secret_access_key,
+                config=self._client_config,
+            ) as client:
+                response = await client.create_multipart_upload(
+                    Bucket=self._settings.s3_bucket_name,
+                    Key=key,
+                    ContentType=content_type,
+                    Metadata=metadata,
+                )
+            return str(response["UploadId"])
+        except ClientError as exc:
+            raise ValidationError("failed to create multipart upload") from exc
+        except BotoCoreError as exc:
+            raise InternalError("storage transport error") from exc
+
+    async def sign_upload_part(
+        self,
+        *,
+        key: str,
+        multipart_upload_id: str,
+        part_number: int,
+        expires_in_sec: int,
+    ) -> str:
+        try:
+            client = self._boto_client()
+            return str(
+                client.generate_presigned_url(
+                    ClientMethod="upload_part",
+                    Params={
+                        "Bucket": self._settings.s3_bucket_name,
+                        "Key": key,
+                        "UploadId": multipart_upload_id,
+                        "PartNumber": part_number,
+                    },
+                    ExpiresIn=expires_in_sec,
+                )
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise InternalError("failed to sign upload part") from exc
+
+    async def complete_multipart_upload(
+        self,
+        *,
+        key: str,
+        multipart_upload_id: str,
+        parts: list[UploadPartETag],
+    ) -> None:
+        sorted_parts = sorted(parts, key=lambda item: item.part_number)
+        multipart = {
+            "Parts": [
+                {"ETag": part.etag, "PartNumber": part.part_number}
+                for part in sorted_parts
+            ]
         }
-
-    async def persist_upload_to_temp(self, *, file: UploadFile) -> str:
-        suffix = Path(file.filename or "audio.bin").suffix or ".bin"
-        temp_dir = Path(self._settings.upload_temp_dir)
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_name = str(
-            temp_dir / f"sootak-upload-{datetime.now(tz=UTC).strftime('%Y%m%d%H%M%S%f')}{suffix}"
-        )
-
-        await file.seek(0)
-        async with aiofiles.open(tmp_name, "wb") as tmp:
-            while True:
-                chunk = await file.read(self._settings.upload_spool_chunk_size_kb * 1024)
-                if not chunk:
-                    break
-                await tmp.write(chunk)
-        return tmp_name
-
-    def _upload_fileobj_managed(
-        self,
-        *,
-        bucket: str,
-        key: str,
-        metadata: dict[str, str],
-        file_obj: Any,
-    ) -> None:
-        client = boto3.client(
+        async with self._session.client(
             "s3",
             endpoint_url=self._settings.s3_endpoint_url,
             region_name=self._settings.s3_region,
             aws_access_key_id=self._settings.s3_access_key_id,
             aws_secret_access_key=self._settings.s3_secret_access_key,
             config=self._client_config,
-        )
-        extra_args = {"Metadata": metadata}
-        client.upload_fileobj(
-            Fileobj=file_obj,
-            Bucket=bucket,
-            Key=key,
-            ExtraArgs=extra_args,
-            Config=self._transfer_config,
-        )
+        ) as client:
+            try:
+                await client.complete_multipart_upload(
+                    Bucket=self._settings.s3_bucket_name,
+                    Key=key,
+                    UploadId=multipart_upload_id,
+                    MultipartUpload=multipart,
+                )
+            except ClientError as exc:
+                await client.abort_multipart_upload(
+                    Bucket=self._settings.s3_bucket_name,
+                    Key=key,
+                    UploadId=multipart_upload_id,
+                )
+                raise ValidationError("invalid multipart parts or upload state") from exc
+            except BotoCoreError as exc:
+                raise InternalError("storage transport error") from exc
 
-    def _upload_path_managed(
-        self,
-        *,
-        bucket: str,
-        key: str,
-        metadata: dict[str, str],
-        path: str,
-    ) -> None:
-        client = boto3.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        )
-        client.upload_file(
-            Filename=path,
-            Bucket=bucket,
-            Key=key,
-            ExtraArgs={"Metadata": metadata},
-            Config=self._transfer_config,
-        )
-
-    async def upload_path_as_raw_audio(
+    async def abort_multipart_upload(
         self,
         *,
         key: str,
-        path: str,
-        metadata: dict[str, str],
+        multipart_upload_id: str,
     ) -> None:
-        started = time.perf_counter()
-        await asyncio.to_thread(
-            self._upload_path_managed,
-            bucket=self._settings.s3_bucket_name,
-            key=key,
-            metadata=metadata,
-            path=path,
-        )
-        elapsed = round(time.perf_counter() - started, 3)
-        print(f"[s3] upload_path_as_raw_audio key={key} seconds={elapsed}")
+        try:
+            async with self._session.client(
+                "s3",
+                endpoint_url=self._settings.s3_endpoint_url,
+                region_name=self._settings.s3_region,
+                aws_access_key_id=self._settings.s3_access_key_id,
+                aws_secret_access_key=self._settings.s3_secret_access_key,
+                config=self._client_config,
+            ) as client:
+                await client.abort_multipart_upload(
+                    Bucket=self._settings.s3_bucket_name,
+                    Key=key,
+                    UploadId=multipart_upload_id,
+                )
+        except (ClientError, BotoCoreError) as exc:
+            raise InternalError("failed to abort multipart upload") from exc
 
     async def download_to_tempfile(self, *, key: str) -> str:
         suffix = Path(key).suffix or ".bin"
@@ -140,7 +168,7 @@ class S3Storage:
         ) as client:
             response = await client.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
             body = await response["Body"].read()
-        temp_dir = Path(self._settings.upload_temp_dir)
+        temp_dir = Path(self._settings.download_temp_dir)
         temp_dir.mkdir(parents=True, exist_ok=True)
         tmp_name = str(temp_dir / f"sootak-download-{datetime.now(tz=UTC).strftime('%Y%m%d%H%M%S%f')}{suffix}")
         async with aiofiles.open(tmp_name, "wb") as tmp:

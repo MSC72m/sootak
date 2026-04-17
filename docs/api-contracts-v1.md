@@ -12,7 +12,7 @@ Design goals:
 
 - Versioning: `/v1/...`
 - Auth: bearer token or integration token.
-- Transport: JSON + multipart for upload.
+- Transport: JSON (upload + transcription control plane).
 - Async pattern: create request -> poll status/partial/result.
 - Idempotency: `Idempotency-Key` supported on create endpoints.
 
@@ -31,6 +31,7 @@ Note:
 ## 3) Status Enums
 
 ## 3.1 Transcription Status
+- `uploading`
 - `queued`
 - `processing`
 - `partial_available`
@@ -47,15 +48,98 @@ Note:
 
 ## 4) Endpoints
 
-## 4.1 Start Transcription
+## 4.1 Initiate Upload (Direct-to-S3)
+
+`POST /v1/uploads/initiate`
+
+Body (`application/json`):
+- `source_channel` required (`web|bale|telegram|rubika`)
+- `filename` required
+- `content_type` required
+- `size_bytes` required
+- `language_hint` optional
+- `single_speaker_mode` optional (default false)
+
+Response `202`:
+
+```json
+{
+  "upload_id": "upl_01J...",
+  "status": "uploading",
+  "progress_percentage": 0,
+  "object_key": "raw/2026/04/upl_01J.../input.mp3",
+  "multipart_upload_id": "2~AbCd",
+  "total_parts": 8,
+  "expires_at": "2026-04-11T13:34:56Z",
+  "complete_url": "/v1/uploads/upl_01J.../complete"
+}
+```
+
+## 4.2 Sign Upload Parts
+
+`POST /v1/uploads/{upload_id}/parts/sign`
+
+Body (`application/json`):
+- `part_numbers` required integer array
+
+Response `200`:
+
+```json
+{
+  "upload_id": "upl_01J...",
+  "parts": [
+    {"part_number": 1, "url": "https://..."},
+    {"part_number": 2, "url": "https://..."}
+  ]
+}
+```
+
+## 4.3 Complete Upload
+
+`POST /v1/uploads/{upload_id}/complete`
+
+Body (`application/json`):
+- `parts` required array of `{part_number, etag}`
+
+Response `200`:
+
+```json
+{
+  "upload_id": "upl_01J...",
+  "status": "uploaded",
+  "progress_percentage": 100
+}
+```
+
+## 4.4 Report Upload Progress
+
+`POST /v1/uploads/{upload_id}/progress`
+
+Body (`application/json`):
+- `uploaded_parts` required integer
+
+Response `200`:
+
+```json
+{
+  "upload_id": "upl_01J...",
+  "status": "uploading",
+  "progress_percentage": 18
+}
+```
+
+## 4.5 Start Transcription (Canonical)
 
 `POST /v1/transcriptions`
 
-Body (`multipart/form-data`):
-- `file` required
-- `source_channel` required (`web|bale|telegram|rubika`)
+Body (`application/json`):
+- `upload_id` required (must reference a completed upload session)
 - `language_hint` optional
 - `single_speaker_mode` optional (default false)
+
+Behavior notes:
+- Canonical ingestion path is upload-first (`/v1/uploads/*`) then transcription creation by `upload_id`.
+- `upload_id` reuse is supported to avoid re-uploading the same media in repeated test/client runs.
 
 Response `202`:
 
@@ -72,7 +156,7 @@ Response `202`:
 }
 ```
 
-## 4.2 Get Transcription Status
+## 4.6 Get Transcription Status
 
 `GET /v1/transcriptions/{transcription_id}`
 
@@ -92,7 +176,7 @@ Response `200`:
 }
 ```
 
-## 4.3 Get Partial Transcript
+## 4.7 Get Partial Transcript
 
 `GET /v1/transcriptions/{transcription_id}/partial?since_revision=14`
 
@@ -112,7 +196,7 @@ Response `200`:
 Response `204`:
 - no newer revision than `since_revision`.
 
-## 4.4 Get Final Transcript
+## 4.8 Get Final Transcript
 
 `GET /v1/transcriptions/{transcription_id}/result`
 
@@ -288,6 +372,14 @@ v1 behavior:
   "trace_id": "trc_01J..."
 }
 ```
+
+Common error codes:
+- `VALIDATION_ERROR` (400/422)
+- `UNAUTHORIZED` (401)
+- `FORBIDDEN` (403)
+- `NOT_FOUND` (404)
+- `CONFLICT` (409)
+- `INTERNAL_ERROR` (500)
 
 ## 6) Status Codes
 

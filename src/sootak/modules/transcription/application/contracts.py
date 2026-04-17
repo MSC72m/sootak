@@ -1,66 +1,7 @@
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 from typing import Protocol
 
-from fastapi import UploadFile
-
 from sootak.modules.transcription.domain.entities import Transcription
-
-
-@dataclass(slots=True)
-class CreateTranscriptionInput:
-    file: UploadFile
-    source_channel: str
-    language_hint: str | None
-    single_speaker_mode: bool
-    idempotency_key: str | None
-
-
-@dataclass(slots=True)
-class CreateTranscriptionOutput:
-    transcription_id: str
-    status: str
-    created_at: datetime
-
-
-@dataclass(slots=True)
-class DeferredUploadPlan:
-    transcription_id: str
-    user_id: str
-    source_channel: str
-    language_hint: str | None
-    trace_id: str
-    audio_object_key: str
-    temp_file_path: str
-
-
-@dataclass(slots=True)
-class TranscriptionStatusOutput:
-    transcription_id: str
-    status: str
-    chunk_total: int
-    chunk_done: int
-    chunk_failed: int
-    updated_at: datetime
-
-
-@dataclass(slots=True)
-class PartialOutput:
-    transcription_id: str
-    status: str
-    revision: int
-    assembled_until_chunk: int
-    text: str
-    updated_at: datetime
-
-
-@dataclass(slots=True)
-class ResultOutput:
-    transcription_id: str
-    status: str
-    text: str
-    completed_at: datetime
 
 
 class TranscriptionRepository(Protocol):
@@ -95,12 +36,55 @@ class TranscriptionRepository(Protocol):
         payload: dict[str, object],
     ) -> None: ...
 
-    async def set_status(
+    async def create_upload_session(
         self,
         *,
-        transcription_id: str,
+        upload_id: str,
+        user_id: str,
+        source_channel: str,
+        object_key: str,
+        bucket_name: str,
+        content_type: str,
+        expected_size_bytes: int,
+        multipart_upload_id: str,
+        total_parts: int,
+        idempotency_key: str | None,
+    ) -> str | None: ...
+
+    async def find_upload_session_by_idempotency_key(
+        self,
+        *,
+        idempotency_key: str,
+    ) -> str | None: ...
+
+    async def get_upload_session(self, *, upload_id: str) -> dict[str, object] | None: ...
+
+    async def set_upload_progress(
+        self,
+        *,
+        upload_id: str,
+        uploaded_parts: int,
+        uploaded_bytes: int,
+        progress_percentage: int,
         status: str,
     ) -> None: ...
+
+    async def set_upload_progress_from_parts(
+        self,
+        *,
+        upload_id: str,
+        uploaded_parts: int,
+        status: str,
+    ) -> None: ...
+
+    async def fail_upload_session(self, *, upload_id: str, message: str) -> None: ...
+
+    async def attach_upload_session_to_transcription(
+        self,
+        *,
+        upload_id: str,
+        transcription_id: str,
+    ) -> str | None: ...
 
 
 class QueuePublisherPort(Protocol):
@@ -128,21 +112,6 @@ class QueuePublisherPort(Protocol):
         trace_id: str,
     ) -> None: ...
 
-
-class StoragePort(Protocol):
-    def build_raw_audio_key(self, *, transcription_id: str, filename: str | None) -> str: ...
-
-    def build_raw_audio_metadata(self, *, transcription_id: str, user_id: str) -> dict[str, str]: ...
-
-    async def persist_upload_to_temp(self, *, file: UploadFile) -> str: ...
-
-    async def upload_path_as_raw_audio(
-        self,
-        *,
-        key: str,
-        path: str,
-        metadata: dict[str, str],
-    ) -> None: ...
 
 class WorkerStoragePort(Protocol):
     async def download_to_tempfile(self, *, key: str) -> str: ...

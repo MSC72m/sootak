@@ -41,7 +41,8 @@ class Settings(BaseSettings):
     s3_upload_multipart_threshold_mb: int = 8
     s3_upload_multipart_chunksize_mb: int = 8
     s3_upload_max_concurrency: int = 10
-    upload_spool_chunk_size_kb: int = 1024
+    s3_max_upload_parts: int = 10000
+    s3_presign_expire_sec: int = 3600
 
     chunk_min_sec: float = 15.0
     chunk_target_sec: float = 25.0
@@ -57,7 +58,7 @@ class Settings(BaseSettings):
     asr_provider: Literal["openai_whisper"] = "openai_whisper"
     asr_fallback_on_error: bool = False
 
-    upload_temp_dir: str = "/tmp"
+    download_temp_dir: str = "/tmp"
 
     retention_raw_audio_days: int = 7
     retention_chunks_days: int = 3

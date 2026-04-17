@@ -45,6 +45,7 @@ Indexes:
 - `source_channel` text
 - `status` text
 - `audio_object_key` text
+- `progress_percentage` int default 0
 - `audio_duration_sec` numeric nullable
 - `chunk_total` int default 0
 - `chunk_done` int default 0
@@ -62,7 +63,7 @@ Indexes:
 - `canceled_at` nullable
 
 Constraints:
-- check `status in ('queued','processing','partial_available','completed','failed','canceled')`
+- check `status in ('uploading','queued','processing','partial_available','completed','failed','canceled')`
 
 Indexes:
 - `(user_id, created_at desc)`
@@ -97,7 +98,38 @@ Indexes:
 - `(transcription_id, status)`
 - `(status, updated_at)`
 
-## 2.5 `outputs`
+## 2.5 `upload_sessions`
+
+- `id` pk
+- `transcription_id` nullable fk -> transcriptions(id)
+- `user_id` fk -> users(id)
+- `source_channel` text
+- `object_key` text
+- `bucket_name` text
+- `content_type` text
+- `expected_size_bytes` int
+- `multipart_upload_id` text
+- `total_parts` int
+- `uploaded_parts` int default 0
+- `uploaded_bytes` int default 0
+- `progress_percentage` int default 0
+- `status` text
+- `error_message` text nullable
+- `created_at`
+- `updated_at`
+
+Constraints:
+- check `status in ('initiated','uploading','uploaded','failed','aborted','expired')`
+
+Behavior:
+- Upload sessions are created independently from transcription rows.
+- `transcription_id` is attached when `POST /v1/transcriptions` is called with a completed `upload_id`.
+
+Indexes:
+- `(status, created_at)`
+- `(transcription_id)`
+
+## 2.6 `outputs`
 
 - `id` pk
 - `transcription_id` fk -> transcriptions(id)
@@ -115,7 +147,7 @@ Constraints:
 Indexes:
 - `(transcription_id, output_type, revision desc)`
 
-## 2.6 `ai_runs`
+## 2.7 `ai_runs`
 
 - `id` pk
 - `transcription_id` fk -> transcriptions(id)
@@ -138,7 +170,7 @@ Indexes:
 - `(user_id, created_at)`
 - `(status, created_at)`
 
-## 2.7 `transcription_events`
+## 2.8 `transcription_events`
 
 - `id` pk
 - `transcription_id` fk -> transcriptions(id)
@@ -152,7 +184,7 @@ Indexes:
 - `(transcription_id, created_at)`
 - `(event_type, created_at)`
 
-## 2.8 `idempotency_records`
+## 2.9 `idempotency_records`
 
 - `id` pk
 - `scope` text (`external_request|internal_message`)
@@ -168,7 +200,7 @@ Constraints:
 Indexes:
 - `(expires_at)`
 
-## 2.9 `usage_counters`
+## 2.10 `usage_counters`
 
 - `id` pk
 - `transcription_id` fk -> transcriptions(id)
@@ -184,7 +216,7 @@ Indexes:
 - `(user_id, created_at)`
 - `(transcription_id)`
 
-## 2.10 `plans`
+## 2.11 `plans`
 
 - `id` pk
 - `code` text unique
@@ -198,7 +230,7 @@ Indexes:
 Indexes:
 - `(code)`
 
-## 2.11 `subscriptions`
+## 2.12 `subscriptions`
 
 - `id` pk
 - `user_id` fk -> users(id)
@@ -216,7 +248,7 @@ Indexes:
 - `(user_id, status)`
 - `(ends_at)`
 
-## 2.12 `wallet_ledger_entries`
+## 2.13 `wallet_ledger_entries`
 
 - `id` pk
 - `user_id` fk -> users(id)
@@ -231,7 +263,7 @@ Indexes:
 - `(user_id, created_at)`
 - `(source_ref)`
 
-## 2.13 `payment_intents`
+## 2.14 `payment_intents`
 
 - `id` pk
 - `user_id` fk -> users(id)
@@ -252,7 +284,7 @@ Indexes:
 - `(user_id, created_at)`
 - `(provider, provider_intent_ref)`
 
-## 2.14 `payment_transactions`
+## 2.15 `payment_transactions`
 
 - `id` pk
 - `payment_intent_id` fk -> payment_intents(id)
@@ -271,7 +303,7 @@ Indexes:
 - `(payment_intent_id, created_at)`
 - `(status, created_at)`
 
-## 2.15 `audio_chunk_manifests`
+## 2.16 `audio_chunk_manifests`
 
 - `id` pk
 - `transcription_id` fk -> transcriptions(id)

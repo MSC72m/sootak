@@ -31,6 +31,18 @@ It is optimized for this repository's product and architecture direction.
 - Optimize for correctness and observability before optimization tricks.
 - Keep async non-blocking by default (`asyncio` first mindset).
 - Treat specs as source of truth; code, tests, and PRs must map to them.
+- Keep upload and transcription APIs decoupled:
+  - `/v1/uploads/*` handles direct-upload orchestration only.
+  - `POST /v1/transcriptions` remains canonical for creating/transferring work to transcription pipeline.
+  - Upload session reuse is required for client/test efficiency (no forced re-upload per run).
+  - Do not reintroduce direct file upload ingestion path for transcription creation.
+
+### 1.0 API Shape Consistency Rule
+
+- Do not return duplicated/derived links or IDs from multiple endpoints unless required by an explicit consumer contract.
+- `POST /v1/uploads/initiate` and related upload endpoints should return upload-session-centric fields only.
+- Poll URLs are owned by transcription create/status contracts, not upload contracts.
+- Avoid pre-generating or leaking transcription response shape in upload endpoints.
 
 ### SHOULD
 
@@ -140,6 +152,8 @@ It is optimized for this repository's product and architecture direction.
 - Use specific exception classes; avoid broad `except Exception` unless re-raising with context.
 - Never silently swallow errors.
 - Classify retryable vs non-retryable errors explicitly for async handlers.
+- Never allow blanket exceptions in production paths (`except Exception`, bare `except`) unless at a process boundary where error is immediately normalized/re-raised.
+- API handlers must return sanitized, structured errors (no raw stack traces in responses).
 
 ### Performance and pythonic behavior
 
@@ -251,6 +265,8 @@ It is optimized for this repository's product and architecture direction.
 - Principle of Least Astonishment: code should behave how an experienced engineer expects.
 - Separation of Concerns: keep transport, domain logic, persistence, and infra concerns isolated.
 - Fail Fast + Safe Defaults: invalid states rejected early; defaults are explicit and conservative.
+- Reuse-first policy: when logic is repeated 2+ times, extract and reuse a helper/function/object with clear ownership.
+- Avoid one-off helper clutter: do not create helpers for single-use code; prefer helpers that genuinely reduce duplication and keep call-sites cleaner.
 
 ## 11) Anti-Patterns to Reject
 
@@ -268,6 +284,8 @@ It is optimized for this repository's product and architecture direction.
 - Massive DTO/model churn causing serialization overhead in tight loops.
 - Fat routers and anemic services.
 - Catch-all utility modules (`utils.py`) that become dumping grounds.
+- Blanket exception catching (`except Exception`, bare `except`) in non-boundary code.
+- Copy-paste logic across services/routers when shared helper/abstraction is feasible and clearer.
 
 ## 12) Tooling and Quality Gates
 

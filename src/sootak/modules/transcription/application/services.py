@@ -1,8 +1,8 @@
-from pathlib import Path
-
-from fastapi import UploadFile
+from dataclasses import dataclass
+from datetime import datetime
 
 from sootak.app.api.schemas import (
+    CreateTranscriptionRequest,
     CreateTranscriptionResponse,
     GetTranscriptionResponse,
     PartialResponse,
@@ -11,18 +11,12 @@ from sootak.app.api.schemas import (
     TranscriptionProgress,
 )
 from sootak.common.contracts import utcnow
-from sootak.common.config import get_settings
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import (
-    DeferredUploadPlan,
     QueuePublisherPort,
-    StoragePort,
     TranscriptionRepository,
 )
-
-
-ALLOWED_SOURCE_CHANNELS = {"web", "bale", "telegram", "rubika"}
 
 
 class TranscriptionService:
@@ -31,141 +25,84 @@ class TranscriptionService:
         *,
         repository: TranscriptionRepository,
         queue_publisher: QueuePublisherPort,
-        storage: StoragePort,
     ):
         self._repository = repository
         self._queue_publisher = queue_publisher
-        self._storage = storage
-        self._settings = get_settings()
 
     async def create_transcription(
         self,
         *,
-        file: UploadFile,
-        source_channel: str,
-        language_hint: str | None,
-        single_speaker_mode: bool,
+        data: CreateTranscriptionRequest,
         idempotency_key: str | None,
-    ) -> tuple[CreateTranscriptionResponse, DeferredUploadPlan]:
-        del single_speaker_mode
-        if source_channel not in ALLOWED_SOURCE_CHANNELS:
-            raise ValidationError("source_channel must be one of web|bale|telegram|rubika")
-        if not file.filename:
-            raise ValidationError("file name is required")
+    ) -> CreateTranscriptionResponse:
+        upload_id = data.upload_id
+        language_hint = data.language_hint
+        upload_context = await self._get_uploaded_session(upload_id=upload_id)
+        session_source_channel = upload_context.source_channel
+        linked_transcription_id = upload_context.transcription_id
+        if linked_transcription_id is not None:
+            entity = await self._repository.get_by_id(linked_transcription_id)
+            if entity is not None and entity.status in {
+                "queued",
+                "processing",
+                "partial_available",
+                "completed",
+                "failed",
+            }:
+                return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
-        transcription_id = new_id("trn")
-        user_id = new_id("usr")
-        trace_id = new_id("trc")
-
-        audio_object_key = self._storage.build_raw_audio_key(
-            transcription_id=transcription_id,
-            filename=file.filename,
-        )
-        temp_file_path = await self._storage.persist_upload_to_temp(file=file)
-
+        requested_transcription_id = linked_transcription_id or new_id("trn")
+        effective_idempotency_key = idempotency_key or f"upload_session:{upload_id}"
         entity = await self._repository.create(
-            transcription_id=transcription_id,
-            user_id=user_id,
-            source_channel=source_channel,
-            audio_object_key=audio_object_key,
-            status="uploading",
-            idempotency_key=idempotency_key,
+            transcription_id=requested_transcription_id,
+            user_id=upload_context.user_id,
+            source_channel=session_source_channel,
+            audio_object_key=upload_context.object_key,
+            status="queued",
+            idempotency_key=effective_idempotency_key,
         )
+        attached_transcription_id = await self._repository.attach_upload_session_to_transcription(
+            upload_id=upload_id,
+            transcription_id=entity.id,
+        )
+        if attached_transcription_id is not None and attached_transcription_id != entity.id:
+            attached = await self._repository.get_by_id(attached_transcription_id)
+            if attached is not None:
+                return self._create_response(
+                    entity_id=attached.id,
+                    status=attached.status,
+                    created_at=attached.created_at,
+                )
+
+        if linked_transcription_id is not None or entity.id != requested_transcription_id:
+            return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
+
+        if entity.status in {"processing", "partial_available", "completed", "failed"}:
+            return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
+
+        trace_id = new_id("trc")
         await self._repository.append_event(
-            transcription_id=transcription_id,
+            transcription_id=entity.id,
             trace_id=trace_id,
-            event_type="job.upload.started.v1",
+            event_type="job.created.v1",
             payload={
-                "source_channel": source_channel,
+                "source_channel": session_source_channel,
                 "has_language_hint": language_hint is not None,
-                "audio_object_key": audio_object_key,
+                "audio_object_key": upload_context.object_key,
+                "upload_id": upload_id,
             },
         )
 
-        response = CreateTranscriptionResponse(
+        await self._queue_publisher.publish_prepare(
             transcription_id=entity.id,
-            status=entity.status,
-            created_at=entity.created_at,
-            poll=PollUrls(
-                status_url=f"/v1/transcriptions/{entity.id}",
-                partial_url=f"/v1/transcriptions/{entity.id}/partial",
-                result_url=f"/v1/transcriptions/{entity.id}/result",
-            ),
-        )
-        plan = DeferredUploadPlan(
-            transcription_id=transcription_id,
-            user_id=user_id,
-            source_channel=source_channel,
+            user_id=upload_context.user_id,
+            source_channel=session_source_channel,
+            audio_object_key=upload_context.object_key,
             language_hint=language_hint,
             trace_id=trace_id,
-            audio_object_key=audio_object_key,
-            temp_file_path=temp_file_path,
         )
-        return response, plan
 
-    async def finalize_upload_and_enqueue(self, *, plan: DeferredUploadPlan) -> None:
-        metadata = self._storage.build_raw_audio_metadata(
-            transcription_id=plan.transcription_id,
-            user_id=plan.user_id,
-        )
-        try:
-            await self._storage.upload_path_as_raw_audio(
-                key=plan.audio_object_key,
-                path=plan.temp_file_path,
-                metadata=metadata,
-            )
-            await self._repository.set_status(
-                transcription_id=plan.transcription_id,
-                status="queued",
-            )
-            await self._queue_publisher.publish_prepare(
-                transcription_id=plan.transcription_id,
-                user_id=plan.user_id,
-                source_channel=plan.source_channel,
-                audio_object_key=plan.audio_object_key,
-                language_hint=plan.language_hint,
-                trace_id=plan.trace_id,
-            )
-            await self._repository.append_event(
-                transcription_id=plan.transcription_id,
-                trace_id=plan.trace_id,
-                event_type="job.upload.completed.v1",
-                payload={"audio_object_key": plan.audio_object_key},
-            )
-            await self._repository.append_event(
-                transcription_id=plan.transcription_id,
-                trace_id=plan.trace_id,
-                event_type="job.created.v1",
-                payload={
-                    "source_channel": plan.source_channel,
-                    "has_language_hint": plan.language_hint is not None,
-                    "audio_object_key": plan.audio_object_key,
-                    "idempotency_key": f"transcription.prepare:{plan.transcription_id}",
-                    "chunk_config": {
-                        "min_sec": self._settings.chunk_min_sec,
-                        "target_sec": self._settings.chunk_target_sec,
-                        "max_sec": self._settings.chunk_max_sec,
-                        "search_radius_sec": self._settings.chunk_search_radius_sec,
-                        "silence_noise_db": self._settings.chunk_silence_noise_db,
-                        "silence_min_duration_sec": self._settings.chunk_silence_min_duration_sec,
-                    },
-                },
-            )
-        except Exception as exc:
-            await self._repository.set_status(
-                transcription_id=plan.transcription_id,
-                status="failed",
-            )
-            await self._repository.append_event(
-                transcription_id=plan.transcription_id,
-                trace_id=plan.trace_id,
-                event_type="job.upload.failed.v1",
-                payload={"error": str(exc)[:1000]},
-            )
-        finally:
-            path = Path(plan.temp_file_path)
-            if path.exists():
-                path.unlink(missing_ok=True)
+        return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
     async def get_status(self, transcription_id: str) -> GetTranscriptionResponse:
         entity = await self._repository.get_by_id(transcription_id)
@@ -178,6 +115,7 @@ class TranscriptionService:
             transcription_id=entity.id,
             status=entity.status,
             progress=TranscriptionProgress(
+                progress_percentage=entity.progress_percentage,
                 chunk_total=entity.chunk_total,
                 chunk_done=entity.chunk_done,
                 chunk_failed=entity.chunk_failed,
@@ -217,3 +155,45 @@ class TranscriptionService:
             text=entity.raw_complete_text,
             completed_at=completed_at,
         )
+
+    async def _get_uploaded_session(self, *, upload_id: str) -> "UploadedSessionContext":
+        session = await self._repository.get_upload_session(upload_id=upload_id)
+        if session is None:
+            raise NotFoundError("upload session not found")
+        if str(session["status"]) != "uploaded":
+            raise ValidationError("upload session is not uploaded yet")
+        transcription_id = (
+            str(session["transcription_id"]).strip() if session["transcription_id"] else None
+        )
+        return UploadedSessionContext(
+            user_id=str(session["user_id"]),
+            source_channel=str(session["source_channel"]),
+            object_key=str(session["object_key"]),
+            transcription_id=transcription_id,
+        )
+
+    def _create_response(
+        self,
+        *,
+        entity_id: str,
+        status: str,
+        created_at: datetime,
+    ) -> CreateTranscriptionResponse:
+        return CreateTranscriptionResponse(
+            transcription_id=entity_id,
+            status=status,
+            created_at=created_at,
+            poll=PollUrls(
+                status_url=f"/v1/transcriptions/{entity_id}",
+                partial_url=f"/v1/transcriptions/{entity_id}/partial",
+                result_url=f"/v1/transcriptions/{entity_id}/result",
+            ),
+        )
+
+
+@dataclass(slots=True)
+class UploadedSessionContext:
+    user_id: str
+    source_channel: str
+    object_key: str
+    transcription_id: str | None

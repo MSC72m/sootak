@@ -36,6 +36,14 @@ Optional optimization:
 Optional later:
 - `q.ai.run`
 
+Upload flow note:
+- Direct-to-S3 upload control flow is API-driven and does not require a separate upload queue in Phase 2.
+- `transcription.prepare.v1` is published by `POST /v1/transcriptions`:
+  - when a completed `upload_id` is submitted.
+- Reuse behavior:
+  - completed uploads are reusable for repeated test runs and retries,
+  - `upload_id` is the canonical reuse key between upload and transcription APIs.
+
 ## 3) Message Types
 
 ## 3.1 `transcription.prepare.v1`

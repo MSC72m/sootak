@@ -21,6 +21,7 @@ class Transcription:
     source_channel: str
     status: TranscriptionStatus
     audio_object_key: str
+    progress_percentage: int
     chunk_total: int
     chunk_done: int
     chunk_failed: int

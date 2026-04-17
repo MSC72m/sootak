@@ -48,6 +48,7 @@ class TranscriptionModel(Base):
     source_channel: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(32), default="queued")
     audio_object_key: Mapped[str] = mapped_column(Text())
+    progress_percentage: Mapped[int] = mapped_column(Integer, default=0)
     chunk_total: Mapped[int] = mapped_column(Integer, default=0)
     chunk_done: Mapped[int] = mapped_column(Integer, default=0)
     chunk_failed: Mapped[int] = mapped_column(Integer, default=0)
@@ -63,6 +64,40 @@ class TranscriptionModel(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UploadSessionModel(Base):
+    __tablename__ = "upload_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('initiated','uploading','uploaded','failed','aborted','expired')",
+            name="ck_upload_sessions_status",
+        ),
+        Index("ix_upload_sessions_status_created", "status", "created_at"),
+        Index("ix_upload_sessions_transcription_id", "transcription_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    transcription_id: Mapped[str | None] = mapped_column(ForeignKey("transcriptions.id"), nullable=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    source_channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    object_key: Mapped[str] = mapped_column(Text(), nullable=False)
+    bucket_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    expected_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    multipart_upload_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    total_parts: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded_parts: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    progress_percentage: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(32), default="initiated")
+    error_message: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
 
 
 class IdempotencyRecordModel(Base):

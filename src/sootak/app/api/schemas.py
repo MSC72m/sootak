@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 TranscriptionStatus = Literal[
@@ -28,7 +28,16 @@ class CreateTranscriptionResponse(BaseModel):
     poll: PollUrls
 
 
+class CreateTranscriptionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    upload_id: str = Field(min_length=5, max_length=64)
+    language_hint: str | None = None
+    single_speaker_mode: bool = False
+
+
 class TranscriptionProgress(BaseModel):
+    progress_percentage: int
     chunk_total: int
     chunk_done: int
     chunk_failed: int

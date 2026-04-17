@@ -1,27 +1,18 @@
 # Investigation Notes
 
-## 2026-04-15/16 - Large Upload Hang Root Cause and Fast API Response Refactor
+## 2026-04-15/17 - Upload Flow Decisions and Final Direction
 
-- API endpoint already accepts `multipart/form-data` via FastAPI `UploadFile` in `src/sootak/app/api/routers/transcriptions.py`.
-- Primary latency bottleneck was synchronous S3 upload in request lifecycle.
-- Ingestion was refactored to return quickly and run upload in FastAPI background task:
-  - request persists upload stream to temp file (async chunked write)
-  - DB row is created immediately
-  - API returns `202` quickly with poll URLs
-  - background task uploads temp file to S3, updates status, and enqueues prepare message
-- Storage config moved to settings-driven values in `src/sootak/common/config.py` and consumed in `src/sootak/platform/storage/s3.py`.
+- Root issue observed in earlier iterations: synchronous upload behavior on request path caused poor UX on larger media.
+- Final direction: direct-to-S3 multipart only for ingestion data plane.
+- `POST /v1/uploads/*` is the upload control plane.
+- `POST /v1/transcriptions` is canonical for starting transcription and now requires a completed `upload_id`.
+- This allows test/client reuse of already-uploaded files (no forced re-upload for each test run).
 
-State model after refactor:
-- `uploading`: ingestion accepted and background upload in progress
-- `queued`: upload complete and prepare message published
-- `processing`/`partial_available`/`completed`: existing worker pipeline
-- `failed`: upload or downstream failure (with `job.upload.failed.v1` event for upload errors)
+## Current Rules
 
-Conclusion:
-- The hang was not due to missing multipart support in API schema.
-- Main issue was synchronous upload during request handling.
-- Current flow is asynchronous for responsiveness while preserving explicit failure states.
-
-## Deferred QoL Item (not required now)
-
-- Optional future enhancement: presigned multipart upload workflow (client-direct S3) for ultra-large files and better UX on unstable networks.
+- Upload session lifecycle:
+  - `initiated` -> `uploading` -> `uploaded`
+  - terminal: `failed|aborted|expired`
+- Upload completion no longer auto-creates transcription work.
+- Transcription creation/publish happens when client submits completed `upload_id` to `POST /v1/transcriptions`.
+- Idempotent upload-initiate races are handled by returning existing upload session and aborting duplicate multipart upload state.

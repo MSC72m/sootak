@@ -2,6 +2,17 @@
 
 Date: 2026-04-15
 
+## 2026-04-17 Design Update
+
+- Canonical ingestion design is now upload-control-plane first:
+  1. `POST /v1/uploads/initiate`
+  2. `POST /v1/uploads/{upload_id}/parts/sign`
+  3. client uploads parts to S3
+  4. `POST /v1/uploads/{upload_id}/complete`
+  5. `POST /v1/transcriptions` with completed `upload_id`
+- `POST /v1/transcriptions` no longer accepts direct file uploads.
+- Reuse requirement is explicit: once uploaded and completed, the same `upload_id` can be reused to avoid re-uploading in repeated tests.
+
 ## Partial vs Result Endpoints
 
 - `GET /v1/transcriptions/{id}/partial`
@@ -43,27 +54,16 @@ Pipeline verification by logs/DB:
 
 ### 1) Large upload path bottleneck and failures
 
-Observed:
-- long upload to `/v1/transcriptions` took a long time and failed initially.
+Observed (historical):
+- long upload via old direct file path in `POST /v1/transcriptions` took a long time and failed intermittently.
 
-Root causes:
-- prior storage behavior read full file then single S3 put.
-- multipart upload to provider raised `InvalidArgument` on `UploadPart` in current environment.
-- socket read timeouts occurred for large part uploads.
+Current design:
+- upload data-plane is now strictly direct-to-S3 multipart via `/v1/uploads/*`.
+- `POST /v1/transcriptions` accepts completed `upload_id` and does not upload bytes.
 
-Fixes implemented:
-- `src/sootak/platform/storage/s3.py`
-  - Added chunked multipart upload implementation.
-  - Added safe fallback to stream-based `put_object` if provider rejects multipart with `InvalidArgument`.
-  - Tuned S3 client config:
-    - `read_timeout=600`
-    - `connect_timeout=30`
-    - retries enabled
-    - explicit addressing style from config.
-  - Reduced part size to 5 MB for compatibility.
-
-Result:
-- 40 MB upload now accepted (`202`) and completes end-to-end.
+Current known environment issue:
+- intermittent provider/network SSL EOF can still happen on presigned-part PUT in this environment.
+- integration test includes bounded retries and upload-id caching to reduce repeated upload attempts.
 
 ### 2) Bucket permission mismatch
 

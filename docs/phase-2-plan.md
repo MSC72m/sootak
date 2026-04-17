@@ -14,7 +14,8 @@ Implement only Phase 2 foundations in small increments:
 
 Current implementation note:
 
-- Ingestion uses background upload orchestration with explicit `uploading -> queued` transition before prepare queue publish.
+- Ingestion uses direct-to-S3 multipart upload sessions with explicit `initiated -> uploading -> uploaded` upload lifecycle.
+- Prepare queue publish is triggered only by canonical `POST /v1/transcriptions` with completed `upload_id`.
 - This keeps API responsive for large files while preserving deterministic keying and event tracking.
 
 Out of scope for this pass:
@@ -29,18 +30,22 @@ Out of scope for this pass:
 ## Step 1 - Ingestion contract and persistence
 
 Problem:
-- Need deterministic `POST /v1/transcriptions` with idempotency and object storage upload.
+- Need deterministic `POST /v1/transcriptions` with idempotency and upload-session reuse.
 
 Tasks:
-- Validate multipart input and `source_channel`.
-- Upload raw audio to S3 key layout.
-- Persist transcription row with `queued` status.
+- Validate completed `upload_id` input.
+- Persist transcription row with `queued` status from upload-session object key.
 - Return 202 response with canonical poll URLs.
 
 Acceptance:
 - Endpoint returns API shape from `docs/api-contracts-v1.md`.
 
-Status: completed (updated with responsive background-upload ingestion flow)
+Status: completed (updated for upload-first canonical ingestion)
+
+Update:
+
+- Phase 2 ingestion now uses direct-to-S3 multipart upload sessions via `/v1/uploads/*`.
+- `POST /v1/transcriptions` is canonical and now accepts completed `upload_id` to create/continue processing.
 
 ## Step 2 - Prepare queue contract and publisher
 
