@@ -6,6 +6,7 @@ from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
 )
+from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
 from sootak.platform.asr.call_limiter import AsrCallLimiter
 from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
 from sootak.platform.asr.factory import build_asr_adapter
@@ -58,10 +59,6 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = PreparePayload.model_validate(envelope.payload)
 
-    from sootak.modules.transcription.infrastructure.repositories import (
-        SqlAlchemyTranscriptionRepository,
-    )
-
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
         service = PrepareTranscriptionWorkerService(
@@ -77,10 +74,6 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
 async def transcription_chunk_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = ChunkPayload.model_validate(envelope.payload)
-
-    from sootak.modules.transcription.infrastructure.repositories import (
-        SqlAlchemyTranscriptionRepository,
-    )
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)

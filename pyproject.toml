@@ -31,9 +31,19 @@ dependencies = [
 
 [tool.ruff]
 line-length = 100
+src = ["src", "tests", "scripts", "alembic"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+select = ["E", "F", "I", "UP", "TID"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["sootak"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+force-sort-within-sections = true
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

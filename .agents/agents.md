@@ -118,6 +118,8 @@ It is optimized for this repository's product and architecture direction.
 - Type all public interfaces, service methods, domain entities, and repository contracts.
 - Avoid type abuse that harms readability.
 - Use `typing.Annotated` for validation/metadata at boundaries where framework integration benefits (FastAPI/Pydantic field constraints).
+- Keep imports at the top of files by default; avoid function-local/lazy imports unless there is a measured startup or cycle-breaking requirement.
+- Use absolute imports across the codebase; do not use relative imports.
 
 ### Model selection rules (Pydantic vs dataclass vs TypedDict)
 

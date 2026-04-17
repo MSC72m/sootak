@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -46,6 +47,7 @@ class DbMetricsStore:
         self._start_lock = asyncio.Lock()
         self._shutdown_event = asyncio.Event()
         self._worker_task: asyncio.Task[None] | None = None
+        self._last_queue_full_log = 0.0
 
     async def start(self) -> None:
         if not self._enabled:
@@ -84,10 +86,13 @@ class DbMetricsStore:
         try:
             self._queue.put_nowait(item)
         except asyncio.QueueFull:
-            logger.warning(
-                "metrics queue is full; dropping sample",
-                extra={"metric_name": metric_name},
-            )
+            now = time.monotonic()
+            if now - self._last_queue_full_log > 60.0:  # log at most once per minute
+                logger.warning(
+                    "metrics queue is full; dropping sample",
+                    extra={"metric_name": metric_name},
+                )
+                self._last_queue_full_log = now
 
     async def list_recent(self, *, metric_name: str | None = None, limit: int = 200) -> list[dict[str, object]]:
         safe_limit = max(1, min(limit, 1000))
