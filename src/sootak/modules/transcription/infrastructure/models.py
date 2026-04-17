@@ -2,8 +2,8 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
-    CheckConstraint,
     DateTime,
+    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -13,6 +13,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from sootak.modules.transcription.domain.enums import (
+    ChunkStatus,
+    SourceChannel,
+    TranscriptionStatus,
+    UploadStatus,
+)
+from sootak.modules.transcription.domain.events import TranscriptionEventType
 from sootak.platform.db.base import Base
 
 
@@ -34,10 +41,6 @@ class UserModel(Base):
 class TranscriptionModel(Base):
     __tablename__ = "transcriptions"
     __table_args__ = (
-        CheckConstraint(
-            "status in ('uploading','queued','processing','partial_available','completed','failed','canceled')",
-            name="ck_transcriptions_status",
-        ),
         Index("ix_transcriptions_user_created", "user_id", "created_at"),
         Index("ix_transcriptions_status_created", "status", "created_at"),
         Index("ix_transcriptions_updated", "updated_at"),
@@ -45,8 +48,13 @@ class TranscriptionModel(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
-    source_channel: Mapped[str] = mapped_column(String(32))
-    status: Mapped[str] = mapped_column(String(32), default="queued")
+    source_channel: Mapped[SourceChannel] = mapped_column(
+        Enum(SourceChannel, native_enum=False, validate_strings=True, length=32)
+    )
+    status: Mapped[TranscriptionStatus] = mapped_column(
+        Enum(TranscriptionStatus, native_enum=False, validate_strings=True, length=32),
+        default=TranscriptionStatus.QUEUED,
+    )
     audio_object_key: Mapped[str] = mapped_column(Text())
     progress_percentage: Mapped[int] = mapped_column(Integer, default=0)
     chunk_total: Mapped[int] = mapped_column(Integer, default=0)
@@ -69,10 +77,6 @@ class TranscriptionModel(Base):
 class UploadSessionModel(Base):
     __tablename__ = "upload_sessions"
     __table_args__ = (
-        CheckConstraint(
-            "status in ('initiated','uploading','uploaded','failed','aborted','expired')",
-            name="ck_upload_sessions_status",
-        ),
         Index("ix_upload_sessions_status_created", "status", "created_at"),
         Index("ix_upload_sessions_transcription_id", "transcription_id"),
     )
@@ -80,7 +84,10 @@ class UploadSessionModel(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     transcription_id: Mapped[str | None] = mapped_column(ForeignKey("transcriptions.id"), nullable=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
-    source_channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_channel: Mapped[SourceChannel] = mapped_column(
+        Enum(SourceChannel, native_enum=False, validate_strings=True, length=32),
+        nullable=False,
+    )
     object_key: Mapped[str] = mapped_column(Text(), nullable=False)
     bucket_name: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -90,7 +97,10 @@ class UploadSessionModel(Base):
     uploaded_parts: Mapped[int] = mapped_column(Integer, default=0)
     uploaded_bytes: Mapped[int] = mapped_column(Integer, default=0)
     progress_percentage: Mapped[int] = mapped_column(Integer, default=0)
-    status: Mapped[str] = mapped_column(String(32), default="initiated")
+    status: Mapped[UploadStatus] = mapped_column(
+        Enum(UploadStatus, native_enum=False, validate_strings=True, length=32),
+        default=UploadStatus.INITIATED,
+    )
     error_message: Mapped[str | None] = mapped_column(Text(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -120,7 +130,9 @@ class TranscriptionEventModel(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
-    event_type: Mapped[str] = mapped_column(String(100))
+    event_type: Mapped[TranscriptionEventType] = mapped_column(
+        Enum(TranscriptionEventType, native_enum=False, validate_strings=True, length=100)
+    )
     event_version: Mapped[int] = mapped_column(Integer, default=1)
     payload: Mapped[dict[str, object]] = mapped_column(JSON)
     trace_id: Mapped[str] = mapped_column(String(64))
@@ -130,10 +142,6 @@ class TranscriptionEventModel(Base):
 class TranscriptionChunkModel(Base):
     __tablename__ = "transcription_chunks"
     __table_args__ = (
-        CheckConstraint(
-            "status in ('pending','processing','done','failed','canceled')",
-            name="ck_transcription_chunks_status",
-        ),
         Index("ix_tchunks_tid_chunk_index", "transcription_id", "chunk_index", unique=True),
         Index("ix_tchunks_tid_status", "transcription_id", "status"),
     )
@@ -141,7 +149,10 @@ class TranscriptionChunkModel(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
     chunk_index: Mapped[int] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(32), default="pending")
+    status: Mapped[ChunkStatus] = mapped_column(
+        Enum(ChunkStatus, native_enum=False, validate_strings=True, length=32),
+        default=ChunkStatus.PENDING,
+    )
     start_sec: Mapped[float] = mapped_column()
     end_sec: Mapped[float] = mapped_column()
     chunk_object_key: Mapped[str] = mapped_column(Text())

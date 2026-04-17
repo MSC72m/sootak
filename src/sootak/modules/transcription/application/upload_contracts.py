@@ -2,10 +2,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
+
 
 @dataclass(slots=True)
 class InitiateUploadInput:
-    source_channel: str
+    source_channel: SourceChannel
     filename: str
     content_type: str
     size_bytes: int
@@ -29,7 +31,7 @@ class CompleteUploadInput:
 @dataclass(slots=True)
 class InitiateUploadOutput:
     upload_id: str
-    status: str
+    status: UploadStatus
     progress_percentage: int
     object_key: str
     multipart_upload_id: str
@@ -53,14 +55,14 @@ class SignUploadPartsOutput:
 @dataclass(slots=True)
 class CompleteUploadOutput:
     upload_id: str
-    status: str
+    status: UploadStatus
     progress_percentage: int
 
 
 @dataclass(slots=True)
 class UploadProgressOutput:
     upload_id: str
-    status: str
+    status: UploadStatus
     progress_percentage: int
 
 

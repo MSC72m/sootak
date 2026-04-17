@@ -8,12 +8,12 @@ from sootak.modules.transcription.application.worker_services import (
 from sootak.platform.asr.factory import build_asr_adapter
 from sootak.platform.db.session import SessionFactory
 from sootak.platform.queue.broker import broker
-from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, PreparePayload
+from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, MessageType, PreparePayload
 from sootak.platform.queue.publisher import QueuePublisher
 from sootak.platform.storage.s3 import S3Storage
 
 
-@broker.task(task_name="transcription.prepare.v1")
+@broker.task(task_name=MessageType.TRANSCRIPTION_PREPARE_V1)
 async def transcription_prepare_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = PreparePayload.model_validate(envelope.payload)
@@ -33,7 +33,7 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
         await service.handle(envelope, payload)
 
 
-@broker.task(task_name="transcription.chunk.v1")
+@broker.task(task_name=MessageType.TRANSCRIPTION_CHUNK_V1)
 async def transcription_chunk_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = ChunkPayload.model_validate(envelope.payload)

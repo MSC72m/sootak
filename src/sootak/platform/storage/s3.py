@@ -1,11 +1,10 @@
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import aioboto3
 import aiofiles
-import boto3
+from aiopathlib import AsyncPath
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from botocore.exceptions import BotoCoreError
@@ -28,18 +27,8 @@ class S3Storage:
 
     def build_raw_audio_key(self, *, upload_id: str, filename: str | None) -> str:
         timestamp = datetime.now(tz=UTC)
-        suffix = Path(filename or "audio.bin").suffix.lstrip(".") or "bin"
+        suffix = AsyncPath(filename or "audio.bin").suffix.lstrip(".") or "bin"
         return f"raw/{timestamp:%Y/%m}/{upload_id}/input.{suffix}"
-
-    def _boto_client(self) -> Any:
-        return boto3.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        )
 
     async def create_multipart_upload(
         self,
@@ -78,9 +67,15 @@ class S3Storage:
         expires_in_sec: int,
     ) -> str:
         try:
-            client = self._boto_client()
-            return str(
-                client.generate_presigned_url(
+            async with self._session.client(
+                "s3",
+                endpoint_url=self._settings.s3_endpoint_url,
+                region_name=self._settings.s3_region,
+                aws_access_key_id=self._settings.s3_access_key_id,
+                aws_secret_access_key=self._settings.s3_secret_access_key,
+                config=self._client_config,
+            ) as client:
+                signed_url = await client.generate_presigned_url(
                     ClientMethod="upload_part",
                     Params={
                         "Bucket": self._settings.s3_bucket_name,
@@ -90,7 +85,7 @@ class S3Storage:
                     },
                     ExpiresIn=expires_in_sec,
                 )
-            )
+            return str(signed_url)
         except (ClientError, BotoCoreError) as exc:
             raise InternalError("failed to sign upload part") from exc
 
@@ -157,7 +152,7 @@ class S3Storage:
             raise InternalError("failed to abort multipart upload") from exc
 
     async def download_to_tempfile(self, *, key: str) -> str:
-        suffix = Path(key).suffix or ".bin"
+        suffix = AsyncPath(key).suffix or ".bin"
         async with self._session.client(
             "s3",
             endpoint_url=self._settings.s3_endpoint_url,
@@ -168,9 +163,11 @@ class S3Storage:
         ) as client:
             response = await client.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
             body = await response["Body"].read()
-        temp_dir = Path(self._settings.download_temp_dir)
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_name = str(temp_dir / f"sootak-download-{datetime.now(tz=UTC).strftime('%Y%m%d%H%M%S%f')}{suffix}")
+        temp_dir = AsyncPath(self._settings.download_temp_dir)
+        await temp_dir.mkdir(parents=True, exist_ok=True)
+        tmp_name = str(
+            temp_dir / f"sootak-download-{datetime.now(tz=UTC).strftime('%Y%m%d%H%M%S%f')}{suffix}"
+        )
         async with aiofiles.open(tmp_name, "wb") as tmp:
             await tmp.write(body)
         return tmp_name

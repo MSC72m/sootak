@@ -1,14 +1,21 @@
-from datetime import UTC, datetime
+from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from sootak.common.ids import new_id
+from sootak.modules.transcription.domain.enums import SourceChannel
+from sootak.modules.transcription.domain.events import QueueMessageEnvelope
+
+
+class MessageType(StrEnum):
+    TRANSCRIPTION_PREPARE_V1 = "transcription.prepare.v1"
+    TRANSCRIPTION_CHUNK_V1 = "transcription.chunk.v1"
 
 
 class MessageEnvelope(BaseModel):
     message_id: str
-    type: str
+    type: MessageType
     occurred_at: datetime
     trace_id: str
     idempotency_key: str
@@ -18,7 +25,7 @@ class MessageEnvelope(BaseModel):
 class PreparePayload(BaseModel):
     transcription_id: str
     user_id: str
-    source_channel: str
+    source_channel: SourceChannel
     audio_object_key: str
     language_hint: str | None = None
     chunk_config: dict[str, float]
@@ -28,7 +35,7 @@ def build_prepare_message(
     *,
     transcription_id: str,
     user_id: str,
-    source_channel: str,
+    source_channel: SourceChannel,
     audio_object_key: str,
     language_hint: str | None,
     trace_id: str,
@@ -42,13 +49,19 @@ def build_prepare_message(
         language_hint=language_hint,
         chunk_config=chunk_config,
     )
-    return MessageEnvelope(
-        message_id=new_id("msg"),
-        type="transcription.prepare.v1",
-        occurred_at=datetime.now(tz=UTC),
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.TRANSCRIPTION_PREPARE_V1.value,
         trace_id=trace_id,
         idempotency_key=f"transcription.prepare:{transcription_id}",
         payload=payload.model_dump(),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
     )
 
 
@@ -89,11 +102,17 @@ def build_chunk_message(
         end_sec=end_sec,
         language_hint=language_hint,
     )
-    return MessageEnvelope(
-        message_id=new_id("msg"),
-        type="transcription.chunk.v1",
-        occurred_at=datetime.now(tz=UTC),
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.TRANSCRIPTION_CHUNK_V1.value,
         trace_id=trace_id,
         idempotency_key=f"transcription.chunk:{chunk_id}",
         payload=payload.model_dump(),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
     )

@@ -17,6 +17,8 @@ from sootak.modules.transcription.application.contracts import (
     QueuePublisherPort,
     TranscriptionRepository,
 )
+from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.events import TranscriptionEvent
 
 
 class TranscriptionService:
@@ -43,11 +45,11 @@ class TranscriptionService:
         if linked_transcription_id is not None:
             entity = await self._repository.get_by_id(linked_transcription_id)
             if entity is not None and entity.status in {
-                "queued",
-                "processing",
-                "partial_available",
-                "completed",
-                "failed",
+                TranscriptionStatus.QUEUED,
+                TranscriptionStatus.PROCESSING,
+                TranscriptionStatus.PARTIAL_AVAILABLE,
+                TranscriptionStatus.COMPLETED,
+                TranscriptionStatus.FAILED,
             }:
                 return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
@@ -58,7 +60,7 @@ class TranscriptionService:
             user_id=upload_context.user_id,
             source_channel=session_source_channel,
             audio_object_key=upload_context.object_key,
-            status="queued",
+            status=TranscriptionStatus.QUEUED,
             idempotency_key=effective_idempotency_key,
         )
         attached_transcription_id = await self._repository.attach_upload_session_to_transcription(
@@ -77,20 +79,24 @@ class TranscriptionService:
         if linked_transcription_id is not None or entity.id != requested_transcription_id:
             return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
-        if entity.status in {"processing", "partial_available", "completed", "failed"}:
+        if entity.status in {
+            TranscriptionStatus.PROCESSING,
+            TranscriptionStatus.PARTIAL_AVAILABLE,
+            TranscriptionStatus.COMPLETED,
+            TranscriptionStatus.FAILED,
+        }:
             return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
         trace_id = new_id("trc")
         await self._repository.append_event(
-            transcription_id=entity.id,
-            trace_id=trace_id,
-            event_type="job.created.v1",
-            payload={
-                "source_channel": session_source_channel,
-                "has_language_hint": language_hint is not None,
-                "audio_object_key": upload_context.object_key,
-                "upload_id": upload_id,
-            },
+            event=TranscriptionEvent.job_created(
+                transcription_id=entity.id,
+                trace_id=trace_id,
+                source_channel=session_source_channel,
+                has_language_hint=language_hint is not None,
+                audio_object_key=upload_context.object_key,
+                upload_id=upload_id,
+            )
         )
 
         await self._queue_publisher.publish_prepare(
@@ -145,7 +151,7 @@ class TranscriptionService:
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
             raise NotFoundError("transcription not found")
-        if entity.status != "completed" or not entity.raw_complete_text:
+        if entity.status != TranscriptionStatus.COMPLETED or not entity.raw_complete_text:
             raise ConflictError("final transcription is not ready")
         completed_at = entity.completed_at or utcnow()
         return ResultResponse(
@@ -160,15 +166,13 @@ class TranscriptionService:
         session = await self._repository.get_upload_session(upload_id=upload_id)
         if session is None:
             raise NotFoundError("upload session not found")
-        if str(session["status"]) != "uploaded":
+        if session.status != UploadStatus.UPLOADED:
             raise ValidationError("upload session is not uploaded yet")
-        transcription_id = (
-            str(session["transcription_id"]).strip() if session["transcription_id"] else None
-        )
+        transcription_id = str(session.transcription_id).strip() if session.transcription_id else None
         return UploadedSessionContext(
-            user_id=str(session["user_id"]),
-            source_channel=str(session["source_channel"]),
-            object_key=str(session["object_key"]),
+            user_id=session.user_id,
+            source_channel=session.source_channel,
+            object_key=session.object_key,
             transcription_id=transcription_id,
         )
 
@@ -176,7 +180,7 @@ class TranscriptionService:
         self,
         *,
         entity_id: str,
-        status: str,
+        status: TranscriptionStatus,
         created_at: datetime,
     ) -> CreateTranscriptionResponse:
         return CreateTranscriptionResponse(
@@ -194,6 +198,6 @@ class TranscriptionService:
 @dataclass(slots=True)
 class UploadedSessionContext:
     user_id: str
-    source_channel: str
+    source_channel: SourceChannel
     object_key: str
     transcription_id: str | None

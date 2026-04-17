@@ -5,35 +5,34 @@ import pytest
 from sootak.app.api.schemas import CreateTranscriptionRequest
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
+from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.value_objects import UploadSession
 
 
 class _FakeRepository:
     def __init__(self) -> None:
-        now = datetime.now(tz=UTC)
         self.sessions = {
-            "upl-uploaded": {
-                "id": "upl-uploaded",
-                "transcription_id": None,
-                "user_id": "usr-1",
-                "source_channel": "web",
-                "object_key": "raw/upl-uploaded/input.wav",
-                "bucket_name": "voice-messages",
-                "content_type": "audio/wav",
-                "expected_size_bytes": 1000,
-                "multipart_upload_id": "multi-1",
-                "total_parts": 1,
-                "uploaded_parts": 1,
-                "uploaded_bytes": 1000,
-                "progress_percentage": 100,
-                "status": "uploaded",
-                "created_at": now,
-                "updated_at": now,
-            }
+            "upl-uploaded": UploadSession(
+                id="upl-uploaded",
+                transcription_id=None,
+                user_id="usr-1",
+                source_channel=SourceChannel.WEB,
+                object_key="raw/upl-uploaded/input.wav",
+                bucket_name="voice-messages",
+                content_type="audio/wav",
+                expected_size_bytes=1000,
+                multipart_upload_id="multi-1",
+                total_parts=1,
+                uploaded_parts=1,
+                uploaded_bytes=1000,
+                progress_percentage=100,
+                status=UploadStatus.UPLOADED,
+            )
         }
         self.transcriptions: dict[str, Transcription] = {}
         self.events = 0
 
-    async def get_upload_session(self, *, upload_id: str) -> dict[str, object] | None:
+    async def get_upload_session(self, *, upload_id: str) -> UploadSession | None:
         return self.sessions.get(upload_id)
 
     async def create(
@@ -41,9 +40,9 @@ class _FakeRepository:
         *,
         transcription_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         audio_object_key: str,
-        status: str,
+        status: TranscriptionStatus,
         idempotency_key: str | None,
     ) -> Transcription:
         del idempotency_key
@@ -79,10 +78,25 @@ class _FakeRepository:
         transcription_id: str,
     ) -> str | None:
         session = self.sessions[upload_id]
-        if session["transcription_id"] and session["transcription_id"] != transcription_id:
-            return str(session["transcription_id"])
-        session["transcription_id"] = transcription_id
-        return str(session["transcription_id"])
+        if session.transcription_id and session.transcription_id != transcription_id:
+            return session.transcription_id
+        self.sessions[upload_id] = UploadSession(
+            id=session.id,
+            transcription_id=transcription_id,
+            user_id=session.user_id,
+            source_channel=session.source_channel,
+            object_key=session.object_key,
+            bucket_name=session.bucket_name,
+            content_type=session.content_type,
+            expected_size_bytes=session.expected_size_bytes,
+            multipart_upload_id=session.multipart_upload_id,
+            total_parts=session.total_parts,
+            uploaded_parts=session.uploaded_parts,
+            uploaded_bytes=session.uploaded_bytes,
+            progress_percentage=session.progress_percentage,
+            status=session.status,
+        )
+        return transcription_id
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None:
         return self.transcriptions.get(transcription_id)
@@ -90,12 +104,9 @@ class _FakeRepository:
     async def append_event(
         self,
         *,
-        transcription_id: str,
-        trace_id: str,
-        event_type: str,
-        payload: dict[str, object],
+        event: object,
     ) -> None:
-        del transcription_id, trace_id, event_type, payload
+        del event
         self.events += 1
 
 
@@ -105,7 +116,7 @@ class _FakePublisher:
         *,
         transcription_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         audio_object_key: str,
         language_hint: str | None,
         trace_id: str,

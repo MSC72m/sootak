@@ -19,6 +19,7 @@ from sootak.modules.transcription.application.upload_contracts import (
     InitiateUploadInput,
     UploadPartETag,
 )
+from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.modules.transcription.application.upload_service import UploadService
 
 
@@ -33,7 +34,7 @@ async def initiate_upload(
 ) -> InitiateUploadResponse:
     result = await service.initiate(
         data=InitiateUploadInput(
-            source_channel=body.source_channel,
+            source_channel=SourceChannel(body.source_channel),
             filename=body.filename,
             content_type=body.content_type,
             size_bytes=body.size_bytes,

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from math import ceil
 
@@ -17,10 +18,11 @@ from sootak.modules.transcription.application.upload_contracts import (
     UploadStoragePort,
 )
 from sootak.modules.transcription.application.contracts import TranscriptionRepository
+from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
 from sootak.modules.transcription.domain.progress import transcription_progress_for_status
 
 
-ALLOWED_SOURCE_CHANNELS = {"web", "bale", "telegram", "rubika"}
+ALLOWED_SOURCE_CHANNELS = {channel.value for channel in SourceChannel}
 
 
 class UploadService:
@@ -35,8 +37,9 @@ class UploadService:
         self._settings = get_settings()
 
     async def initiate(self, *, data: InitiateUploadInput) -> InitiateUploadOutput:
-        if data.source_channel not in ALLOWED_SOURCE_CHANNELS:
-            raise ValidationError("source_channel must be one of web|bale|telegram|rubika")
+        if data.source_channel.value not in ALLOWED_SOURCE_CHANNELS:
+            allowed = "|".join(channel.value for channel in SourceChannel)
+            raise ValidationError(f"source_channel must be one of {allowed}")
         if data.size_bytes <= 0:
             raise ValidationError("size_bytes must be greater than zero")
         if not data.filename:
@@ -55,11 +58,11 @@ class UploadService:
                     raise NotFoundError("upload session not found")
                 return InitiateUploadOutput(
                     upload_id=existing_upload_id,
-                    status="uploading",
-                    progress_percentage=int(session["progress_percentage"]),
-                    object_key=str(session["object_key"]),
-                    multipart_upload_id=str(session["multipart_upload_id"]),
-                    total_parts=int(session["total_parts"]),
+                    status=UploadStatus.UPLOADING,
+                    progress_percentage=session.progress_percentage,
+                    object_key=session.object_key,
+                    multipart_upload_id=session.multipart_upload_id,
+                    total_parts=session.total_parts,
                     expires_at=datetime.now(tz=UTC)
                     + timedelta(seconds=self._settings.s3_presign_expire_sec),
                     complete_url=f"/v1/uploads/{existing_upload_id}/complete",
@@ -120,11 +123,11 @@ class UploadService:
                 raise NotFoundError("upload session not found")
             return InitiateUploadOutput(
                 upload_id=idempotent_upload_id,
-                status="uploading",
-                progress_percentage=int(current["progress_percentage"]),
-                object_key=str(current["object_key"]),
-                multipart_upload_id=str(current["multipart_upload_id"]),
-                total_parts=int(current["total_parts"]),
+                status=UploadStatus.UPLOADING,
+                progress_percentage=current.progress_percentage,
+                object_key=current.object_key,
+                multipart_upload_id=current.multipart_upload_id,
+                total_parts=current.total_parts,
                 expires_at=datetime.now(tz=UTC)
                 + timedelta(seconds=self._settings.s3_presign_expire_sec),
                 complete_url=f"/v1/uploads/{idempotent_upload_id}/complete",
@@ -133,8 +136,8 @@ class UploadService:
         expires_at = datetime.now(tz=UTC) + timedelta(seconds=self._settings.s3_presign_expire_sec)
         return InitiateUploadOutput(
             upload_id=upload_id,
-            status="uploading",
-            progress_percentage=transcription_progress_for_status("uploading"),
+            status=UploadStatus.UPLOADING,
+            progress_percentage=transcription_progress_for_status(UploadStatus.UPLOADING),
             object_key=object_key,
             multipart_upload_id=multipart_upload_id,
             total_parts=total_parts,
@@ -147,36 +150,45 @@ class UploadService:
         if session is None:
             raise NotFoundError("upload session not found")
 
-        upload_status = str(session["status"])
+        upload_status = session.status
         match upload_status:
-            case "failed" | "aborted" | "expired" | "uploaded":
+            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED | UploadStatus.UPLOADED:
                 raise ValidationError(f"cannot sign parts for upload in status {upload_status}")
             case _:
                 pass
 
-        key = str(session["object_key"])
-        multipart_upload_id = str(session["multipart_upload_id"])
-        total_parts = int(session["total_parts"])
+        key = session.object_key
+        multipart_upload_id = session.multipart_upload_id
+        total_parts = session.total_parts
 
-        signed: list[SignedPartUrl] = []
-        for part_number in sorted(set(part_numbers)):
+        unique_part_numbers = sorted(set(part_numbers))
+        for part_number in unique_part_numbers:
             if part_number <= 0 or part_number > total_parts:
                 raise ValidationError("part_numbers contain out-of-range values")
-            url = await self._storage.sign_upload_part(
-                key=key,
-                multipart_upload_id=multipart_upload_id,
-                part_number=part_number,
-                expires_in_sec=self._settings.s3_presign_expire_sec,
-            )
-            signed.append(SignedPartUrl(part_number=part_number, url=url))
 
-        if upload_status == "initiated":
+        signed_urls = await asyncio.gather(
+            *(
+                self._storage.sign_upload_part(
+                    key=key,
+                    multipart_upload_id=multipart_upload_id,
+                    part_number=part_number,
+                    expires_in_sec=self._settings.s3_presign_expire_sec,
+                )
+                for part_number in unique_part_numbers
+            )
+        )
+        signed = [
+            SignedPartUrl(part_number=part_number, url=url)
+            for part_number, url in zip(unique_part_numbers, signed_urls, strict=True)
+        ]
+
+        if upload_status == UploadStatus.INITIATED:
             await self._repository.set_upload_progress(
                 upload_id=upload_id,
                 uploaded_parts=0,
                 uploaded_bytes=0,
-                progress_percentage=transcription_progress_for_status("uploading"),
-                status="uploading",
+                progress_percentage=transcription_progress_for_status(UploadStatus.UPLOADING),
+                status=UploadStatus.UPLOADING,
             )
 
         return SignUploadPartsOutput(upload_id=upload_id, parts=signed)
@@ -186,15 +198,15 @@ class UploadService:
         if session is None:
             raise NotFoundError("upload session not found")
 
-        upload_status = str(session["status"])
+        upload_status = session.status
         match upload_status:
-            case "uploaded":
+            case UploadStatus.UPLOADED:
                 return CompleteUploadOutput(
                     upload_id=data.upload_id,
-                    status="uploaded",
+                    status=UploadStatus.UPLOADED,
                     progress_percentage=100,
                 )
-            case "failed" | "aborted" | "expired":
+            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED:
                 raise ValidationError(f"cannot complete upload in status {upload_status}")
             case _:
                 pass
@@ -202,8 +214,8 @@ class UploadService:
         if not data.parts:
             raise ValidationError("parts are required")
 
-        total_parts = int(session["total_parts"])
-        expected_size = int(session["expected_size_bytes"])
+        total_parts = session.total_parts
+        expected_size = session.expected_size_bytes
         if len(data.parts) > total_parts:
             raise ValidationError("too many parts")
         unique_parts = {part.part_number for part in data.parts}
@@ -218,7 +230,7 @@ class UploadService:
                 await self._repository.set_upload_progress_from_parts(
                     upload_id=data.upload_id,
                     uploaded_parts=uploaded_parts,
-                    status="uploading",
+                    status=UploadStatus.UPLOADING,
                 )
 
         if len(data.parts) != total_parts:
@@ -226,8 +238,8 @@ class UploadService:
 
         try:
             await self._storage.complete_multipart_upload(
-                key=str(session["object_key"]),
-                multipart_upload_id=str(session["multipart_upload_id"]),
+                key=session.object_key,
+                multipart_upload_id=session.multipart_upload_id,
                 parts=data.parts,
             )
         except ValidationError as exc:
@@ -246,7 +258,7 @@ class UploadService:
         await self._repository.set_upload_progress_from_parts(
             upload_id=data.upload_id,
             uploaded_parts=total_parts,
-            status="uploading",
+            status=UploadStatus.UPLOADING,
         )
 
         uploaded_parts = total_parts
@@ -256,12 +268,12 @@ class UploadService:
             uploaded_parts=uploaded_parts,
             uploaded_bytes=uploaded_bytes,
             progress_percentage=100,
-            status="uploaded",
+            status=UploadStatus.UPLOADED,
         )
 
         return CompleteUploadOutput(
             upload_id=data.upload_id,
-            status="uploaded",
+            status=UploadStatus.UPLOADED,
             progress_percentage=100,
         )
 
@@ -270,20 +282,25 @@ class UploadService:
         if session is None:
             raise NotFoundError("upload session not found")
 
-        status = str(session["status"])
-        if status in {"uploaded", "failed", "aborted", "expired"}:
+        status = session.status
+        if status in {
+            UploadStatus.UPLOADED,
+            UploadStatus.FAILED,
+            UploadStatus.ABORTED,
+            UploadStatus.EXPIRED,
+        }:
             return UploadProgressOutput(
                 upload_id=upload_id,
-                status=status,
-                progress_percentage=int(session["progress_percentage"]),
+                status=UploadStatus(status),
+                progress_percentage=session.progress_percentage,
             )
 
-        total_parts = int(session["total_parts"])
+        total_parts = session.total_parts
         bounded_parts = max(0, min(total_parts, uploaded_parts))
         await self._repository.set_upload_progress_from_parts(
             upload_id=upload_id,
             uploaded_parts=bounded_parts,
-            status="uploading",
+            status=UploadStatus.UPLOADING,
         )
         updated = await self._repository.get_upload_session(upload_id=upload_id)
         if updated is None:
@@ -291,8 +308,8 @@ class UploadService:
 
         return UploadProgressOutput(
             upload_id=upload_id,
-            status=str(updated["status"]),
-            progress_percentage=int(updated["progress_percentage"]),
+            status=updated.status,
+            progress_percentage=updated.progress_percentage,
         )
 
     async def _create_multipart_upload(

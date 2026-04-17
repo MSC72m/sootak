@@ -1,7 +1,11 @@
 from typing import Any
 from typing import Protocol
 
+from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.events import TranscriptionEvent
+from sootak.modules.transcription.domain.events import TranscriptionEventType
 from sootak.modules.transcription.domain.entities import Transcription
+from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
 
 
 class TranscriptionRepository(Protocol):
@@ -10,9 +14,9 @@ class TranscriptionRepository(Protocol):
         *,
         transcription_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         audio_object_key: str,
-        status: str,
+        status: TranscriptionStatus,
         idempotency_key: str | None,
     ) -> Transcription: ...
 
@@ -23,17 +27,14 @@ class TranscriptionRepository(Protocol):
         *,
         transcription_id: str,
         trace_id: str,
-        event_type: str,
+        event_type: TranscriptionEventType,
         payload: dict[str, object],
     ) -> Transcription | None: ...
 
     async def append_event(
         self,
         *,
-        transcription_id: str,
-        trace_id: str,
-        event_type: str,
-        payload: dict[str, object],
+        event: TranscriptionEvent,
     ) -> None: ...
 
     async def create_upload_session(
@@ -41,7 +42,7 @@ class TranscriptionRepository(Protocol):
         *,
         upload_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         object_key: str,
         bucket_name: str,
         content_type: str,
@@ -57,7 +58,7 @@ class TranscriptionRepository(Protocol):
         idempotency_key: str,
     ) -> str | None: ...
 
-    async def get_upload_session(self, *, upload_id: str) -> dict[str, object] | None: ...
+    async def get_upload_session(self, *, upload_id: str) -> UploadSession | None: ...
 
     async def set_upload_progress(
         self,
@@ -66,7 +67,7 @@ class TranscriptionRepository(Protocol):
         uploaded_parts: int,
         uploaded_bytes: int,
         progress_percentage: int,
-        status: str,
+        status: UploadStatus,
     ) -> None: ...
 
     async def set_upload_progress_from_parts(
@@ -74,7 +75,7 @@ class TranscriptionRepository(Protocol):
         *,
         upload_id: str,
         uploaded_parts: int,
-        status: str,
+        status: UploadStatus,
     ) -> None: ...
 
     async def fail_upload_session(self, *, upload_id: str, message: str) -> None: ...
@@ -93,7 +94,7 @@ class QueuePublisherPort(Protocol):
         *,
         transcription_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         audio_object_key: str,
         language_hint: str | None,
         trace_id: str,
@@ -141,7 +142,7 @@ class WorkerTranscriptionRepository(Protocol):
         self,
         *,
         transcription_id: str,
-        chunks: list[dict[str, object]],
+        chunks: list[ChunkCreateInput],
     ) -> None: ...
 
     async def mark_processing(
@@ -149,7 +150,7 @@ class WorkerTranscriptionRepository(Protocol):
         *,
         transcription_id: str,
         trace_id: str,
-        event_type: str,
+        event_type: TranscriptionEventType,
         payload: dict[str, object],
     ) -> Any: ...
 
@@ -172,8 +173,5 @@ class WorkerTranscriptionRepository(Protocol):
     async def append_event(
         self,
         *,
-        transcription_id: str,
-        trace_id: str,
-        event_type: str,
-        payload: dict[str, object],
+        event: TranscriptionEvent,
     ) -> None: ...

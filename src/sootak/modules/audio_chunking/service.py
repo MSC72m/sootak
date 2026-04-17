@@ -21,6 +21,8 @@ class AudioChunkingService:
         config: ChunkConfig,
     ) -> tuple[list[ChunkRecord], list[str], str, str]:
         config.validate()
+        # Justified thread offload: this pipeline is CPU-bound (PyAV decode, NumPy DSP, WAV export)
+        # and relies on synchronous libraries; keeping it off the event loop preserves API/worker responsiveness.
         return await asyncio.to_thread(self._plan_and_export_sync, input_path, config)
 
     def _plan_and_export_sync(

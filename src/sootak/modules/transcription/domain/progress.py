@@ -1,22 +1,26 @@
-def transcription_progress_for_status(status: str) -> int:
-    match status:
-        case "uploading":
+from sootak.modules.transcription.domain.enums import TranscriptionStatus
+
+
+def transcription_progress_for_status(status: str | TranscriptionStatus) -> int:
+    status_value = str(status)
+    match status_value:
+        case TranscriptionStatus.UPLOADING:
             return 0
-        case "queued":
+        case TranscriptionStatus.QUEUED:
             return 30
-        case "processing":
+        case TranscriptionStatus.PROCESSING:
             return 50
-        case "partial_available":
+        case TranscriptionStatus.PARTIAL_AVAILABLE:
             return 95
-        case "completed" | "failed" | "canceled":
+        case TranscriptionStatus.COMPLETED | TranscriptionStatus.FAILED | TranscriptionStatus.CANCELED:
             return 100
         case _:
             return 0
 
 
 def transcription_progress_for_processing(*, chunk_done: int, chunk_failed: int, chunk_total: int) -> int:
-    base = transcription_progress_for_status("queued")
-    cap = transcription_progress_for_status("partial_available")
+    base = transcription_progress_for_status(TranscriptionStatus.QUEUED)
+    cap = transcription_progress_for_status(TranscriptionStatus.PARTIAL_AVAILABLE)
     if chunk_total <= 0:
         return base
 

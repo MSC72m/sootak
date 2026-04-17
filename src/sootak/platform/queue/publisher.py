@@ -1,8 +1,9 @@
 from taskiq.kicker import AsyncKicker
 
 from sootak.common.config import get_settings
+from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.platform.queue.broker import broker
-from sootak.platform.queue.contracts import build_chunk_message, build_prepare_message
+from sootak.platform.queue.contracts import MessageType, build_chunk_message, build_prepare_message
 from sootak.platform.storage.chunk_config import default_chunk_config
 
 
@@ -15,7 +16,7 @@ class QueuePublisher:
         *,
         transcription_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         audio_object_key: str,
         language_hint: str | None,
         trace_id: str,
@@ -30,7 +31,7 @@ class QueuePublisher:
             chunk_config=default_chunk_config(),
         )
         kicker = AsyncKicker(
-            task_name="transcription.prepare.v1",
+            task_name=MessageType.TRANSCRIPTION_PREPARE_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_prepare},
         )
@@ -59,7 +60,7 @@ class QueuePublisher:
             trace_id=trace_id,
         )
         kicker = AsyncKicker(
-            task_name="transcription.chunk.v1",
+            task_name=MessageType.TRANSCRIPTION_CHUNK_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_chunk},
         )

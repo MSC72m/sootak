@@ -163,6 +163,12 @@ It is optimized for this repository's product and architecture direction.
 - Keep algorithmic complexity visible and justified in hot paths.
 - Prefer async I/O clients/drivers on hot paths.
 - Isolate unavoidable blocking calls with dedicated worker threads/process boundaries.
+- Use async-native filesystem/path libraries in async paths (`aiopathlib`, `aiofiles`) instead of sync `pathlib/open`.
+- `asyncio.to_thread` / executors are allowed only when no async-native alternative exists or when the workload is intentionally CPU-bound.
+- Every `to_thread` usage must include a short justification comment at callsite (why async-native is not viable, and why offload is required).
+- Prefer comprehension forms (`list`/`dict`/`set`) when they improve clarity and reduce mutable accumulator noise.
+- Prefer bulk async dispatch patterns (`asyncio.gather`) for independent I/O fanout, with bounded concurrency where needed.
+- Keep temporary/path handling deterministic and non-blocking; avoid sync directory/file operations in async request/worker code.
 
 ## 4) FastAPI and Backend Rules
 
@@ -306,6 +312,8 @@ It is optimized for this repository's product and architecture direction.
 - Any per-item DB/network calls that can be batched?
 - Are retry/timeouts bounded and configured centrally?
 - Is backpressure strategy explicit (queue and API side)?
+- If `to_thread` exists, is it explicitly justified and scoped to unavoidable sync or CPU-bound work only?
+- Are async-native alternatives checked first (SDK/client/filesystem/path libs) before adding thread offload?
 
 ## 14) PR Review Checklist (Agent Gate)
 

@@ -1,24 +1,14 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
 
-
-TranscriptionStatus = Literal[
-    "uploading",
-    "queued",
-    "processing",
-    "partial_available",
-    "completed",
-    "failed",
-    "canceled",
-]
+from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 
 
 @dataclass(slots=True)
 class Transcription:
     id: str
     user_id: str
-    source_channel: str
+    source_channel: SourceChannel
     status: TranscriptionStatus
     audio_object_key: str
     progress_percentage: int

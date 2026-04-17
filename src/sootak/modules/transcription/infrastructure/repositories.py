@@ -4,16 +4,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.contracts import utcnow
 from sootak.common.ids import new_id
+from sootak.modules.transcription.domain.enums import (
+    ChunkStatus,
+    SourceChannel,
+    TranscriptionStatus,
+    UploadStatus,
+)
 from sootak.modules.transcription.domain.entities import Transcription
+from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
 from sootak.modules.transcription.domain.progress import (
     transcription_progress_for_processing,
     transcription_progress_for_status,
 )
+from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
+from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEventStore
 from sootak.modules.transcription.infrastructure.models import (
     IdempotencyRecordModel,
     UploadSessionModel,
     TranscriptionChunkModel,
-    TranscriptionEventModel,
     TranscriptionModel,
     UserModel,
 )
@@ -22,15 +30,16 @@ from sootak.modules.transcription.infrastructure.models import (
 class SqlAlchemyTranscriptionRepository:
     def __init__(self, session: AsyncSession):
         self._session = session
+        self._event_store = SqlAlchemyEventStore(session)
 
     async def create(
         self,
         *,
         transcription_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         audio_object_key: str,
-        status: str,
+        status: TranscriptionStatus,
         idempotency_key: str | None,
     ) -> Transcription:
         if idempotency_key:
@@ -53,7 +62,7 @@ class SqlAlchemyTranscriptionRepository:
         row = TranscriptionModel(
             id=transcription_id,
             user_id=user_id,
-            source_channel=source_channel,
+            source_channel=SourceChannel(source_channel),
             status=status,
             audio_object_key=audio_object_key,
         )
@@ -84,51 +93,31 @@ class SqlAlchemyTranscriptionRepository:
         *,
         transcription_id: str,
         trace_id: str,
-        event_type: str,
+        event_type: TranscriptionEventType,
         payload: dict[str, object],
     ) -> Transcription | None:
         row = await self._session.get(TranscriptionModel, transcription_id)
         if row is None:
             return None
 
-        row.status = "processing"
-        row.progress_percentage = transcription_progress_for_status("processing")
+        row.status = TranscriptionStatus.PROCESSING
+        row.progress_percentage = transcription_progress_for_status(TranscriptionStatus.PROCESSING)
         if row.started_at is None:
             row.started_at = utcnow()
 
-        self._session.add(
-            TranscriptionEventModel(
-                id=new_id("evt"),
-                transcription_id=transcription_id,
-                event_type=event_type,
-                event_version=1,
-                payload=payload,
-                trace_id=trace_id,
-            )
+        self._event_store.add_event(
+            transcription_id=transcription_id,
+            trace_id=trace_id,
+            event_type=event_type,
+            payload=payload,
         )
 
         await self._session.commit()
         await self._session.refresh(row)
         return _to_entity(row)
 
-    async def append_event(
-        self,
-        *,
-        transcription_id: str,
-        trace_id: str,
-        event_type: str,
-        payload: dict[str, object],
-    ) -> None:
-        self._session.add(
-            TranscriptionEventModel(
-                id=new_id("evt"),
-                transcription_id=transcription_id,
-                event_type=event_type,
-                event_version=1,
-                payload=payload,
-                trace_id=trace_id,
-            )
-        )
+    async def append_event(self, *, event: TranscriptionEvent) -> None:
+        self._event_store.add_domain_event(event=event)
         await self._session.commit()
 
     async def create_upload_session(
@@ -136,7 +125,7 @@ class SqlAlchemyTranscriptionRepository:
         *,
         upload_id: str,
         user_id: str,
-        source_channel: str,
+        source_channel: SourceChannel,
         object_key: str,
         bucket_name: str,
         content_type: str,
@@ -162,7 +151,7 @@ class SqlAlchemyTranscriptionRepository:
             id=upload_id,
             transcription_id=None,
             user_id=user_id,
-            source_channel=source_channel,
+            source_channel=SourceChannel(source_channel),
             object_key=object_key,
             bucket_name=bucket_name,
             content_type=content_type,
@@ -171,8 +160,8 @@ class SqlAlchemyTranscriptionRepository:
             total_parts=total_parts,
             uploaded_parts=0,
             uploaded_bytes=0,
-            progress_percentage=transcription_progress_for_status("uploading"),
-            status="initiated",
+            progress_percentage=transcription_progress_for_status(TranscriptionStatus.UPLOADING),
+            status=UploadStatus.INITIATED,
         )
         self._session.add(upload_session)
 
@@ -231,26 +220,26 @@ class SqlAlchemyTranscriptionRepository:
         await self._session.commit()
         return session.transcription_id
 
-    async def get_upload_session(self, *, upload_id: str) -> dict[str, object] | None:
+    async def get_upload_session(self, *, upload_id: str) -> UploadSession | None:
         session = await self._session.get(UploadSessionModel, upload_id)
         if session is None:
             return None
-        return {
-            "id": session.id,
-            "transcription_id": session.transcription_id,
-            "user_id": session.user_id,
-            "source_channel": session.source_channel,
-            "object_key": session.object_key,
-            "bucket_name": session.bucket_name,
-            "content_type": session.content_type,
-            "expected_size_bytes": session.expected_size_bytes,
-            "multipart_upload_id": session.multipart_upload_id,
-            "total_parts": session.total_parts,
-            "uploaded_parts": session.uploaded_parts,
-            "uploaded_bytes": session.uploaded_bytes,
-            "progress_percentage": session.progress_percentage,
-            "status": session.status,
-        }
+        return UploadSession(
+            id=session.id,
+            transcription_id=session.transcription_id,
+            user_id=session.user_id,
+            source_channel=session.source_channel,
+            object_key=session.object_key,
+            bucket_name=session.bucket_name,
+            content_type=session.content_type,
+            expected_size_bytes=session.expected_size_bytes,
+            multipart_upload_id=session.multipart_upload_id,
+            total_parts=session.total_parts,
+            uploaded_parts=session.uploaded_parts,
+            uploaded_bytes=session.uploaded_bytes,
+            progress_percentage=session.progress_percentage,
+            status=session.status,
+        )
 
     async def set_upload_progress(
         self,
@@ -259,7 +248,7 @@ class SqlAlchemyTranscriptionRepository:
         uploaded_parts: int,
         uploaded_bytes: int,
         progress_percentage: int,
-        status: str,
+        status: UploadStatus,
     ) -> None:
         session = await self._session.get(UploadSessionModel, upload_id)
         if session is None:
@@ -272,17 +261,14 @@ class SqlAlchemyTranscriptionRepository:
         if session.transcription_id:
             transcription = await self._session.get(TranscriptionModel, session.transcription_id)
             if transcription is not None:
-                match status:
-                    case "initiated" | "uploading":
-                        transcription.status = "uploading"
-                        base = transcription_progress_for_status("uploading")
-                        queued = transcription_progress_for_status("queued")
-                        transcription.progress_percentage = min(
-                            queued,
-                            max(base, session.progress_percentage),
-                        )
-                    case _:
-                        pass
+                if status in {UploadStatus.INITIATED, UploadStatus.UPLOADING}:
+                    transcription.status = TranscriptionStatus.UPLOADING
+                    base = transcription_progress_for_status(TranscriptionStatus.UPLOADING)
+                    queued = transcription_progress_for_status(TranscriptionStatus.QUEUED)
+                    transcription.progress_percentage = min(
+                        queued,
+                        max(base, session.progress_percentage),
+                    )
 
         await self._session.commit()
 
@@ -291,7 +277,7 @@ class SqlAlchemyTranscriptionRepository:
         *,
         upload_id: str,
         uploaded_parts: int,
-        status: str,
+        status: UploadStatus,
     ) -> None:
         session = await self._session.get(UploadSessionModel, upload_id)
         if session is None:
@@ -299,7 +285,7 @@ class SqlAlchemyTranscriptionRepository:
 
         part_size = max(1, int(session.expected_size_bytes / max(1, session.total_parts)))
         uploaded_bytes = min(session.expected_size_bytes, uploaded_parts * part_size)
-        queued_progress = transcription_progress_for_status("queued")
+        queued_progress = transcription_progress_for_status(TranscriptionStatus.QUEUED)
         upload_progress = int((uploaded_parts / max(1, session.total_parts)) * queued_progress)
 
         session.uploaded_parts = uploaded_parts
@@ -311,7 +297,9 @@ class SqlAlchemyTranscriptionRepository:
             transcription = await self._session.get(TranscriptionModel, session.transcription_id)
             if transcription is not None:
                 transcription.status = (
-                    "uploading" if status in {"initiated", "uploading"} else transcription.status
+                    TranscriptionStatus.UPLOADING
+                    if status in {UploadStatus.INITIATED, UploadStatus.UPLOADING}
+                    else transcription.status
                 )
                 transcription.progress_percentage = max(0, min(queued_progress, session.progress_percentage))
 
@@ -321,14 +309,16 @@ class SqlAlchemyTranscriptionRepository:
         session = await self._session.get(UploadSessionModel, upload_id)
         if session is None:
             return
-        session.status = "failed"
+        session.status = UploadStatus.FAILED
         session.error_message = message[:1000]
 
         if session.transcription_id:
             transcription = await self._session.get(TranscriptionModel, session.transcription_id)
             if transcription is not None:
-                transcription.status = "failed"
-                transcription.progress_percentage = transcription_progress_for_status("failed")
+                transcription.status = TranscriptionStatus.FAILED
+                transcription.progress_percentage = transcription_progress_for_status(
+                    TranscriptionStatus.FAILED
+                )
                 transcription.completed_at = utcnow()
 
         await self._session.commit()
@@ -382,21 +372,20 @@ class SqlAlchemyTranscriptionRepository:
         self,
         *,
         transcription_id: str,
-        chunks: list[dict[str, object]],
+        chunks: list[ChunkCreateInput],
     ) -> None:
-        rows: list[TranscriptionChunkModel] = []
-        for chunk in chunks:
-            rows.append(
-                TranscriptionChunkModel(
-                    id=str(chunk["chunk_id"]),
-                    transcription_id=transcription_id,
-                    chunk_index=int(chunk["chunk_index"]),
-                    status="pending",
-                    start_sec=float(chunk["start_sec"]),
-                    end_sec=float(chunk["end_sec"]),
-                    chunk_object_key=str(chunk["chunk_object_key"]),
-                )
+        rows = [
+            TranscriptionChunkModel(
+                id=chunk.chunk_id,
+                transcription_id=transcription_id,
+                chunk_index=chunk.chunk_index,
+                status=ChunkStatus.PENDING,
+                start_sec=chunk.start_sec,
+                end_sec=chunk.end_sec,
+                chunk_object_key=chunk.chunk_object_key,
             )
+            for chunk in chunks
+        ]
 
         self._session.add_all(rows)
 
@@ -417,10 +406,10 @@ class SqlAlchemyTranscriptionRepository:
         if chunk is None:
             return
 
-        if chunk.status == "done":
+        if chunk.status == ChunkStatus.DONE:
             return
 
-        chunk.status = "done"
+        chunk.status = ChunkStatus.DONE
         chunk.transcript_raw = transcript_raw
 
         transcription = await self._session.get(TranscriptionModel, transcription_id)
@@ -437,7 +426,7 @@ class SqlAlchemyTranscriptionRepository:
             stmt: Select[tuple[TranscriptionChunkModel]] = select(TranscriptionChunkModel).where(
                 TranscriptionChunkModel.transcription_id == transcription_id,
                 TranscriptionChunkModel.chunk_index == next_index,
-                TranscriptionChunkModel.status == "done",
+                TranscriptionChunkModel.status == ChunkStatus.DONE,
             )
             row = (await self._session.execute(stmt)).scalar_one_or_none()
             if row is None:
@@ -449,7 +438,7 @@ class SqlAlchemyTranscriptionRepository:
             transcription.assembled_until_chunk = next_index - 1
             transcription.partial_text = (transcription.partial_text + " " + " ".join(assembled_parts)).strip()
             transcription.partial_revision = (transcription.partial_revision or 0) + 1
-            transcription.status = "partial_available"
+            transcription.status = TranscriptionStatus.PARTIAL_AVAILABLE
 
         transcription.progress_percentage = transcription_progress_for_processing(
             chunk_done=transcription.chunk_done,
@@ -458,8 +447,10 @@ class SqlAlchemyTranscriptionRepository:
         )
 
         if transcription.chunk_total > 0 and transcription.chunk_done >= transcription.chunk_total:
-            transcription.status = "completed"
-            transcription.progress_percentage = transcription_progress_for_status("completed")
+            transcription.status = TranscriptionStatus.COMPLETED
+            transcription.progress_percentage = transcription_progress_for_status(
+                TranscriptionStatus.COMPLETED
+            )
             transcription.raw_complete_text = transcription.partial_text
             transcription.completed_at = utcnow()
 
@@ -476,12 +467,12 @@ class SqlAlchemyTranscriptionRepository:
         if chunk is None:
             return
 
-        if chunk.status == "done":
+        if chunk.status == ChunkStatus.DONE:
             return
 
-        is_new_failure = chunk.status != "failed"
+        is_new_failure = chunk.status != ChunkStatus.FAILED
         if is_new_failure:
-            chunk.status = "failed"
+            chunk.status = ChunkStatus.FAILED
             chunk.transcript_raw = error_message
 
         transcription = await self._session.get(TranscriptionModel, transcription_id)
@@ -492,8 +483,10 @@ class SqlAlchemyTranscriptionRepository:
             if transcription.chunk_total > 0 and (
                 (transcription.chunk_done or 0) + (transcription.chunk_failed or 0)
             ) >= transcription.chunk_total:
-                transcription.status = "failed"
-                transcription.progress_percentage = transcription_progress_for_status("failed")
+                transcription.status = TranscriptionStatus.FAILED
+                transcription.progress_percentage = transcription_progress_for_status(
+                    TranscriptionStatus.FAILED
+                )
                 transcription.completed_at = utcnow()
 
         await self._session.commit()

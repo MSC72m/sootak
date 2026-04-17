@@ -2,19 +2,21 @@ import pytest
 
 from sootak.modules.transcription.application.upload_contracts import InitiateUploadInput
 from sootak.modules.transcription.application.upload_service import UploadService
+from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
+from sootak.modules.transcription.domain.value_objects import UploadSession
 
 
 class _FakeRepository:
     def __init__(self) -> None:
         self.existing_by_key: dict[str, str] = {}
-        self.sessions_by_upload_id: dict[str, dict[str, object]] = {}
+        self.sessions_by_upload_id: dict[str, UploadSession] = {}
         self.return_existing_on_create: str | None = None
         self.create_calls = 0
 
     async def find_upload_session_by_idempotency_key(self, *, idempotency_key: str) -> str | None:
         return self.existing_by_key.get(idempotency_key)
 
-    async def get_upload_session(self, *, upload_id: str) -> dict[str, object] | None:
+    async def get_upload_session(self, *, upload_id: str) -> UploadSession | None:
         return self.sessions_by_upload_id.get(upload_id)
 
     async def create_upload_session(
@@ -116,16 +118,26 @@ async def test_initiate_reuses_existing_session_without_new_side_effects() -> No
     service = UploadService(repository=repo, storage=storage)
 
     repo.existing_by_key["idem-1"] = "upl-existing"
-    repo.sessions_by_upload_id["upl-existing"] = {
-        "progress_percentage": 14,
-        "object_key": "raw/upl-existing/input.wav",
-        "multipart_upload_id": "multipart-existing",
-        "total_parts": 3,
-    }
+    repo.sessions_by_upload_id["upl-existing"] = UploadSession(
+        id="upl-existing",
+        transcription_id=None,
+        user_id="usr-existing",
+        source_channel=SourceChannel.WEB,
+        object_key="raw/upl-existing/input.wav",
+        bucket_name="voice-messages",
+        content_type="audio/wav",
+        expected_size_bytes=1024,
+        multipart_upload_id="multipart-existing",
+        total_parts=3,
+        uploaded_parts=1,
+        uploaded_bytes=256,
+        progress_percentage=14,
+        status=UploadStatus.UPLOADING,
+    )
 
     result = await service.initiate(
         data=InitiateUploadInput(
-            source_channel="web",
+            source_channel=SourceChannel.WEB,
             filename="input.wav",
             content_type="audio/wav",
             size_bytes=1024,
@@ -148,16 +160,26 @@ async def test_initiate_aborts_new_multipart_when_create_reports_existing_sessio
     service = UploadService(repository=repo, storage=storage)
 
     repo.return_existing_on_create = "upl-existing"
-    repo.sessions_by_upload_id["upl-existing"] = {
-        "progress_percentage": 18,
-        "object_key": "raw/upl-existing/input.wav",
-        "multipart_upload_id": "multipart-existing",
-        "total_parts": 4,
-    }
+    repo.sessions_by_upload_id["upl-existing"] = UploadSession(
+        id="upl-existing",
+        transcription_id=None,
+        user_id="usr-existing",
+        source_channel=SourceChannel.WEB,
+        object_key="raw/upl-existing/input.wav",
+        bucket_name="voice-messages",
+        content_type="audio/wav",
+        expected_size_bytes=1024,
+        multipart_upload_id="multipart-existing",
+        total_parts=4,
+        uploaded_parts=1,
+        uploaded_bytes=256,
+        progress_percentage=18,
+        status=UploadStatus.UPLOADING,
+    )
 
     result = await service.initiate(
         data=InitiateUploadInput(
-            source_channel="web",
+            source_channel=SourceChannel.WEB,
             filename="input.wav",
             content_type="audio/wav",
             size_bytes=1024,

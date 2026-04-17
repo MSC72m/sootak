@@ -2,14 +2,12 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-SOURCE_CHANNEL = Field(pattern="^(web|bale|telegram|rubika)$")
-
+from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
 
 class InitiateUploadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_channel: str = SOURCE_CHANNEL
+    source_channel: SourceChannel
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=3, max_length=128)
     size_bytes: int = Field(gt=0)
@@ -19,7 +17,7 @@ class InitiateUploadRequest(BaseModel):
 
 class InitiateUploadResponse(BaseModel):
     upload_id: str
-    status: str
+    status: UploadStatus
     progress_percentage: int
     object_key: str
     multipart_upload_id: str
@@ -42,7 +40,7 @@ class UploadProgressRequest(BaseModel):
 
 class UploadProgressResponse(BaseModel):
     upload_id: str
-    status: str
+    status: UploadStatus
     progress_percentage: int
 
 
@@ -71,5 +69,5 @@ class CompleteUploadRequest(BaseModel):
 
 class CompleteUploadResponse(BaseModel):
     upload_id: str
-    status: str
+    status: UploadStatus
     progress_percentage: int

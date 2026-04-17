@@ -3,16 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-TranscriptionStatus = Literal[
-    "uploading",
-    "queued",
-    "processing",
-    "partial_available",
-    "completed",
-    "failed",
-    "canceled",
-]
+from sootak.modules.transcription.domain.enums import TranscriptionStatus
 
 
 class PollUrls(BaseModel):
