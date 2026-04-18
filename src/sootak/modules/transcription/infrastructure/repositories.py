@@ -18,19 +18,14 @@ from sootak.modules.transcription.domain.progress import (
 )
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
 from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEventStore
-from sootak.modules.transcription.infrastructure.models import (
-    IdempotencyRecordModel,
-    UploadSessionModel,
-    TranscriptionChunkModel,
-    TranscriptionModel,
-    UserModel,
-)
+from sootak.modules.transcription.application.contracts import CachePort
 
 
 class SqlAlchemyTranscriptionRepository:
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, cache: CachePort | None = None):
         self._session = session
         self._event_store = SqlAlchemyEventStore(session)
+        self._cache = cache
 
     async def create(
         self,

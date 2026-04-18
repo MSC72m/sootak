@@ -14,6 +14,7 @@ from sootak.common.contracts import utcnow
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import (
+    CachePort,
     QueuePublisherPort,
     TranscriptionRepository,
 )
@@ -27,9 +28,11 @@ class TranscriptionService:
         *,
         repository: TranscriptionRepository,
         queue_publisher: QueuePublisherPort,
+        cache: CachePort | None = None,
     ):
         self._repository = repository
         self._queue_publisher = queue_publisher
+        self._cache = cache
 
     async def create_transcription(
         self,
@@ -111,13 +114,19 @@ class TranscriptionService:
         return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
     async def get_status(self, transcription_id: str) -> GetTranscriptionResponse:
+        cache_key = f"transcription:status:{transcription_id}"
+        if self._cache:
+            cached = await self._cache.get(key=cache_key)
+            if cached:
+                return GetTranscriptionResponse.model_validate(cached)
+
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
             raise NotFoundError("transcription not found")
         total = entity.chunk_total
         done = entity.chunk_done + entity.chunk_failed
         percent = int((done / total) * 100) if total else 0
-        return GetTranscriptionResponse(
+        response = GetTranscriptionResponse(
             transcription_id=entity.id,
             status=entity.status,
             progress=TranscriptionProgress(
@@ -130,22 +139,39 @@ class TranscriptionService:
             updated_at=entity.updated_at,
         )
 
+        if self._cache:
+            await self._cache.set(key=cache_key, value=response.model_dump(), ttl_sec=30)
+
+        return response
+
     async def get_partial(
         self, *, transcription_id: str, since_revision: int
     ) -> PartialResponse | None:
+        cache_key = f"transcription:partial:{transcription_id}:{since_revision}"
+        if self._cache:
+            cached = await self._cache.get(key=cache_key)
+            if cached:
+                return PartialResponse.model_validate(cached) if cached else None
+
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
             raise NotFoundError("transcription not found")
         if entity.partial_revision <= since_revision:
-            return None
-        return PartialResponse(
-            transcription_id=entity.id,
-            status=entity.status,
-            revision=entity.partial_revision,
-            assembled_until_chunk=entity.assembled_until_chunk,
-            text=entity.partial_text,
-            updated_at=entity.updated_at,
-        )
+            result = None
+        else:
+            result = PartialResponse(
+                transcription_id=entity.id,
+                status=entity.status,
+                revision=entity.partial_revision,
+                assembled_until_chunk=entity.assembled_until_chunk,
+                text=entity.partial_text,
+                updated_at=entity.updated_at,
+            )
+
+        if self._cache:
+            await self._cache.set(key=cache_key, value=result.model_dump() if result else None, ttl_sec=60)
+
+        return result
 
     async def get_result(self, transcription_id: str) -> ResultResponse:
         entity = await self._repository.get_by_id(transcription_id)

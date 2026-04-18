@@ -1,5 +1,13 @@
 from typing import Any
-from typing import Protocol
+from typing import Any, Protocol
+
+
+class CachePort(Protocol):
+    async def get(self, *, key: str) -> Any: ...
+
+    async def set(self, *, key: str, value: Any, ttl_sec: int | None = None) -> None: ...
+
+    async def delete(self, *, key: str) -> None: ...
 
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
 from sootak.modules.transcription.domain.events import TranscriptionEvent
