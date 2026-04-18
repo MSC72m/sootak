@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+from sootak.common.config import get_settings
+
 try:
     from redis.asyncio import Redis
     from redis.exceptions import RedisError
@@ -9,8 +11,6 @@ except ImportError:  # pragma: no cover - optional dependency fallback
 
     class RedisError(Exception):
         pass
-
-from sootak.common.config import get_settings
 
 
 class RedisCacheClient:
