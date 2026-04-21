@@ -9,6 +9,7 @@ Deliver Bale-first adapter with shared contract-compatible UX and production-rea
 - Bale adapter path is Telegram-compatible bot API style (Safir out of scope).
 - Ingress mode is long polling for now.
 - UX is Persian-first.
+- Backend and internal engineering surfaces remain English.
 - Canonical UI entity is `درخواست رونویسی`.
 - Live updates use editable status cards with 2-3 second throttle.
 - Running-state action supports cancel (no pause/resume).
@@ -69,8 +70,8 @@ Reference:
 
 ## Scaling Work Package
 
-- adapter ingress process (long polling),
-- Taskiq worker queues for orchestration and delivery,
+- bot ingress process (long polling),
+- per-platform Taskiq worker queues for orchestration and delivery,
 - bounded async concurrency and rate limits,
 - metrics and logs for operational scale.
 

@@ -15,6 +15,7 @@ This contract is platform-agnostic and must be reused by:
 - UX language is Persian-first.
 - Canonical user-facing entity name is `درخواست رونویسی`.
 - Do not use the word "job" in any user-facing text.
+- Internal/backend naming remains English (domain entities, queue labels, API contracts, logs, metrics).
 
 ## Core UX Principles
 

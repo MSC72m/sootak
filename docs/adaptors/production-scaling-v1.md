@@ -49,12 +49,19 @@ Why:
 ## Queue Usage Pattern
 
 Use workload-oriented queues:
-- `q.adapter.ingress` (optional internal normalization)
-- `q.adapter.orchestrate`
-- `q.adapter.delivery`
+- `q.adapter.<platform>.orchestrate` (for example: `q.adapter.bale.orchestrate`)
+- `q.adapter.<platform>.delivery` (for example: `q.adapter.bale.delivery`)
+- optional `q.adapter.<platform>.ingress` if you choose to queue normalized updates
 - existing transcription queues (`q.transcription.prepare`, `q.transcription.chunk`)
 
 Do not create queue-per-micro-step.
+
+Latency note:
+- Keep queue hops minimal in MVP to avoid unnecessary latency.
+- Recommended minimal path:
+  - ingress process -> `q.adapter.<platform>.orchestrate`
+  - orchestrator calls backend + emits delivery intents to `q.adapter.<platform>.delivery` only when needed
+- Avoid extra queues for simple command routing.
 
 ## Async and Concurrency Policy
 
@@ -69,6 +76,76 @@ Do not create queue-per-micro-step.
 - A single bot token typically expects one active long-polling consumer for ordered updates.
 - Horizontal scale is achieved mainly by queue-backed workers, not many polling consumers.
 - Keep ingress thin; scale worker fleets aggressively.
+
+Per-platform scaling model:
+- Each platform gets its own worker pools and queue names.
+- You can scale Bale and Telegram independently (for example Bale workers 10 -> 30).
+- Effective throughput increases near-linearly until external bottlenecks (platform limits, DB, network, ASR budget) dominate.
+- Always tune with metrics; do not assume exact 3x under every load profile.
+
+## FAQ from Design Session
+
+### 1) If ASR processing is already in backend workers, what does bot side scale?
+
+Bot runtime is not only CRUD. It handles high-volume I/O orchestration:
+- update intake and dedupe,
+- media/reference handling,
+- upload control-plane orchestration,
+- transcription lifecycle polling,
+- edit-based live status delivery,
+- callback handling (`لغو درخواست`, refresh),
+- outbound retry and rate-limit control.
+
+These are queue-friendly, retryable, horizontally scalable workloads.
+
+### 2) Why queue bot work at all?
+
+Because long polling ingress should stay thin. Queue-backed workers provide:
+- spike buffering,
+- bounded retry/backoff and DLQ,
+- horizontal scaling by adding workers,
+- stable ingress latency during traffic peaks.
+
+### 3) Are three adapter queues too much and high-latency?
+
+They can be if used blindly. For MVP, keep minimal queue path:
+- ingress -> orchestrate queue,
+- orchestrator -> delivery queue only when rendering/sending is needed.
+
+Optional ingress queue is not mandatory in early rollout.
+
+### 4) Can we scale by only increasing worker count?
+
+Yes, this design supports horizontal scale by increasing per-platform workers
+(for example Bale 10 -> 30 workers). Throughput usually increases close to linearly
+until one bottleneck dominates (platform API limits, DB contention, network, ASR budgets).
+
+### 5) Do we support per-adapter independent scaling?
+
+Yes. Each platform has dedicated queues and worker pools
+(`q.adapter.bale.*`, `q.adapter.telegram.*`, ...).
+This allows scaling Bale and Telegram separately based on load profile.
+
+### 6) Why use "adapter" naming if web client has separate APIs?
+
+Here, adapter means platform connector runtime (Bale/Telegram/Rubika/Eita).
+Web client is not part of this adapter worker topology and can evolve with its own API surface.
+
+### 7) Can we run bot via Taskiq directly?
+
+Use Taskiq for orchestration and delivery workers.
+Do not run the long polling cursor loop as a queued task.
+Keep polling as a dedicated ingress process and offload heavy/retryable work to Taskiq.
+
+### 8) How do mini apps scale, and can we avoid re-implementing each platform UI?
+
+Mini apps scale mostly as web applications:
+- CDN/static asset caching,
+- stateless backend API scaling,
+- queue-backed async workloads for heavy processing.
+
+To avoid duplication, keep one shared frontend and isolate platform differences in a provider layer.
+See `docs/adaptors/miniapp-boundary-v1.md` for the shared UI + provider abstraction approach.
 
 ## State and Idempotency Requirements
 
@@ -107,9 +184,9 @@ Required logging dimensions:
 
 ## Deployment Shape (MVP)
 
-- process A: adapter ingress (long polling)
-- process B..N: adapter orchestrator workers
-- process C..M: adapter delivery workers
+- process A: adapter ingress (long polling, per platform token)
+- process B..N: adapter orchestrator workers (per platform)
+- process C..M: adapter delivery workers (per platform)
 - process D..K: transcription workers
 
 All stateless processes can be replicated independently except polling singleton per token.
