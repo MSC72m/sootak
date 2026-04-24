@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     worker_max_async_tasks: int = 25
     worker_max_prefetch: int = 100
     worker_prepare_io_fanout: int = 20
+    worker_chunk_order_enforced: bool = False
+    worker_chunk_turn_wait_timeout_sec: float = 240.0
+    worker_chunk_turn_poll_interval_sec: float = 0.25
 
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7
@@ -74,6 +77,10 @@ class Settings(BaseSettings):
     asr_estimated_tokens_per_mb: int = 25000
     asr_min_tokens_per_request: int = 200
     asr_global_rate_limit_enabled: bool = True
+    asr_low_text_retry_enabled: bool = True
+    asr_low_text_retry_attempts: int = 2
+    asr_low_text_min_chunk_sec: float = 8.0
+    asr_low_text_min_chars: int = 1
 
     redis_enabled: bool = False
     redis_host: str = "localhost"
@@ -86,6 +93,9 @@ class Settings(BaseSettings):
     bale_api_file_base_url: str | None = None
     bale_backend_api_base_url: str = "http://app:8000"
     bale_backend_api_timeout_sec: float = 30.0
+    bale_backend_retry_max_attempts: int = 3
+    bale_backend_retry_base_delay_sec: float = 0.2
+    bale_backend_retry_max_delay_sec: float = 2.0
     bale_ingress_poll_timeout_sec: int = 30
     bale_ingress_update_batch_limit: int = 100
     bale_orchestrate_poll_interval_sec: float = 2.5
@@ -93,6 +103,7 @@ class Settings(BaseSettings):
     bale_delivery_retry_max: int = 3
     bale_delivery_retry_base_delay_sec: float = 0.75
     bale_delivery_retry_max_delay_sec: float = 5.0
+    bale_delivery_flush_interval_sec: float = 0.9
     bale_miniapp_url: str = ""
 
     metrics_db_enabled: bool = True

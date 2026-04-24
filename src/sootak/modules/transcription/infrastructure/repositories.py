@@ -1,22 +1,26 @@
+from typing import cast
+
 from sqlalchemy import Select, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.contracts import utcnow
 from sootak.common.ids import new_id
+from sootak.modules.transcription.application.contracts import CachePort
+from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import (
     ChunkStatus,
     SourceChannel,
     TranscriptionStatus,
     UploadStatus,
 )
-from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
 from sootak.modules.transcription.domain.progress import (
     transcription_progress_for_processing,
     transcription_progress_for_status,
 )
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
+from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEventStore
 from sootak.modules.transcription.infrastructure.models import (
     IdempotencyRecordModel,
     TranscriptionChunkModel,
@@ -24,8 +28,6 @@ from sootak.modules.transcription.infrastructure.models import (
     UploadSessionModel,
     UserModel,
 )
-from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEventStore
-from sootak.modules.transcription.application.contracts import CachePort
 
 
 class SqlAlchemyTranscriptionRepository:
@@ -207,7 +209,7 @@ class SqlAlchemyTranscriptionRepository:
         session = await self._session.get(UploadSessionModel, existing.result_ref)
         if session is None:
             return None
-        return session.id
+        return cast(str, session.id)
 
     async def attach_upload_session_to_transcription(
         self,
@@ -219,10 +221,10 @@ class SqlAlchemyTranscriptionRepository:
         if session is None:
             return None
         if session.transcription_id and session.transcription_id != transcription_id:
-            return session.transcription_id
+            return cast(str, session.transcription_id)
         session.transcription_id = transcription_id
         await self._session.commit()
-        return session.transcription_id
+        return cast(str, session.transcription_id)
 
     async def get_upload_session(self, *, upload_id: str) -> UploadSession | None:
         session = await self._session.get(UploadSessionModel, upload_id)
@@ -370,7 +372,7 @@ class SqlAlchemyTranscriptionRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
-        return row.result_ref
+        return cast(str | None, row.result_ref)
 
     async def create_chunks(
         self,
@@ -505,7 +507,23 @@ class SqlAlchemyTranscriptionRepository:
         transcription = await self._session.get(TranscriptionModel, transcription_id)
         if transcription is None:
             return False
-        return transcription.status == TranscriptionStatus.CANCELED
+        return bool(transcription.status == TranscriptionStatus.CANCELED)
+
+    async def are_prior_chunks_finalized(
+        self,
+        *,
+        transcription_id: str,
+        chunk_index: int,
+    ) -> bool:
+        if chunk_index <= 0:
+            return True
+        stmt: Select[tuple[TranscriptionChunkModel]] = select(TranscriptionChunkModel).where(
+            TranscriptionChunkModel.transcription_id == transcription_id,
+            TranscriptionChunkModel.chunk_index < chunk_index,
+            TranscriptionChunkModel.status.in_([ChunkStatus.PENDING, ChunkStatus.PROCESSING]),
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return row is None
 
     async def cancel_transcription(
         self,

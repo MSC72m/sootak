@@ -2,7 +2,11 @@ from typing import Any, Protocol
 
 from sootak.modules.clients.base.contracts import RequestStage
 from sootak.modules.transcription.domain.entities import Transcription
-from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.enums import (
+    SourceChannel,
+    TranscriptionStatus,
+    UploadStatus,
+)
 from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
 
@@ -230,3 +234,10 @@ class WorkerTranscriptionRepository(Protocol):
     async def is_canceled(self, *, transcription_id: str) -> bool: ...
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
+
+    async def are_prior_chunks_finalized(
+        self,
+        *,
+        transcription_id: str,
+        chunk_index: int,
+    ) -> bool: ...

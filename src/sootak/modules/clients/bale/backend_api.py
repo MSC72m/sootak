@@ -1,21 +1,84 @@
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import logging
+import random
+import time
+from typing import cast
 
 import httpx
+from pydantic import BaseModel, ConfigDict
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
+from sootak.platform.metrics.store import get_metrics_store
+
+
+logger = logging.getLogger(__name__)
+metrics_store = get_metrics_store()
 
 
 @dataclass(slots=True, frozen=True)
-class StartTranscriptionResult:
+class BaleApiRetryPolicy:
+    max_attempts: int
+    base_delay_sec: float
+    max_delay_sec: float
+
+
+class StartTranscriptionResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     transcription_id: str
 
 
-@dataclass(slots=True, frozen=True)
-class InitiateUploadResult:
+class InitiateUploadResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     upload_id: str
     total_parts: int
+
+
+class SignedPart(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    part_number: int
+    url: str
+
+
+class SignPartsResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    parts: list[SignedPart]
+
+
+class TranscriptionProgressPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    progress_percentage: int = 0
+    chunk_total: int = 0
+    chunk_done: int = 0
+    chunk_failed: int = 0
+
+
+class TranscriptionStatusPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    status: str = "processing"
+    progress: TranscriptionProgressPayload = TranscriptionProgressPayload()
+    updated_at: str | None = None
+
+
+class TranscriptionResultPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    text: str | None = None
+
+
+class TranscriptionPartialPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    revision: int = 0
+    text: str | None = None
 
 
 _STATUS_TO_STAGE: dict[str, RequestStage] = {
@@ -31,18 +94,27 @@ _PARTIAL_TEXT_TAIL_CHARS = 3200
 
 
 class BaleBackendApiClient:
-    def __init__(self, *, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        http_client: httpx.AsyncClient,
+        retry_policy: BaleApiRetryPolicy | None = None,
+    ) -> None:
         settings = get_settings()
         self._base_url = settings.bale_backend_api_base_url.rstrip("/")
         self._timeout = settings.bale_backend_api_timeout_sec
-        self._client = http_client or httpx.AsyncClient(timeout=self._timeout)
-        self._owns_client = http_client is None
+        self._client = http_client
+        self._retry_policy = retry_policy or BaleApiRetryPolicy(
+            max_attempts=max(1, settings.bale_backend_retry_max_attempts),
+            base_delay_sec=max(0.05, settings.bale_backend_retry_base_delay_sec),
+            max_delay_sec=max(0.05, settings.bale_backend_retry_max_delay_sec),
+        )
 
     async def aclose(self) -> None:
-        if self._owns_client:
-            await self._client.aclose()
+        # Shared lifecycle container owns the injected HTTP client.
+        return
 
-    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadResult:
+    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadResponse:
         payload = {
             "source_channel": "bale",
             "filename": filename,
@@ -53,32 +125,23 @@ class BaleBackendApiClient:
             "user_id": user_id,
         }
         response = await self._request("POST", "/v1/uploads/initiate", json=payload)
-        response.raise_for_status()
-        body = response.json()
-        return InitiateUploadResult(
-            upload_id=str(body["upload_id"]),
-            total_parts=int(body["total_parts"]),
-        )
+        return cast(InitiateUploadResponse, InitiateUploadResponse.model_validate(response.json()))
 
-    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[dict[str, object]]:
+    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[SignedPart]:
         response = await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/parts/sign",
             json={"part_numbers": list(range(1, total_parts + 1))},
         )
-        response.raise_for_status()
-        parts = response.json().get("parts", [])
-        if not isinstance(parts, list):
-            raise RuntimeError("invalid parts/sign response shape")
-        return [dict(item) for item in parts]
+        body = SignPartsResponse.model_validate(response.json())
+        return cast(list[SignedPart], body.parts)
 
     async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None:
-        response = await self._request(
+        await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/progress",
             json={"uploaded_parts": uploaded_parts},
         )
-        response.raise_for_status()
 
     async def complete_upload(
         self,
@@ -86,14 +149,13 @@ class BaleBackendApiClient:
         upload_id: str,
         completed_parts: list[dict[str, object]],
     ) -> None:
-        response = await self._request(
+        await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/complete",
             json={"parts": completed_parts},
         )
-        response.raise_for_status()
 
-    async def create_transcription(self, *, upload_id: str) -> StartTranscriptionResult:
+    async def create_transcription(self, *, upload_id: str) -> StartTranscriptionResponse:
         response = await self._request(
             "POST",
             "/v1/transcriptions",
@@ -103,67 +165,89 @@ class BaleBackendApiClient:
                 "single_speaker_mode": False,
             },
         )
-        response.raise_for_status()
-        return StartTranscriptionResult(transcription_id=str(response.json()["transcription_id"]))
+        return cast(
+            StartTranscriptionResponse,
+            StartTranscriptionResponse.model_validate(response.json()),
+        )
 
     async def get_transcription_status(self, *, transcription_id: str) -> RequestStatusView:
         response = await self._request("GET", f"/v1/transcriptions/{transcription_id}")
-        response.raise_for_status()
-        payload = response.json()
+        payload = TranscriptionStatusPayload.model_validate(response.json())
 
-        status_raw = str(payload.get("status", "processing"))
-        stage = _STATUS_TO_STAGE.get(status_raw, RequestStage.PROCESSING)
-        progress = payload.get("progress") or {}
-        updated_at = payload.get("updated_at")
-        if isinstance(updated_at, str):
-            updated_at_iso = updated_at
-        else:
-            updated_at_iso = datetime.now(tz=UTC).isoformat()
-
-        partial_preview: str | None = None
-        if stage in {
-            RequestStage.PROCESSING,
-            RequestStage.PARTIAL_AVAILABLE,
-            RequestStage.COMPLETED,
-            RequestStage.CANCELED,
-        }:
-            partial_preview = await self._try_get_partial_preview(transcription_id=transcription_id)
+        stage = _STATUS_TO_STAGE.get(payload.status, RequestStage.PROCESSING)
+        updated_at_iso = payload.updated_at or datetime.now(tz=UTC).isoformat()
 
         return RequestStatusView(
             transcription_id=transcription_id,
             stage=stage,
-            progress_percentage=int(progress.get("progress_percentage", 0)),
-            chunk_total=int(progress.get("chunk_total", 0)),
-            chunk_done=int(progress.get("chunk_done", 0)),
-            chunk_failed=int(progress.get("chunk_failed", 0)),
-            partial_preview=partial_preview,
+            progress_percentage=int(payload.progress.progress_percentage),
+            chunk_total=int(payload.progress.chunk_total),
+            chunk_done=int(payload.progress.chunk_done),
+            chunk_failed=int(payload.progress.chunk_failed),
+            partial_preview=None,
             updated_at_iso=updated_at_iso,
         )
 
     async def cancel_transcription(self, *, transcription_id: str) -> None:
-        response = await self._request("POST", f"/v1/transcriptions/{transcription_id}/cancel")
-        response.raise_for_status()
+        started = time.monotonic()
+        await self._request("POST", f"/v1/transcriptions/{transcription_id}/cancel")
+        await metrics_store.record(
+            metric_name="adapter_cancel_latency_ms",
+            value=max(0.0, (time.monotonic() - started) * 1000.0),
+            tags={"platform": "bale", "result": "ok"},
+        )
 
     async def get_transcription_result_text(self, *, transcription_id: str) -> str | None:
         response = await self._request("GET", f"/v1/transcriptions/{transcription_id}/result")
         if response.status_code == 409:
             return None
-        response.raise_for_status()
-        text = response.json().get("text")
+        body = TranscriptionResultPayload.model_validate(response.json())
+        text = body.text
         if isinstance(text, str) and text.strip():
             return text
         return None
 
+    async def get_transcription_partial_text(
+        self,
+        *,
+        transcription_id: str,
+        since_revision: int = 0,
+    ) -> tuple[int, str | None]:
+        started = time.monotonic()
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}/partial",
+            params={"since_revision": max(0, since_revision)},
+        )
+        await metrics_store.record(
+            metric_name="adapter_partial_fetch_latency_ms",
+            value=max(0.0, (time.monotonic() - started) * 1000.0),
+            tags={"platform": "bale", "status": str(response.status_code)},
+        )
+        if response.status_code == 204:
+            return since_revision, None
+        body = TranscriptionPartialPayload.model_validate(response.json())
+        text = body.text
+        if not isinstance(text, str) or not text.strip():
+            return body.revision, None
+        return body.revision, text[-_PARTIAL_TEXT_TAIL_CHARS:]
+
     async def _try_get_partial_preview(self, *, transcription_id: str) -> str | None:
+        started = time.monotonic()
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/partial",
             params={"since_revision": 0},
         )
+        await metrics_store.record(
+            metric_name="adapter_partial_fetch_latency_ms",
+            value=max(0.0, (time.monotonic() - started) * 1000.0),
+            tags={"platform": "bale", "status": str(response.status_code)},
+        )
         if response.status_code == 204:
             return None
-        response.raise_for_status()
-        text = response.json().get("text")
+        body = TranscriptionPartialPayload.model_validate(response.json())
+        text = body.text
         if not isinstance(text, str) or not text.strip():
             return None
         return text[-_PARTIAL_TEXT_TAIL_CHARS:]
@@ -174,15 +258,51 @@ class BaleBackendApiClient:
         path: str,
         *,
         json: dict[str, object] | None = None,
-        params: dict[str, object] | None = None,
+        params: dict[str, str | int | float | bool | None] | None = None,
     ) -> httpx.Response:
-        try:
-            return await self._client.request(
-                method,
-                f"{self._base_url}{path}",
-                json=json,
-                params=params,
-                timeout=self._timeout,
+        delay_sec = self._retry_policy.base_delay_sec
+        last_error: Exception | None = None
+        url = f"{self._base_url}{path}"
+
+        for attempt in range(1, self._retry_policy.max_attempts + 1):
+            try:
+                response = await self._client.request(
+                    method,
+                    url,
+                    json=json,
+                    params=params,
+                    timeout=self._timeout,
+                )
+            except httpx.RequestError as exc:
+                last_error = exc
+                if attempt < self._retry_policy.max_attempts:
+                    await asyncio.sleep(min(self._retry_policy.max_delay_sec, delay_sec) + random.random() * 0.05)
+                    delay_sec = min(self._retry_policy.max_delay_sec, delay_sec * 2)
+                    continue
+                raise RuntimeError(f"bale backend request failed: {method} {path}") from exc
+
+            if response.status_code < 400:
+                return response
+
+            if response.status_code in {429, 500, 502, 503, 504} and attempt < self._retry_policy.max_attempts:
+                await asyncio.sleep(min(self._retry_policy.max_delay_sec, delay_sec) + random.random() * 0.05)
+                delay_sec = min(self._retry_policy.max_delay_sec, delay_sec * 2)
+                continue
+
+            logger.warning(
+                "bale backend request failed",
+                extra={
+                    "trace_id": "n/a",
+                    "chat_id": "n/a",
+                    "transcription_id": "n/a",
+                    "message_id": "n/a",
+                    "method": method,
+                    "path": path,
+                    "status_code": response.status_code,
+                },
             )
-        except httpx.RequestError as exc:
-            raise RuntimeError(f"bale backend request failed: {method} {path}") from exc
+            response.raise_for_status()
+
+        if last_error is not None:
+            raise RuntimeError(f"bale backend request failed: {method} {path}") from last_error
+        raise RuntimeError(f"bale backend request failed without context: {method} {path}")

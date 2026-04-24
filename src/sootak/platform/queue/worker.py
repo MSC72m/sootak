@@ -1,18 +1,21 @@
-from typing import Any
+from datetime import UTC, datetime
 from functools import lru_cache
+from typing import Any
 
 from sootak.common.config import get_settings
+from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
     BaleMediaIngestWorkerService,
     BaleOrchestrateWorkerService,
 )
-from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
 )
-from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
+from sootak.modules.transcription.infrastructure.repositories import (
+    SqlAlchemyTranscriptionRepository,
+)
 from sootak.platform.container.providers import (
     get_asr_adapter,
     get_asr_call_limiter,
@@ -21,6 +24,7 @@ from sootak.platform.container.providers import (
     get_storage,
 )
 from sootak.platform.db.session import SessionFactory
+from sootak.platform.metrics.store import get_metrics_store
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import (
     AdapterBaleDeliveryPayload,
@@ -34,6 +38,7 @@ from sootak.platform.queue.contracts import (
 
 
 settings = get_settings()
+metrics_store = get_metrics_store()
 
 
 @lru_cache(maxsize=1)
@@ -41,10 +46,23 @@ def _get_bale_adapter() -> BaleAdapterService:
     return BaleAdapterService()
 
 
+async def _record_queue_lag(envelope: MessageEnvelope, *, queue_name: str) -> None:
+    lag_ms = max(
+        0.0,
+        (datetime.now(tz=UTC) - envelope.occurred_at.astimezone(UTC)).total_seconds() * 1000.0,
+    )
+    await metrics_store.record(
+        metric_name="queue_lag_ms",
+        value=lag_ms,
+        tags={"queue": queue_name, "message_type": envelope.type.value},
+    )
+
+
 @broker.task(task_name=MessageType.TRANSCRIPTION_PREPARE_V1)
 async def transcription_prepare_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = PreparePayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_prepare)
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
@@ -61,6 +79,7 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
 async def transcription_chunk_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = ChunkPayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_chunk)
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
@@ -78,6 +97,7 @@ async def transcription_chunk_task(message: dict[str, Any]) -> None:
 async def adapter_bale_orchestrate_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = AdapterBaleOrchestratePayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_orchestrate)
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
@@ -96,6 +116,7 @@ async def adapter_bale_orchestrate_task(message: dict[str, Any]) -> None:
 async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = AdapterBaleDeliveryPayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_delivery)
     service = BaleDeliveryWorkerService(adapter=_get_bale_adapter())
     await service.handle(
         chat_id=payload.chat_id,
@@ -113,9 +134,9 @@ async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
 
 @broker.task(task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1)
 async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
-    payload = AdapterBaleMediaIngestPayload.model_validate(
-        MessageEnvelope.model_validate(message).payload
-    )
+    envelope = MessageEnvelope.model_validate(message)
+    payload = AdapterBaleMediaIngestPayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_orchestrate)
     service = BaleMediaIngestWorkerService(adapter=_get_bale_adapter())
     await service.handle(
         chat_id=payload.chat_id,

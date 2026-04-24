@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 from aiogram import Bot
@@ -11,6 +12,11 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import AdapterDeliveryPort, DeliveryMarkup
+from sootak.platform.metrics.store import get_metrics_store
+
+
+logger = logging.getLogger(__name__)
+metrics_store = get_metrics_store()
 
 
 @dataclass(slots=True, frozen=True)
@@ -76,12 +82,20 @@ class BaleDelivery(AdapterDeliveryPort):
         *,
         operation: str,
         call: Callable[[], Awaitable[Any]],
+        chat_id: str,
+        message_id: str | None = None,
     ) -> Any:
         delay_sec = self._retry_policy.base_delay_sec
         last_error: Exception | None = None
         for attempt in range(1, self._retry_policy.max_attempts + 1):
             try:
-                return await call()
+                result = await call()
+                await metrics_store.record(
+                    metric_name="adapter_delivery_error_rate",
+                    value=0.0,
+                    tags={"platform": "bale", "operation": operation, "result": "ok"},
+                )
+                return result
             except TimeoutError as exc:
                 last_error = exc
             except OSError as exc:
@@ -98,6 +112,21 @@ class BaleDelivery(AdapterDeliveryPort):
                 delay_sec = min(self._retry_policy.max_delay_sec, delay_sec * 2)
 
         if last_error is not None:
+            await metrics_store.record(
+                metric_name="adapter_delivery_error_rate",
+                value=1.0,
+                tags={"platform": "bale", "operation": operation, "result": "error"},
+            )
+            logger.warning(
+                "bale delivery failed",
+                extra={
+                    "trace_id": "n/a",
+                    "chat_id": chat_id,
+                    "transcription_id": "n/a",
+                    "message_id": message_id or "n/a",
+                    "operation": operation,
+                },
+            )
             raise last_error
         raise RuntimeError(f"{operation} failed without error context")
 
@@ -117,7 +146,7 @@ class BaleDelivery(AdapterDeliveryPort):
                 reply_markup=inline_markup,
             )
 
-        message = await self._run_with_retry(operation="send_message", call=_call)
+        message = await self._run_with_retry(operation="send_message", call=_call, chat_id=chat_id)
         message_id = getattr(message, "message_id", None)
         if message_id is None:
             raise RuntimeError("bale send_message did not return message_id")
@@ -141,4 +170,9 @@ class BaleDelivery(AdapterDeliveryPort):
                 reply_markup=inline_markup,
             )
 
-        await self._run_with_retry(operation="edit_message", call=_call)
+        await self._run_with_retry(
+            operation="edit_message",
+            call=_call,
+            chat_id=chat_id,
+            message_id=message_id,
+        )

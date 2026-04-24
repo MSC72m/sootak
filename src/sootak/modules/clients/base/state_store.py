@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from typing import cast
 
 from sootak.modules.clients.base.contracts import AdapterStateStorePort
 from sootak.platform.redis.client import RedisClient
@@ -136,6 +137,24 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
             ttl_sec=1,
         )
 
+    async def get_recent_last_transcription_id(self, *, platform: str, chat_id: str) -> str | None:
+        return await self._get_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:recent_last_transcription_id"
+        )
+
+    async def set_recent_last_transcription_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> None:
+        await self._set_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:recent_last_transcription_id",
+            value=transcription_id,
+            ttl_sec=self._ttl_sec,
+        )
+
     async def get_transcription_chat_id(self, *, platform: str, transcription_id: str) -> str | None:
         return await self._get_value(
             key=f"{self._namespace}:{platform}:{transcription_id}:chat_id"
@@ -154,6 +173,168 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
             ttl_sec=self._ttl_sec,
         )
 
+    async def get_stream_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
+        return await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="stream_message_id",
+            )
+        )
+
+    async def set_stream_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        message_id: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="stream_message_id",
+            ),
+            value=message_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_last_stream_revision(self, *, platform: str, chat_id: str, transcription_id: str) -> int | None:
+        raw_value = await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_stream_revision",
+            )
+        )
+        if raw_value is None:
+            return None
+        try:
+            return int(raw_value)
+        except ValueError:
+            return None
+
+    async def set_last_stream_revision(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        revision: int,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_stream_revision",
+            ),
+            value=str(max(0, revision)),
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_last_stream_hash(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
+        return await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_stream_hash",
+            )
+        )
+
+    async def set_last_stream_hash(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        stream_hash: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_stream_hash",
+            ),
+            value=stream_hash,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def is_completion_result_sent(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> bool:
+        raw_value = await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="completion_result_sent",
+            )
+        )
+        return raw_value == "1"
+
+    async def mark_completion_result_sent(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="completion_result_sent",
+            ),
+            value="1",
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def claim_completion_result_send(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        ttl_sec: int = 86400,
+    ) -> bool:
+        key = self._build_key(
+            platform=platform,
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            field="completion_result_sent",
+        )
+        existing = await self._get_value(key=key)
+        if existing is not None:
+            return False
+        await self._set_value(key=key, value="1", ttl_sec=max(1, ttl_sec))
+        return True
+
+    async def mark_processed_update(
+        self,
+        *,
+        platform: str,
+        update_key: str,
+        ttl_sec: int = 86400,
+    ) -> bool:
+        key = f"{self._namespace}:{platform}:update:{update_key}"
+        existing = await self._get_value(key=key)
+        if existing is not None:
+            return False
+        await self._set_value(key=key, value="1", ttl_sec=max(1, ttl_sec))
+        return True
+
 
 class RedisAdapterStateStore(BaseAdapterStateStore):
     def __init__(
@@ -170,12 +351,40 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
             raise RuntimeError("redis must be enabled for adapter state store")
 
     async def _get_value(self, *, key: str) -> str | None:
-        return await self._redis.get(key=key)
+        return cast(str | None, await self._redis.get(key=key))
 
     async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None:
         persisted = await self._redis.set(key=key, value=value, ex=max(1, ttl_sec))
         if persisted is None:
             raise RuntimeError("failed to persist adapter state in redis")
+
+    async def mark_processed_update(
+        self,
+        *,
+        platform: str,
+        update_key: str,
+        ttl_sec: int = 86400,
+    ) -> bool:
+        key = f"{self._namespace}:{platform}:update:{update_key}"
+        persisted = await self._redis.set(key=key, value="1", ex=max(1, ttl_sec), nx=True)
+        return bool(persisted)
+
+    async def claim_completion_result_send(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        ttl_sec: int = 86400,
+    ) -> bool:
+        key = self._build_key(
+            platform=platform,
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            field="completion_result_sent",
+        )
+        persisted = await self._redis.set(key=key, value="1", ex=max(1, ttl_sec), nx=True)
+        return bool(persisted)
 
     async def find_latest_transcription_id_for_chat(self, *, platform: str, chat_id: str) -> str | None:
         if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
@@ -188,7 +397,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
 
         latest_transcription_id: str | None = None
         latest_edit_ts = -1.0
-        async for key in redis_client.scan_iter(match=pattern):  # type: ignore[attr-defined]
+        async for key in redis_client.scan_iter(match=pattern):
             if not isinstance(key, str):
                 continue
             if not key.startswith(prefix):
@@ -209,3 +418,39 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
                 latest_transcription_id = transcription_id
 
         return latest_transcription_id
+
+    async def find_recent_transcription_ids_for_chat(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        limit: int = 5,
+    ) -> list[str]:
+        if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
+            return []
+        redis_client = self._redis._client
+        assert redis_client is not None
+
+        safe_limit = max(1, min(limit, 20))
+        prefix = f"{self._namespace}:{platform}:{chat_id}:"
+        pattern = f"{prefix}*:status_message_id"
+        scored: list[tuple[float, str]] = []
+
+        async for key in redis_client.scan_iter(match=pattern):
+            if not isinstance(key, str) or not key.startswith(prefix):
+                continue
+            remainder = key[len(prefix) :]
+            transcription_id, _, tail = remainder.partition(":")
+            if not transcription_id or tail != "status_message_id":
+                continue
+            edit_ts_raw = await self._redis.get(
+                key=f"{self._namespace}:{platform}:{chat_id}:{transcription_id}:last_edit_ts"
+            )
+            try:
+                edit_ts = float(edit_ts_raw or "0")
+            except (TypeError, ValueError):
+                edit_ts = 0.0
+            scored.append((edit_ts, transcription_id))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [transcription_id for _, transcription_id in scored[:safe_limit]]

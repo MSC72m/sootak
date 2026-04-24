@@ -9,8 +9,8 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import AdapterCommandType
 from sootak.modules.clients.bale.worker_services import BaleCommandService
+from sootak.modules.clients.base.contracts import AdapterCommandType
 from sootak.platform.queue.broker import broker
 
 
@@ -60,12 +60,18 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
     @dp.message(Command("status"))
     async def on_status(message: Message) -> None:
         chat_id = str(message.chat.id)
-        await command_service.status(chat_id=chat_id)
+        await command_service.status(
+            chat_id=chat_id,
+            update_key=f"msg:{chat_id}:{message.message_id}:status",
+        )
 
     @dp.message(Command("cancel"))
     async def on_cancel(message: Message) -> None:
         chat_id = str(message.chat.id)
-        await command_service.cancel(chat_id=chat_id)
+        await command_service.cancel(
+            chat_id=chat_id,
+            update_key=f"msg:{chat_id}:{message.message_id}:cancel",
+        )
 
     @dp.message(Command("history"))
     async def on_history(message: Message) -> None:
@@ -97,7 +103,23 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         if callback.message is None:
             return
         chat_id = str(callback.message.chat.id)
-        await command_service.status(chat_id=chat_id)
+        await command_service.status(
+            chat_id=chat_id,
+            update_key=f"cb:{callback.id}",
+        )
+        await callback.answer("بروزرسانی شد")
+
+    @dp.callback_query(F.data.startswith("refresh:"))
+    async def on_refresh_for_task(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        chat_id = str(callback.message.chat.id)
+        transcription_id = callback.data.split(":", 1)[1]
+        await command_service.status(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            update_key=f"cb:{callback.id}",
+        )
         await callback.answer("بروزرسانی شد")
 
     @dp.callback_query(F.data == AdapterCommandType.CANCEL.value)
@@ -105,24 +127,58 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         if callback.message is None:
             return
         chat_id = str(callback.message.chat.id)
-        await command_service.cancel(chat_id=chat_id)
+        await command_service.cancel(
+            chat_id=chat_id,
+            update_key=f"cb:{callback.id}",
+        )
         await callback.answer("در حال لغو")
+
+    @dp.callback_query(F.data.startswith("status:"))
+    async def on_status_for_task(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        chat_id = str(callback.message.chat.id)
+        transcription_id = callback.data.split(":", 1)[1]
+        await command_service.status(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            update_key=f"cb:{callback.id}",
+        )
+        await callback.answer("وضعیت درخواست انتخاب‌شده")
+
+    @dp.callback_query(F.data.startswith("cancel:"))
+    async def on_cancel_for_task(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        chat_id = str(callback.message.chat.id)
+        transcription_id = callback.data.split(":", 1)[1]
+        await command_service.cancel(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            update_key=f"cb:{callback.id}",
+        )
+        await callback.answer("در حال لغو درخواست انتخاب‌شده")
 
     @dp.callback_query(F.data == "result")
     async def on_result(callback: CallbackQuery) -> None:
         if callback.message is None:
             return
         chat_id = str(callback.message.chat.id)
-        await command_service.show_result(chat_id=chat_id)
+        await command_service.show_result(chat_id=chat_id, update_key=f"cb:{callback.id}")
         await callback.answer("ارسال شد")
 
-    @dp.callback_query(F.data == "open_app")
-    async def on_open_app(callback: CallbackQuery) -> None:
-        if callback.message is None:
+    @dp.callback_query(F.data.startswith("result:"))
+    async def on_result_for_task(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
             return
         chat_id = str(callback.message.chat.id)
-        await command_service.open_app(chat_id=chat_id)
-        await callback.answer("باز شد")
+        transcription_id = callback.data.split(":", 1)[1]
+        await command_service.show_result(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            update_key=f"cb:{callback.id}",
+        )
+        await callback.answer("ارسال شد")
 
     @dp.message(F.voice | F.audio | F.document)
     async def on_media(message: Message) -> None:
@@ -141,12 +197,19 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             file_id,
             file_size,
             file_name,
+            extra={
+                "trace_id": "n/a",
+                "chat_id": chat_id,
+                "transcription_id": "n/a",
+                "message_id": str(message.message_id),
+            },
         )
         await command_service.enqueue_media_ingest(
             chat_id=chat_id,
             file_id=file_id,
             filename=file_name,
             file_size_bytes=max(1, file_size),
+            update_key=f"msg:{chat_id}:{message.message_id}:media",
         )
 
     return dp

@@ -1,6 +1,8 @@
 from functools import lru_cache
+import httpx
 
 from sootak.modules.audio_chunking.service import AudioChunkingService
+from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
 from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
@@ -45,6 +47,18 @@ def get_chunking() -> AudioChunkingService:
 @lru_cache(maxsize=1)
 def get_publisher() -> QueuePublisher:
     return QueuePublisher()
+
+
+@lru_cache(maxsize=1)
+def get_bale_backend_http_client() -> httpx.AsyncClient:
+    from sootak.common.config import get_settings
+    settings = get_settings()
+    return httpx.AsyncClient(timeout=settings.bale_backend_api_timeout_sec)
+
+
+@lru_cache(maxsize=1)
+def get_bale_backend_api_client() -> BaleBackendApiClient:
+    return BaleBackendApiClient(http_client=get_bale_backend_http_client())
 
 
 @lru_cache(maxsize=1)

@@ -1,5 +1,5 @@
-from contextlib import asynccontextmanager
 import asyncio
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -12,6 +12,7 @@ from sootak.app.api.routers.transcriptions import router as transcriptions_route
 from sootak.app.api.routers.uploads import router as uploads_router
 from sootak.app.bootstrap.db import init_database
 from sootak.common.config import get_settings
+from sootak.platform.container.providers import get_bale_backend_http_client
 from sootak.platform.db.session import engine
 from sootak.platform.queue.broker import broker
 
@@ -44,6 +45,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        await get_bale_backend_http_client().aclose()
         await broker.shutdown()
         await metrics_store.shutdown()
 

@@ -7,6 +7,10 @@ from sootak.modules.clients.base.contracts import (
     AdapterStateStorePort,
     RequestStatusView,
 )
+from sootak.platform.metrics.store import get_metrics_store
+
+
+metrics_store = get_metrics_store()
 
 
 class AdapterStatusCardService:
@@ -43,6 +47,11 @@ class AdapterStatusCardService:
 
         if existing_message_id is None:
             new_message_id = await self._delivery.send_message(chat_id=chat_id, text=text, markup=markup)
+            await metrics_store.record(
+                metric_name="adapter_status_edit_frequency",
+                value=1.0,
+                tags={"platform": self._platform, "operation": "send"},
+            )
             await self._state_store.set_status_message_id(
                 platform=self._platform,
                 chat_id=chat_id,
@@ -80,12 +89,37 @@ class AdapterStatusCardService:
         if not force and last_edit_ts is not None and now - last_edit_ts < self._min_edit_interval_sec:
             return existing_message_id
 
-        await self._delivery.edit_message(
-            chat_id=chat_id,
-            message_id=existing_message_id,
-            text=text,
-            markup=markup,
-        )
+        try:
+            await self._delivery.edit_message(
+                chat_id=chat_id,
+                message_id=existing_message_id,
+                text=text,
+                markup=markup,
+            )
+            await metrics_store.record(
+                metric_name="adapter_status_edit_frequency",
+                value=1.0,
+                tags={"platform": self._platform, "operation": "edit"},
+            )
+        except Exception:
+            # Canonical fallback: if edit target is stale/uneditable, replace with a new canonical card.
+            replacement_message_id = await self._delivery.send_message(
+                chat_id=chat_id,
+                text=text,
+                markup=markup,
+            )
+            await metrics_store.record(
+                metric_name="adapter_status_edit_frequency",
+                value=1.0,
+                tags={"platform": self._platform, "operation": "fallback_replace"},
+            )
+            await self._state_store.set_status_message_id(
+                platform=self._platform,
+                chat_id=chat_id,
+                transcription_id=view.transcription_id,
+                message_id=replacement_message_id,
+            )
+            existing_message_id = replacement_message_id
         await self._state_store.set_last_render_hash(
             platform=self._platform,
             chat_id=chat_id,

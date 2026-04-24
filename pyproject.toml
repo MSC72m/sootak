@@ -86,6 +86,7 @@ select = [
     "FURB",   # refurb (modern Python patterns)
     "RUF",    # Ruff-specific rules
 ]
+logger-objects = ["logger"]
 ignore = [
     # Docstring ignores (adjust based on project needs)
     "D100",   # Missing docstring in public module
@@ -103,19 +104,13 @@ known-first-party = ["sootak"]
 section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
 force-sort-within-sections = true
 combine-as-imports = true
-split-on-comma = true
+split-on-trailing-comma = true
 lines-after-imports = 2
 lines-between-types = 1
-multi-line-mode = 3
-ensure-newline-before-comments = true
 case-sensitive = true
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
-ban-all-relative-imports = true
-
-[tool.ruff.lint.flake8-logging]
-log-object-name = "logger"
 
 [tool.ruff.lint.flake8-type-checking]
 strict = true
@@ -179,4 +174,4 @@ asyncio_mode = "auto"
 pythonpath = ["src"]
 
 [tool.uv]
-index-url = "https://mirror-pypi.runflare.com/simple"
+index-url = "https://pypi.org/simple"

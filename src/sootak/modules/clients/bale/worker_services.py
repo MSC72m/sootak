@@ -1,19 +1,32 @@
+import asyncio
+from datetime import UTC, datetime
+import hashlib
 import io
 import logging
-from datetime import UTC
-from urllib.parse import parse_qs, urlsplit
+import time
+from typing import cast
 
-import httpx
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.exceptions import TelegramNetworkError
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
-from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
+from sootak.modules.clients.bale.delivery import BaleDelivery
+from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.bale.service import BaleAdapterService
+from sootak.modules.clients.base.contracts import (
+    AdapterStateStorePort,
+    DeliveryMarkup,
+    DeliveryMarkupButton,
+    RequestStage,
+    RequestStatusView,
+)
+from sootak.modules.clients.base.ingest import BaseAdapterIngestService
 from sootak.modules.clients.base.state_store import RedisAdapterStateStore
-from sootak.modules.transcription.application.contracts import QueuePublisherPort, TranscriptionRepository
+from sootak.modules.transcription.application.contracts import (
+    QueuePublisherPort,
+    TranscriptionRepository,
+)
 from sootak.modules.transcription.domain.enums import TranscriptionStatus
 from sootak.platform.container.providers import get_publisher
 
@@ -29,6 +42,17 @@ _TRANSCRIPTION_STAGE_MAP: dict[TranscriptionStatus, RequestStage] = {
 }
 
 _PENDING_TRANSCRIPTION_PREFIX = "pending:"
+_RUNNING_STAGES = {
+    RequestStage.UPLOADING,
+    RequestStage.QUEUED,
+    RequestStage.PROCESSING,
+    RequestStage.PARTIAL_AVAILABLE,
+}
+_TERMINAL_STAGES = {
+    RequestStage.COMPLETED,
+    RequestStage.FAILED,
+    RequestStage.CANCELED,
+}
 logger = logging.getLogger(__name__)
 
 
@@ -47,17 +71,6 @@ class BaleOrchestrateWorkerService:
         self._publisher = publisher
 
     async def handle(self, *, transcription_id: str, chat_id: str, force: bool = False) -> None:
-        adapter = BaleAdapterService()
-        await adapter.state_store.set_active_transcription_id(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-        )
-        await adapter.state_store.set_transcription_chat_id(
-            platform="bale",
-            transcription_id=transcription_id,
-            chat_id=chat_id,
-        )
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
             return
@@ -79,8 +92,13 @@ class BaleOrchestrateWorkerService:
 
 
 class BaleDeliveryWorkerService:
+    _flush_locks: dict[str, asyncio.Lock] = {}
+    _flush_guard = asyncio.Lock()
+    _last_flush_ts: dict[str, float] = {}
+
     def __init__(self, *, adapter: BaleAdapterService | None = None) -> None:
         self._adapter = adapter or BaleAdapterService()
+        self._settings = get_settings()
 
     async def handle(
         self,
@@ -96,20 +114,74 @@ class BaleDeliveryWorkerService:
         updated_at_iso: str,
         force: bool = False,
     ) -> str:
-        await self._adapter.state_store.set_active_transcription_id(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-        )
-        await self._adapter.state_store.set_transcription_chat_id(
-            platform="bale",
-            transcription_id=transcription_id,
-            chat_id=chat_id,
-        )
+        lock = await self._get_flush_lock(transcription_id=transcription_id)
+        async with lock:
+            if stage in _RUNNING_STAGES and not force:
+                await self._pace_flush(transcription_id=transcription_id)
+                latest = await self._adapter.backend_api.get_transcription_status(
+                    transcription_id=transcription_id
+                )
+                stage = latest.stage
+                progress_percentage = latest.progress_percentage
+                chunk_total = latest.chunk_total
+                chunk_done = latest.chunk_done
+                chunk_failed = latest.chunk_failed
+                updated_at_iso = latest.updated_at_iso
+        state_store = getattr(self._adapter, "state_store", None)
+        if state_store is not None:
+            delivery_key = (
+                f"delivery:{chat_id}:{transcription_id}:{stage.value}:{progress_percentage}:"
+                f"{chunk_done}:{chunk_failed}:{updated_at_iso}"
+            )
+            claimed = await state_store.mark_processed_update(
+                platform="bale",
+                update_key=delivery_key,
+                ttl_sec=3600,
+            )
+            if not claimed:
+                existing = await state_store.get_status_message_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                )
+                return cast(str, existing or "")
+        if state_store is not None:
+            await state_store.set_transcription_chat_id(
+                platform="bale",
+                transcription_id=transcription_id,
+                chat_id=chat_id,
+            )
+            if stage in _RUNNING_STAGES:
+                await state_store.set_active_transcription_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                )
+            elif stage in _TERMINAL_STAGES:
+                await state_store.set_recent_last_transcription_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                )
+                active_id = await state_store.get_active_transcription_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                )
+                if active_id == transcription_id:
+                    await state_store.clear_active_transcription_id(
+                        platform="bale",
+                        chat_id=chat_id,
+                    )
         view = RequestStatusView(
             transcription_id=transcription_id,
             stage=stage,
-            progress_percentage=progress_percentage,
+            progress_percentage=self._display_progress(
+                stage=stage,
+                raw_progress=progress_percentage,
+                chunk_total=chunk_total,
+                chunk_done=chunk_done,
+                chunk_failed=chunk_failed,
+            ),
             chunk_total=chunk_total,
             chunk_done=chunk_done,
             chunk_failed=chunk_failed,
@@ -121,13 +193,180 @@ class BaleDeliveryWorkerService:
             view=view,
             force=force,
         )
-        return message_id
+        if state_store is not None:
+            await self._upsert_stream_message(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                stage=stage,
+                state_store=state_store,
+            )
+        return cast(str, message_id)
+
+    @staticmethod
+    def _display_progress(
+        *,
+        stage: RequestStage,
+        raw_progress: int,
+        chunk_total: int,
+        chunk_done: int,
+        chunk_failed: int,
+    ) -> int:
+        if stage == RequestStage.UPLOADING:
+            return 0
+        if stage in {RequestStage.QUEUED, RequestStage.PROCESSING, RequestStage.PARTIAL_AVAILABLE}:
+            if chunk_total > 0:
+                processed = min(chunk_total, max(0, chunk_done + chunk_failed))
+                return min(99, 50 + int((processed / chunk_total) * 50))
+            return 50
+        if stage in {RequestStage.COMPLETED, RequestStage.FAILED, RequestStage.CANCELED}:
+            return 100
+        return max(0, min(100, raw_progress))
+
+    async def _upsert_stream_message(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        stage: RequestStage,
+        state_store: AdapterStateStorePort,
+    ) -> None:
+        last_revision = await state_store.get_last_stream_revision(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+        )
+        since_revision = int(last_revision or 0)
+        revision, partial_text = await self._adapter.backend_api.get_transcription_partial_text(
+            transcription_id=transcription_id,
+            since_revision=since_revision,
+        )
+        if partial_text is None:
+            if stage == RequestStage.UPLOADING:
+                stream_text = "متن در حال آماده‌سازی است..."
+            elif stage in _RUNNING_STAGES:
+                stream_text = "هنوز متنی برای نمایش ثبت نشده است."
+            else:
+                return
+        else:
+            stream_text = partial_text[:3500]
+        stream_hash = hashlib.sha256(stream_text.encode("utf-8")).hexdigest()
+        previous_hash = await state_store.get_last_stream_hash(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+        )
+        if previous_hash == stream_hash:
+            await state_store.set_last_stream_revision(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                revision=max(since_revision, revision),
+            )
+            return
+
+        stream_message_id = await state_store.get_stream_message_id(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+        )
+        if stream_message_id is None:
+            new_stream_id = await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=stream_text,
+                markup=None,
+            )
+            await state_store.set_stream_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                message_id=new_stream_id,
+            )
+        else:
+            await self._adapter.delivery.edit_message(
+                chat_id=chat_id,
+                message_id=stream_message_id,
+                text=stream_text,
+                markup=None,
+            )
+        await state_store.set_last_stream_revision(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            revision=max(since_revision, revision),
+        )
+        await state_store.set_last_stream_hash(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            stream_hash=stream_hash,
+        )
+
+    async def _get_flush_lock(self, *, transcription_id: str) -> asyncio.Lock:
+        async with self._flush_guard:
+            lock = self._flush_locks.get(transcription_id)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._flush_locks[transcription_id] = lock
+            return lock
+
+    async def _pace_flush(self, *, transcription_id: str) -> None:
+        interval = max(0.05, self._settings.bale_delivery_flush_interval_sec)
+        now = time.monotonic()
+        last = self._last_flush_ts.get(transcription_id, 0.0)
+        wait = interval - (now - last)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        self._last_flush_ts[transcription_id] = time.monotonic()
+
+    async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
+        max_chunk = 3500
+        chunks = [result_text[i : i + max_chunk] for i in range(0, len(result_text), max_chunk)]
+        if not chunks:
+            return
+        if len(chunks) == 1:
+            await self._adapter.delivery.send_message(chat_id=chat_id, text=chunks[0], markup=None)
+            return
+        for idx, part in enumerate(chunks, start=1):
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=f"بخش {idx}/{len(chunks)}\n\n{part}",
+                markup=None,
+            )
 
 
 class BaleCommandService:
     def __init__(self, *, adapter: BaleAdapterService | None = None) -> None:
         self._adapter = adapter or BaleAdapterService()
         self._settings = get_settings()
+        self._ingest_service = BaseAdapterIngestService(
+            platform="bale",
+            backend_api=self._adapter.backend_api,
+            state_store=self._adapter.state_store,
+            publish_orchestrate=get_publisher().publish_adapter_bale_orchestrate,
+        )
+
+    async def _claim_update(self, *, update_key: str | None) -> bool:
+        if not update_key:
+            return True
+        return bool(await self._adapter.state_store.mark_processed_update(
+            platform="bale",
+            update_key=update_key,
+        ))
+
+    async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
+        max_chunk = 3500
+        chunks = [result_text[i : i + max_chunk] for i in range(0, len(result_text), max_chunk)]
+        if not chunks:
+            return
+        if len(chunks) == 1:
+            await self._adapter.delivery.send_message(chat_id=chat_id, text=chunks[0], markup=None)
+            return
+        for idx, part in enumerate(chunks, start=1):
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=f"بخش {idx}/{len(chunks)}\n\n{part}",
+                markup=None,
+            )
 
     async def start(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
@@ -141,7 +380,6 @@ class BaleCommandService:
                 "/cancel - لغو درخواست فعال\n"
                 "/history - نمایش آخرین درخواست ثبت‌شده\n"
                 "/settings - تنظیمات (نسخه ساده)\n"
-                "/app - باز کردن مینی‌اپ\n"
                 "/privacy - سیاست حریم خصوصی\n"
                 "/help - نمایش راهنما"
             ),
@@ -158,7 +396,6 @@ class BaleCommandService:
                 "/cancel - درخواست فعال را لغو می‌کند.\n"
                 "/history - آخرین شناسه درخواست را نشان می‌دهد.\n"
                 "/settings - تنظیمات پایه.\n"
-                "/app - لینک مینی‌اپ مدیریت.\n"
                 "/privacy - متن سیاست نگهداری داده.\n"
                 "/help - نمایش همین راهنما."
             ),
@@ -166,42 +403,49 @@ class BaleCommandService:
         )
 
     async def history(self, *, chat_id: str) -> None:
-        active_transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
-        if active_transcription_id:
-            view = await self._adapter.backend_api.get_transcription_status(
-                transcription_id=active_transcription_id
-            )
-            preview = (view.partial_preview or "").strip()
-            preview_text = preview[:80] if preview else "هنوز پیش‌نمایش در دسترس نیست."
+        summaries = await self._recent_task_summaries(chat_id=chat_id, limit=3)
+        if not summaries:
             await self._adapter.delivery.send_message(
                 chat_id=chat_id,
                 text=(
-                    f"آخرین درخواست فعال:\n"
-                    f"شناسه: {active_transcription_id}\n"
-                    f"وضعیت: {view.stage.value}\n"
-                    f"پیشرفت: {view.progress_percentage}%\n"
-                    f"پیش‌نمایش: {preview_text}"
+                    "هنوز تاریخچه‌ای پیدا نشد.\n"
+                    "یک فایل صوتی بفرستید تا درخواست رونویسی ثبت شود."
                 ),
                 markup=None,
             )
             return
 
+        lines = ["آخرین درخواست‌های رونویسی:"]
+        for idx, summary in enumerate(summaries, start=1):
+            lines.append(
+                f"{idx}) {summary['stage_label']} • {summary['progress']} • {summary['snippet']}"
+            )
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text=(
-                "تاریخچه‌ای در حافظه سریع پیدا نشد.\n"
-                "اگر همین الان فایلی فرستادید چند ثانیه بعد /status را دوباره بزنید."
-            ),
+            text="\n".join(lines),
             markup=None,
         )
 
     async def _resolve_active_transcription_id(self, *, chat_id: str) -> str | None:
-        active_transcription_id = await self._adapter.state_store.get_active_transcription_id(
+        active_transcription_id = cast(
+            str | None,
+            await self._adapter.state_store.get_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
+            ),
         )
         if active_transcription_id:
             return active_transcription_id
+
+        recent_last = cast(
+            str | None,
+            await self._adapter.state_store.get_recent_last_transcription_id(
+            platform="bale",
+            chat_id=chat_id,
+            ),
+        )
+        if recent_last:
+            return recent_last
 
         state_store = self._adapter.state_store
         if isinstance(state_store, RedisAdapterStateStore):
@@ -210,14 +454,74 @@ class BaleCommandService:
                 chat_id=chat_id,
             )
             if recovered:
+                resolved = cast(str, recovered)
                 await state_store.set_active_transcription_id(
                     platform="bale",
                     chat_id=chat_id,
-                    transcription_id=recovered,
+                    transcription_id=resolved,
                 )
-                return recovered
+                return resolved
 
         return None
+
+    async def _recent_transcription_ids(self, *, chat_id: str, limit: int = 5) -> list[str]:
+        ids: list[str] = []
+        active = cast(
+            str | None,
+            await self._adapter.state_store.get_active_transcription_id(platform="bale", chat_id=chat_id),
+        )
+        if active and not _is_pending_transcription_id(active):
+            ids.append(active)
+
+        recent = await self._adapter.state_store.get_recent_last_transcription_id(
+            platform="bale",
+            chat_id=chat_id,
+        )
+        if recent and recent not in ids:
+            ids.append(recent)
+
+        state_store = self._adapter.state_store
+        if isinstance(state_store, RedisAdapterStateStore):
+            discovered = await state_store.find_recent_transcription_ids_for_chat(
+                platform="bale",
+                chat_id=chat_id,
+                limit=max(limit, 5),
+            )
+            for transcription_id in discovered:
+                if transcription_id not in ids:
+                    ids.append(transcription_id)
+                if len(ids) >= limit:
+                    break
+        return ids[:limit]
+
+    async def _recent_task_summaries(self, *, chat_id: str, limit: int) -> list[dict[str, str]]:
+        summaries: list[dict[str, str]] = []
+        for transcription_id in await self._recent_transcription_ids(chat_id=chat_id, limit=max(limit, 6)):
+            if _is_pending_transcription_id(transcription_id):
+                continue
+            try:
+                view = await self._adapter.backend_api.get_transcription_status(
+                    transcription_id=transcription_id
+                )
+            except Exception:
+                continue
+            summaries.append(
+                {
+                    "transcription_id": transcription_id,
+                    "stage": view.stage.value,
+                    "stage_label": BaleStatusFormatter.stage_label(view.stage),
+                    "progress": f"{view.progress_percentage}%",
+                    "snippet": BaleStatusFormatter.latest_transcript_snippet(view.partial_preview, max_chars=72),
+                }
+            )
+            if len(summaries) >= limit:
+                break
+        return summaries
+
+    async def _running_task_summaries(self, *, chat_id: str, limit: int = 5) -> list[dict[str, str]]:
+        running_values = {stage.value for stage in _RUNNING_STAGES}
+        summaries = await self._recent_task_summaries(chat_id=chat_id, limit=max(limit, 8))
+        return [item for item in summaries if item["stage"] in running_values][:limit]
 
     async def settings(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
@@ -261,15 +565,57 @@ class BaleCommandService:
             markup=None,
         )
 
-    async def status(self, *, chat_id: str) -> None:
-        transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
-        if not transcription_id:
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text="درخواست فعال پیدا نشد. یک فایل جدید ارسال کنید.",
-                markup=None,
-            )
+    async def status(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None = None,
+        update_key: str | None = None,
+    ) -> None:
+        if not await self._claim_update(update_key=update_key):
             return
+        if transcription_id is None:
+            running = await self._running_task_summaries(chat_id=chat_id, limit=5)
+            if len(running) > 1:
+                rows = [
+                    [
+                        DeliveryMarkupButton(
+                            label=f"{item['stage_label']} • {item['progress']}",
+                            action=f"status:{item['transcription_id']}",
+                        )
+                    ]
+                    for item in running
+                ]
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="برای مشاهده وضعیت، درخواست موردنظر را انتخاب کنید:",
+                    markup=DeliveryMarkup(rows=rows),
+                )
+                return
+            if len(running) == 1:
+                transcription_id = running[0]["transcription_id"]
+            else:
+                recent = await self._recent_task_summaries(chat_id=chat_id, limit=1)
+                if recent:
+                    item = recent[0]
+                    await self._adapter.delivery.send_message(
+                        chat_id=chat_id,
+                        text=(
+                            "درخواست فعالی پیدا نشد.\n"
+                            f"آخرین وضعیت: {item['stage_label']} • {item['progress']}\n"
+                            f"آخرین بخش متن: {item['snippet']}"
+                        ),
+                        markup=None,
+                    )
+                    return
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="درخواست فعالی پیدا نشد. یک فایل جدید ارسال کنید.",
+                    markup=None,
+                )
+                return
+
+        assert transcription_id is not None
         if _is_pending_transcription_id(transcription_id):
             await self._adapter.delivery.send_message(
                 chat_id=chat_id,
@@ -279,8 +625,17 @@ class BaleCommandService:
             return
         await self._publish_current_status(chat_id=chat_id, transcription_id=transcription_id, force=True)
 
-    async def show_result(self, *, chat_id: str) -> None:
-        transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
+    async def show_result(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None = None,
+        update_key: str | None = None,
+    ) -> None:
+        if not await self._claim_update(update_key=update_key):
+            return
+        if transcription_id is None:
+            transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
         if not transcription_id:
             await self._adapter.delivery.send_message(
                 chat_id=chat_id,
@@ -298,13 +653,11 @@ class BaleCommandService:
                 markup=None,
             )
             return
-        await self._adapter.delivery.send_message(
-            chat_id=chat_id,
-            text=text[:3500],
-            markup=None,
-        )
+        await self._send_full_result_text(chat_id=chat_id, result_text=text)
 
-    async def open_app(self, *, chat_id: str) -> None:
+    async def open_app(self, *, chat_id: str, update_key: str | None = None) -> None:
+        if not await self._claim_update(update_key=update_key):
+            return
         await self.app(chat_id=chat_id)
 
     async def enqueue_media_ingest(
@@ -314,12 +667,37 @@ class BaleCommandService:
         file_id: str,
         filename: str,
         file_size_bytes: int,
+        update_key: str | None = None,
     ) -> None:
+        if not await self._claim_update(update_key=update_key):
+            return
         pending_id = f"{_PENDING_TRANSCRIPTION_PREFIX}{new_id('ing')}"
         await self._adapter.state_store.set_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
             transcription_id=pending_id,
+        )
+        uploading_view = RequestStatusView(
+            transcription_id=pending_id,
+            stage=RequestStage.UPLOADING,
+            progress_percentage=0,
+            chunk_total=0,
+            chunk_done=0,
+            chunk_failed=0,
+            partial_preview=None,
+            updated_at_iso=datetime.now(tz=UTC).isoformat(),
+        )
+        await self._adapter.upsert_status_card(chat_id=chat_id, view=uploading_view, force=True)
+        stream_message_id = await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text="متن در حال آماده‌سازی است...",
+            markup=None,
+        )
+        await self._adapter.state_store.set_stream_message_id(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_id,
+            message_id=stream_message_id,
         )
         await get_publisher().publish_adapter_bale_media_ingest(
             chat_id=chat_id,
@@ -328,21 +706,44 @@ class BaleCommandService:
             file_size_bytes=file_size_bytes,
             trace_id=new_id("trc"),
         )
-        await self._adapter.delivery.send_message(
-            chat_id=chat_id,
-            text="فایل دریافت شد. پردازش شروع می‌شود...",
-            markup=None,
-        )
 
-    async def cancel(self, *, chat_id: str) -> None:
-        transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
-        if not transcription_id:
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text="درخواست فعالی برای لغو وجود ندارد.",
-                markup=None,
-            )
+    async def cancel(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None = None,
+        update_key: str | None = None,
+    ) -> None:
+        if not await self._claim_update(update_key=update_key):
             return
+        if transcription_id is None:
+            running = await self._running_task_summaries(chat_id=chat_id, limit=5)
+            if len(running) > 1:
+                rows = [
+                    [
+                        DeliveryMarkupButton(
+                            label=f"{item['stage_label']} • {item['progress']}",
+                            action=f"cancel:{item['transcription_id']}",
+                        )
+                    ]
+                    for item in running
+                ]
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="برای لغو، درخواست موردنظر را انتخاب کنید:",
+                    markup=DeliveryMarkup(rows=rows),
+                )
+                return
+            if len(running) == 1:
+                transcription_id = running[0]["transcription_id"]
+            else:
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="درخواست فعالی برای لغو وجود ندارد.",
+                    markup=None,
+                )
+                return
+        assert transcription_id is not None
         if _is_pending_transcription_id(transcription_id):
             await self._adapter.state_store.clear_active_transcription_id(platform="bale", chat_id=chat_id)
             await self._adapter.delivery.send_message(
@@ -368,67 +769,54 @@ class BaleCommandService:
         file_size_bytes: int,
     ) -> str:
         del file_size_bytes
-        bot = self._adapter.delivery.bot
+        delivery = self._adapter.delivery
+        if not isinstance(delivery, BaleDelivery):
+            raise RuntimeError("bale delivery implementation does not expose bot transport")
+        bot = delivery.bot
         audio_bytes = await self._download_file_bytes(bot=bot, file_id=file_id)
-
-        init = await self._adapter.backend_api.initiate_upload(
+        pending_id = await self._adapter.state_store.get_active_transcription_id(
+            platform="bale",
+            chat_id=chat_id,
+        )
+        transcription_id = cast(
+            str,
+            await self._ingest_service.create_transcription_from_audio_bytes(
+            chat_id=chat_id,
             filename=filename,
-            size_bytes=max(1, len(audio_bytes)),
-            user_id=chat_id,
+            audio_bytes=audio_bytes,
+            ),
         )
-        parts = await self._adapter.backend_api.sign_upload_parts(
-            upload_id=init.upload_id,
-            total_parts=init.total_parts,
-        )
-
-        part_size_bytes = self._settings.s3_upload_multipart_chunksize_mb * 1024 * 1024
-        payload_parts = [
-            audio_bytes[idx : idx + part_size_bytes]
-            for idx in range(0, len(audio_bytes), part_size_bytes)
-        ] or [audio_bytes]
-
-        if len(payload_parts) != len(parts):
-            raise RuntimeError("backend part planning mismatch for bale upload")
-
-        completed_parts: list[dict[str, object]] = []
-        for part, payload in zip(parts, payload_parts, strict=True):
-            part_number = int(part["part_number"])
-            upload_url = str(part["url"])
-            etag = await self._upload_part(url=upload_url, content=payload)
-            completed_parts.append({"part_number": part_number, "etag": etag})
-            await self._adapter.backend_api.report_upload_progress(
-                upload_id=init.upload_id,
-                uploaded_parts=part_number,
+        if _is_pending_transcription_id(pending_id):
+            pending_status_message = await self._adapter.state_store.get_status_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=pending_id,
             )
-
-        await self._adapter.backend_api.complete_upload(
-            upload_id=init.upload_id,
-            completed_parts=completed_parts,
-        )
-
-        created = await self._adapter.backend_api.create_transcription(upload_id=init.upload_id)
-        await self._adapter.state_store.set_active_transcription_id(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=created.transcription_id,
-        )
-        await self._adapter.state_store.set_transcription_chat_id(
-            platform="bale",
-            transcription_id=created.transcription_id,
-            chat_id=chat_id,
-        )
+            if pending_status_message:
+                await self._adapter.state_store.set_status_message_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                    message_id=pending_status_message,
+                )
+            pending_stream_message = await self._adapter.state_store.get_stream_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=pending_id,
+            )
+            if pending_stream_message:
+                await self._adapter.state_store.set_stream_message_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                    message_id=pending_stream_message,
+                )
         await self._publish_current_status(
             chat_id=chat_id,
-            transcription_id=created.transcription_id,
+            transcription_id=transcription_id,
             force=True,
         )
-        await get_publisher().publish_adapter_bale_orchestrate(
-            transcription_id=created.transcription_id,
-            chat_id=chat_id,
-            trace_id=new_id("trc"),
-            force=False,
-        )
-        return created.transcription_id
+        return transcription_id
 
     async def _publish_current_status(
         self,
@@ -451,6 +839,8 @@ class BaleCommandService:
                     await bot.download(file_id, destination=buffer)
                 except TelegramBadRequest:
                     file = await bot.get_file(file_id)
+                    if not file.file_path:
+                        raise RuntimeError("bale get_file returned empty file_path")
                     await bot.download(file.file_path, destination=buffer)
                 return buffer.getvalue()
             except (TelegramNetworkError, OSError, TimeoutError) as exc:
@@ -463,20 +853,6 @@ class BaleCommandService:
         if last_exc is not None:
             raise last_exc
         raise RuntimeError("failed to download file from bale")
-
-    async def _upload_part(self, *, url: str, content: bytes) -> str:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.put(url, content=content)
-        response.raise_for_status()
-        etag = response.headers.get("ETag") or response.headers.get("etag")
-        if etag:
-            return etag
-        parsed = parse_qs(urlsplit(url).query)
-        candidate = parsed.get("etag", [])
-        if candidate:
-            return candidate[0]
-        return '"etag-fallback"'
-
 
 class BaleMediaIngestWorkerService:
     def __init__(
@@ -504,7 +880,16 @@ class BaleMediaIngestWorkerService:
                 file_size_bytes=file_size_bytes,
             )
         except Exception as exc:
-            logger.exception("bale media ingest failed for chat_id=%s file_id=%s", chat_id, file_id)
+            logger.exception(
+                "bale media ingest failed",
+                extra={
+                    "trace_id": "n/a",
+                    "chat_id": chat_id,
+                    "transcription_id": "n/a",
+                    "message_id": "n/a",
+                    "file_id": file_id,
+                },
+            )
             active = await self._adapter.state_store.get_active_transcription_id(
                 platform="bale",
                 chat_id=chat_id,
@@ -521,5 +906,13 @@ class BaleMediaIngestWorkerService:
                     markup=None,
                 )
             except Exception:
-                logger.exception("failed to notify chat about media ingest failure chat_id=%s", chat_id)
+                logger.exception(
+                    "failed to notify chat about media ingest failure",
+                    extra={
+                        "trace_id": "n/a",
+                        "chat_id": chat_id,
+                        "transcription_id": "n/a",
+                        "message_id": "n/a",
+                    },
+                )
             raise RuntimeError("bale media ingest failed") from exc

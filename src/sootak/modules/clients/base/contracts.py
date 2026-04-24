@@ -139,6 +139,16 @@ class AdapterStateStorePort(Protocol):
 
     async def clear_active_transcription_id(self, *, platform: str, chat_id: str) -> None: ...
 
+    async def get_recent_last_transcription_id(self, *, platform: str, chat_id: str) -> str | None: ...
+
+    async def set_recent_last_transcription_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> None: ...
+
     async def get_transcription_chat_id(self, *, platform: str, transcription_id: str) -> str | None: ...
 
     async def set_transcription_chat_id(
@@ -148,3 +158,106 @@ class AdapterStateStorePort(Protocol):
         transcription_id: str,
         chat_id: str,
     ) -> None: ...
+
+    async def get_stream_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None: ...
+
+    async def set_stream_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        message_id: str,
+    ) -> None: ...
+
+    async def get_last_stream_revision(self, *, platform: str, chat_id: str, transcription_id: str) -> int | None: ...
+
+    async def set_last_stream_revision(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        revision: int,
+    ) -> None: ...
+
+    async def get_last_stream_hash(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None: ...
+
+    async def set_last_stream_hash(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        stream_hash: str,
+    ) -> None: ...
+
+    async def is_completion_result_sent(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> bool: ...
+
+    async def mark_completion_result_sent(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> None: ...
+
+    async def claim_completion_result_send(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        ttl_sec: int = 86400,
+    ) -> bool: ...
+
+    async def mark_processed_update(
+        self,
+        *,
+        platform: str,
+        update_key: str,
+        ttl_sec: int = 86400,
+    ) -> bool: ...
+
+
+class AdapterInitiateUploadPort(Protocol):
+    upload_id: str
+    total_parts: int
+
+
+class AdapterSignedPartPort(Protocol):
+    part_number: int
+    url: str
+
+
+class AdapterCreateTranscriptionPort(Protocol):
+    transcription_id: str
+
+
+class AdapterBackendApiPort(Protocol):
+    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> AdapterInitiateUploadPort: ...
+
+    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[AdapterSignedPartPort]: ...
+
+    async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None: ...
+
+    async def complete_upload(
+        self,
+        *,
+        upload_id: str,
+        completed_parts: list[dict[str, object]],
+    ) -> None: ...
+
+    async def create_transcription(self, *, upload_id: str) -> AdapterCreateTranscriptionPort: ...
+
+    async def get_transcription_status(self, *, transcription_id: str) -> RequestStatusView: ...
+
+    async def cancel_transcription(self, *, transcription_id: str) -> None: ...
+
+    async def get_transcription_result_text(self, *, transcription_id: str) -> str | None: ...

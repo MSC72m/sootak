@@ -1,9 +1,10 @@
+import asyncio
+from dataclasses import dataclass
 import logging
 import time
 from typing import Any, Awaitable, Callable
 
-from sootak.common.async_runtime import gather_with_fanout_limit
-from sootak.common.async_runtime import BaseLimiter
+from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
 from sootak.common.errors import ValidationError
 from sootak.common.ids import new_id
@@ -14,7 +15,7 @@ from sootak.modules.transcription.application.contracts import (
     WorkerStoragePort,
     WorkerTranscriptionRepository,
 )
-from sootak.modules.transcription.domain.enums import SourceChannel
+from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.events import TranscriptionEvent
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput
 from sootak.platform.asr.contracts import AsrAdapter
@@ -24,6 +25,30 @@ from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, Prepa
 
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
+
+
+@dataclass(slots=True, frozen=True)
+class ChunkCancelAuditRecord:
+    transcription_id: str
+    chunk_id: str
+    chunk_index: int
+    started_at_unix_ms: int
+    finished_at_unix_ms: int
+    cancel_detected_phase: str
+    bill_decision: str
+    credit_reason: str
+    transcript_chars: int
+    trace_id: str
+    message_id: str
+
+
+class ChunkCancelAuditPort:
+    async def record(self, *, entry: ChunkCancelAuditRecord) -> None: ...
+
+
+class NoopChunkCancelAudit(ChunkCancelAuditPort):
+    async def record(self, *, entry: ChunkCancelAuditRecord) -> None:
+        del entry
 
 
 async def _run_idempotent_worker_job(
@@ -187,6 +212,13 @@ class PrepareTranscriptionWorkerService:
                 event_type=processing_event.event_type,
                 payload=processing_event.payload,
             )
+            if payload.source_channel == SourceChannel.BALE:
+                await self._publisher.publish_adapter_bale_orchestrate(
+                    transcription_id=payload.transcription_id,
+                    chat_id=payload.user_id,
+                    trace_id=envelope.trace_id,
+                    force=False,
+                )
 
             await gather_with_fanout_limit(
                 [
@@ -212,7 +244,8 @@ class PrepareTranscriptionWorkerService:
                 "prepare worker failed",
                 extra={
                     "trace_id": envelope.trace_id,
-                    "job_id": payload.transcription_id,
+                    "chat_id": payload.user_id,
+                    "transcription_id": payload.transcription_id,
                     "message_id": envelope.message_id,
                 },
             )
@@ -237,36 +270,83 @@ class TranscribeChunkWorkerService:
         asr_adapter: AsrAdapter,
         publisher: QueuePublisherPort | None = None,
         asr_call_limiter: BaseLimiter | None = None,
+        cancel_audit: ChunkCancelAuditPort | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._asr_adapter = asr_adapter
         self._publisher = publisher
         self._asr_call_limiter = asr_call_limiter
+        self._cancel_audit = cancel_audit or NoopChunkCancelAudit()
+        self._settings = get_settings()
 
     async def handle(self, envelope: MessageEnvelope, payload: ChunkPayload) -> None:
         async def core_work() -> tuple[str, dict[str, Any]]:
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
+            await self._wait_for_chunk_turn(
+                transcription_id=payload.transcription_id,
+                chunk_index=payload.chunk_index,
+            )
+            if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
 
+            chunk_started_ms = int(time.time() * 1000)
             chunk_local_path = await self._storage.download_to_tempfile(key=payload.chunk_object_key)
-            if self._asr_call_limiter is None:
-                transcript_raw = await self._asr_adapter.transcribe_file(
-                    file_path=chunk_local_path,
-                    language_hint=payload.language_hint,
-                )
-            else:
-                async with self._asr_call_limiter.permit(file_path=chunk_local_path):
-                    transcript_raw = await self._asr_adapter.transcribe_file(
-                        file_path=chunk_local_path,
-                        language_hint=payload.language_hint,
+            transcript_raw = await self._transcribe_with_quality_guard(
+                file_path=chunk_local_path,
+                language_hint=payload.language_hint,
+                chunk_duration_sec=max(0.0, payload.end_sec - payload.start_sec),
+            )
+            chunk_finished_ms = int(time.time() * 1000)
+            if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                await self._cancel_audit.record(
+                    entry=ChunkCancelAuditRecord(
+                        transcription_id=payload.transcription_id,
+                        chunk_id=payload.chunk_id,
+                        chunk_index=payload.chunk_index,
+                        started_at_unix_ms=chunk_started_ms,
+                        finished_at_unix_ms=chunk_finished_ms,
+                        cancel_detected_phase="post_asr_pre_persist",
+                        bill_decision="credit",
+                        credit_reason="processed_after_cancel",
+                        transcript_chars=len(transcript_raw),
+                        trace_id=envelope.trace_id,
+                        message_id=envelope.message_id,
                     )
+                )
+                await metrics_store.record(
+                    metric_name="worker_chunk_cancel_audit",
+                    value=1.0,
+                    tags={"phase": "post_asr_pre_persist", "bill_decision": "credit"},
+                )
+                return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
             await self._repository.mark_chunk_done(
                 transcription_id=payload.transcription_id,
                 chunk_id=payload.chunk_id,
                 transcript_raw=transcript_raw,
             )
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                await self._cancel_audit.record(
+                    entry=ChunkCancelAuditRecord(
+                        transcription_id=payload.transcription_id,
+                        chunk_id=payload.chunk_id,
+                        chunk_index=payload.chunk_index,
+                        started_at_unix_ms=chunk_started_ms,
+                        finished_at_unix_ms=chunk_finished_ms,
+                        cancel_detected_phase="post_persist",
+                        bill_decision="credit",
+                        credit_reason="persisted_after_cancel",
+                        transcript_chars=len(transcript_raw),
+                        trace_id=envelope.trace_id,
+                        message_id=envelope.message_id,
+                    )
+                )
+                await metrics_store.record(
+                    metric_name="worker_chunk_cancel_audit",
+                    value=1.0,
+                    tags={"phase": "post_persist", "bill_decision": "credit"},
+                )
                 return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
             await self._repository.append_event(
                 event=TranscriptionEvent.chunk_transcription_received(
@@ -285,12 +365,27 @@ class TranscribeChunkWorkerService:
                 entity is not None
                 and entity.source_channel == SourceChannel.BALE
                 and self._publisher is not None
+                and (
+                    entity.status in {TranscriptionStatus.COMPLETED, TranscriptionStatus.FAILED, TranscriptionStatus.CANCELED}
+                    or payload.chunk_index <= entity.assembled_until_chunk
+                )
             ):
                 await self._publisher.publish_adapter_bale_orchestrate(
                     transcription_id=payload.transcription_id,
                     chat_id=entity.user_id,
                     trace_id=envelope.trace_id,
                     force=False,
+                )
+            if entity is not None and entity.partial_revision == 1:
+                started_at = entity.created_at
+                ttft_ms = max(
+                    0.0,
+                    (entity.updated_at.astimezone(entity.updated_at.tzinfo) - started_at).total_seconds() * 1000.0,
+                )
+                await metrics_store.record(
+                    metric_name="time_to_first_text_ms",
+                    value=ttft_ms,
+                    tags={"source_channel": entity.source_channel.value},
                 )
             return payload.chunk_id, {"transcript_chars": float(len(transcript_raw))}
 
@@ -315,7 +410,8 @@ class TranscribeChunkWorkerService:
                 "chunk worker failed",
                 extra={
                     "trace_id": envelope.trace_id,
-                    "job_id": payload.transcription_id,
+                    "chat_id": "n/a",
+                    "transcription_id": payload.transcription_id,
                     "chunk_id": payload.chunk_id,
                     "message_id": envelope.message_id,
                 },
@@ -330,3 +426,66 @@ class TranscribeChunkWorkerService:
             error_handler=error_handler,
             metric_name_prefix="worker_chunk",
         )
+
+    async def _wait_for_chunk_turn(
+        self,
+        *,
+        transcription_id: str,
+        chunk_index: int,
+    ) -> None:
+        if not self._settings.worker_chunk_order_enforced or chunk_index <= 0:
+            return
+        timeout_sec = max(1.0, self._settings.worker_chunk_turn_wait_timeout_sec)
+        poll_sec = max(0.05, self._settings.worker_chunk_turn_poll_interval_sec)
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if await self._repository.is_canceled(transcription_id=transcription_id):
+                return
+            ready = await self._repository.are_prior_chunks_finalized(
+                transcription_id=transcription_id,
+                chunk_index=chunk_index,
+            )
+            if ready:
+                return
+            await asyncio.sleep(poll_sec)
+        raise RuntimeError(
+            f"timed out waiting for prior chunks to finalize "
+            f"(transcription_id={transcription_id} chunk_index={chunk_index})"
+        )
+
+    async def _transcribe_with_quality_guard(
+        self,
+        *,
+        file_path: str,
+        language_hint: str | None,
+        chunk_duration_sec: float,
+    ) -> str:
+        attempts = max(1, self._settings.asr_low_text_retry_attempts + 1)
+        for attempt in range(1, attempts + 1):
+            if self._asr_call_limiter is None:
+                transcript_raw = await self._asr_adapter.transcribe_file(
+                    file_path=file_path,
+                    language_hint=language_hint,
+                )
+            else:
+                async with self._asr_call_limiter.permit(file_path=file_path):
+                    transcript_raw = await self._asr_adapter.transcribe_file(
+                        file_path=file_path,
+                        language_hint=language_hint,
+                    )
+            normalized = str(transcript_raw).strip()
+            is_low_quality = (
+                self._settings.asr_low_text_retry_enabled
+                and chunk_duration_sec >= self._settings.asr_low_text_min_chunk_sec
+                and len(normalized) <= self._settings.asr_low_text_min_chars
+            )
+            if not is_low_quality:
+                return normalized
+            if attempt < attempts:
+                await asyncio.sleep(0.35 * attempt)
+                continue
+            raise RuntimeError(
+                "asr low-quality transcript for long chunk "
+                f"(duration={chunk_duration_sec:.2f}s chars={len(normalized)})"
+            )
+        raise RuntimeError("failed to produce transcript")
