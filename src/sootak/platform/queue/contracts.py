@@ -14,6 +14,7 @@ class MessageType(StrEnum):
     TRANSCRIPTION_CHUNK_V1 = "transcription.chunk.v1"
     ADAPTER_BALE_ORCHESTRATE_V1 = "adapter.bale.orchestrate.v1"
     ADAPTER_BALE_DELIVERY_V1 = "adapter.bale.delivery.v1"
+    ADAPTER_BALE_MEDIA_INGEST_V1 = "adapter.bale.media.ingest.v1"
 
 
 class MessageEnvelope(BaseModel):
@@ -104,6 +105,13 @@ class AdapterBaleDeliveryPayload(BaseModel):
     force: bool = False
 
 
+class AdapterBaleMediaIngestPayload(BaseModel):
+    chat_id: str
+    file_id: str
+    filename: str
+    file_size_bytes: int
+
+
 def build_adapter_bale_orchestrate_message(
     *,
     transcription_id: str,
@@ -120,6 +128,36 @@ def build_adapter_bale_orchestrate_message(
         message_type=MessageType.ADAPTER_BALE_ORCHESTRATE_V1.value,
         trace_id=trace_id,
         idempotency_key=f"adapter.bale.orchestrate:{transcription_id}:{chat_id}",
+        payload=payload.model_dump(),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
+    )
+
+
+def build_adapter_bale_media_ingest_message(
+    *,
+    chat_id: str,
+    file_id: str,
+    filename: str,
+    file_size_bytes: int,
+    trace_id: str,
+) -> MessageEnvelope:
+    payload = AdapterBaleMediaIngestPayload(
+        chat_id=chat_id,
+        file_id=file_id,
+        filename=filename,
+        file_size_bytes=file_size_bytes,
+    )
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1.value,
+        trace_id=trace_id,
+        idempotency_key=f"adapter.bale.media.ingest:{chat_id}:{file_id}",
         payload=payload.model_dump(),
     )
     return MessageEnvelope(
@@ -161,7 +199,10 @@ def build_adapter_bale_delivery_message(
     envelope = QueueMessageEnvelope.new(
         message_type=MessageType.ADAPTER_BALE_DELIVERY_V1.value,
         trace_id=trace_id,
-        idempotency_key=f"adapter.bale.delivery:{transcription_id}:{progress_percentage}:{stage}",
+        idempotency_key=(
+            f"adapter.bale.delivery:{transcription_id}:{stage}:"
+            f"{progress_percentage}:{chunk_done}:{chunk_failed}"
+        ),
         payload=payload.model_dump(),
     )
     return MessageEnvelope(

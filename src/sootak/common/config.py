@@ -84,14 +84,16 @@ class Settings(BaseSettings):
     bale_bot_token: str = ""
     bale_api_base_url: str = "https://tapi.bale.ai"
     bale_api_file_base_url: str | None = None
-    bale_backend_api_base_url: str = "http://127.0.0.1:8000"
+    bale_backend_api_base_url: str = "http://app:8000"
     bale_backend_api_timeout_sec: float = 30.0
     bale_ingress_poll_timeout_sec: int = 30
     bale_ingress_update_batch_limit: int = 100
     bale_orchestrate_poll_interval_sec: float = 2.5
+    bale_status_min_edit_interval_sec: float = 0.75
     bale_delivery_retry_max: int = 3
     bale_delivery_retry_base_delay_sec: float = 0.75
     bale_delivery_retry_max_delay_sec: float = 5.0
+    bale_miniapp_url: str = ""
 
     metrics_db_enabled: bool = True
     metrics_flush_interval_sec: int = 10

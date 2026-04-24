@@ -154,6 +154,16 @@ class QueuePublisherPort(Protocol):
         force: bool = False,
     ) -> None: ...
 
+    async def publish_adapter_bale_media_ingest(
+        self,
+        *,
+        chat_id: str,
+        file_id: str,
+        filename: str,
+        file_size_bytes: int,
+        trace_id: str,
+    ) -> None: ...
+
 
 class WorkerStoragePort(Protocol):
     async def download_to_tempfile(self, *, key: str) -> str: ...

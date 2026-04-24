@@ -1,10 +1,13 @@
 from typing import Any
+from functools import lru_cache
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
+    BaleMediaIngestWorkerService,
     BaleOrchestrateWorkerService,
 )
+from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
@@ -21,6 +24,7 @@ from sootak.platform.db.session import SessionFactory
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import (
     AdapterBaleDeliveryPayload,
+    AdapterBaleMediaIngestPayload,
     AdapterBaleOrchestratePayload,
     ChunkPayload,
     MessageEnvelope,
@@ -30,6 +34,11 @@ from sootak.platform.queue.contracts import (
 
 
 settings = get_settings()
+
+
+@lru_cache(maxsize=1)
+def _get_bale_adapter() -> BaleAdapterService:
+    return BaleAdapterService()
 
 
 @broker.task(task_name=MessageType.TRANSCRIPTION_PREPARE_V1)
@@ -87,7 +96,7 @@ async def adapter_bale_orchestrate_task(message: dict[str, Any]) -> None:
 async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = AdapterBaleDeliveryPayload.model_validate(envelope.payload)
-    service = BaleDeliveryWorkerService()
+    service = BaleDeliveryWorkerService(adapter=_get_bale_adapter())
     await service.handle(
         chat_id=payload.chat_id,
         transcription_id=payload.transcription_id,
@@ -99,4 +108,18 @@ async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
         partial_preview=payload.partial_preview,
         updated_at_iso=payload.updated_at_iso,
         force=payload.force,
+    )
+
+
+@broker.task(task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1)
+async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
+    payload = AdapterBaleMediaIngestPayload.model_validate(
+        MessageEnvelope.model_validate(message).payload
+    )
+    service = BaleMediaIngestWorkerService(adapter=_get_bale_adapter())
+    await service.handle(
+        chat_id=payload.chat_id,
+        file_id=payload.file_id,
+        filename=payload.filename,
+        file_size_bytes=payload.file_size_bytes,
     )

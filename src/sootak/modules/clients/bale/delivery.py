@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from sootak.common.config import get_settings
@@ -47,11 +49,16 @@ class BaleDelivery(AdapterDeliveryPort):
             raise BaleDeliveryConfigurationError("bale_bot_token is required for Bale delivery")
 
         file_base = settings.bale_api_file_base_url or settings.bale_api_base_url
-        server = TelegramAPIServer.from_base(
-            settings.bale_api_base_url.rstrip("/"),
-            file=file_base.rstrip("/"),
-        )
-        return Bot(token=settings.bale_bot_token, server=server)
+        base_url = settings.bale_api_base_url.rstrip("/")
+        file_url = file_base.rstrip("/")
+        if file_url == base_url:
+            server = TelegramAPIServer.from_base(base_url)
+        else:
+            server = TelegramAPIServer(
+                base=f"{base_url}/bot{{token}}/{{method}}",
+                file=f"{file_url}/file/bot{{token}}/{{path}}",
+            )
+        return Bot(token=settings.bale_bot_token, session=AiohttpSession(api=server))
 
     @staticmethod
     def _to_inline_markup(markup: DeliveryMarkup | None) -> InlineKeyboardMarkup | None:
@@ -78,6 +85,8 @@ class BaleDelivery(AdapterDeliveryPort):
             except TimeoutError as exc:
                 last_error = exc
             except OSError as exc:
+                last_error = exc
+            except TelegramNetworkError as exc:
                 last_error = exc
             except RuntimeError as exc:
                 if operation == "edit_message" and "not modified" in str(exc).lower():

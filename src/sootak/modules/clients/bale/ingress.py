@@ -3,6 +3,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
@@ -21,11 +22,16 @@ def _build_bot() -> Bot:
     if not settings.bale_bot_token.strip():
         raise RuntimeError("BALE_BOT_TOKEN is required")
     file_base = settings.bale_api_file_base_url or settings.bale_api_base_url
-    server = TelegramAPIServer.from_base(
-        settings.bale_api_base_url.rstrip("/"),
-        file=file_base.rstrip("/"),
-    )
-    return Bot(token=settings.bale_bot_token, server=server)
+    base_url = settings.bale_api_base_url.rstrip("/")
+    file_url = file_base.rstrip("/")
+    if file_url == base_url:
+        server = TelegramAPIServer.from_base(base_url)
+    else:
+        server = TelegramAPIServer(
+            base=f"{base_url}/bot{{token}}/{{method}}",
+            file=f"{file_url}/file/bot{{token}}/{{path}}",
+        )
+    return Bot(token=settings.bale_bot_token, session=AiohttpSession(api=server))
 
 
 def _resolve_filename(message: Message) -> str:
@@ -61,6 +67,31 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         chat_id = str(message.chat.id)
         await command_service.cancel(chat_id=chat_id)
 
+    @dp.message(Command("history"))
+    async def on_history(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.history(chat_id=chat_id)
+
+    @dp.message(Command("settings"))
+    async def on_settings(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.settings(chat_id=chat_id)
+
+    @dp.message(Command("help"))
+    async def on_help(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.help(chat_id=chat_id)
+
+    @dp.message(Command("app"))
+    async def on_app(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.app(chat_id=chat_id)
+
+    @dp.message(Command("privacy"))
+    async def on_privacy(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.privacy(chat_id=chat_id)
+
     @dp.callback_query(F.data == AdapterCommandType.REFRESH.value)
     async def on_refresh(callback: CallbackQuery) -> None:
         if callback.message is None:
@@ -77,17 +108,41 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         await command_service.cancel(chat_id=chat_id)
         await callback.answer("در حال لغو")
 
+    @dp.callback_query(F.data == "result")
+    async def on_result(callback: CallbackQuery) -> None:
+        if callback.message is None:
+            return
+        chat_id = str(callback.message.chat.id)
+        await command_service.show_result(chat_id=chat_id)
+        await callback.answer("ارسال شد")
+
+    @dp.callback_query(F.data == "open_app")
+    async def on_open_app(callback: CallbackQuery) -> None:
+        if callback.message is None:
+            return
+        chat_id = str(callback.message.chat.id)
+        await command_service.open_app(chat_id=chat_id)
+        await callback.answer("باز شد")
+
     @dp.message(F.voice | F.audio | F.document)
     async def on_media(message: Message) -> None:
         chat_id = str(message.chat.id)
         media = message.voice or message.audio or message.document
         if media is None:
+            logger.warning("media update matched but no voice/audio/document payload chat_id=%s", chat_id)
             return
 
         file_id = media.file_id
         file_size = int(getattr(media, "file_size", 0) or 0)
         file_name = _resolve_filename(message)
-        await command_service.ingest_voice(
+        logger.info(
+            "received media from bale chat_id=%s file_id=%s file_size=%s file_name=%s",
+            chat_id,
+            file_id,
+            file_size,
+            file_name,
+        )
+        await command_service.enqueue_media_ingest(
             chat_id=chat_id,
             file_id=file_id,
             filename=file_name,

@@ -176,3 +176,36 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         persisted = await self._redis.set(key=key, value=value, ex=max(1, ttl_sec))
         if persisted is None:
             raise RuntimeError("failed to persist adapter state in redis")
+
+    async def find_latest_transcription_id_for_chat(self, *, platform: str, chat_id: str) -> str | None:
+        if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
+            return None
+        redis_client = self._redis._client
+        assert redis_client is not None
+
+        prefix = f"{self._namespace}:{platform}:{chat_id}:"
+        pattern = f"{prefix}*:status_message_id"
+
+        latest_transcription_id: str | None = None
+        latest_edit_ts = -1.0
+        async for key in redis_client.scan_iter(match=pattern):  # type: ignore[attr-defined]
+            if not isinstance(key, str):
+                continue
+            if not key.startswith(prefix):
+                continue
+            remainder = key[len(prefix) :]
+            transcription_id, _, tail = remainder.partition(":")
+            if not transcription_id or tail != "status_message_id":
+                continue
+            edit_ts_raw = await self._redis.get(
+                key=f"{self._namespace}:{platform}:{chat_id}:{transcription_id}:last_edit_ts"
+            )
+            try:
+                edit_ts = float(edit_ts_raw or "0")
+            except (TypeError, ValueError):
+                edit_ts = 0.0
+            if edit_ts >= latest_edit_ts:
+                latest_edit_ts = edit_ts
+                latest_transcription_id = transcription_id
+
+        return latest_transcription_id

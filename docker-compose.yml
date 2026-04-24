@@ -23,6 +23,8 @@ services:
     image: redis:7
     ports:
       - "6379:6379"
+    volumes:
+      - redis-data:/data
 
   app:
     build:
@@ -78,15 +80,17 @@ services:
       BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
       BALE_API_BASE_URL: ${BALE_API_BASE_URL:-https://tapi.bale.ai}
       BALE_API_FILE_BASE_URL: ${BALE_API_FILE_BASE_URL:-https://tapi.bale.ai}
-      BALE_BACKEND_API_BASE_URL: ${BALE_BACKEND_API_BASE_URL:-http://app:8000}
+      BALE_BACKEND_API_BASE_URL: http://app:8000
       BALE_BACKEND_API_TIMEOUT_SEC: ${BALE_BACKEND_API_TIMEOUT_SEC:-30}
       BALE_INGRESS_POLL_TIMEOUT_SEC: ${BALE_INGRESS_POLL_TIMEOUT_SEC:-30}
       BALE_INGRESS_UPDATE_BATCH_LIMIT: ${BALE_INGRESS_UPDATE_BATCH_LIMIT:-100}
       BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
+      BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
+      BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-http://app:8000/miniapp}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
-    command: uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000
+    command: sh -c "alembic upgrade head && uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000"
 
   worker:
     build:
@@ -102,6 +106,7 @@ services:
       - postgres
       - rabbitmq
       - redis
+      - app
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -153,11 +158,13 @@ services:
       BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
       BALE_API_BASE_URL: ${BALE_API_BASE_URL:-https://tapi.bale.ai}
       BALE_API_FILE_BASE_URL: ${BALE_API_FILE_BASE_URL:-https://tapi.bale.ai}
-      BALE_BACKEND_API_BASE_URL: ${BALE_BACKEND_API_BASE_URL:-http://app:8000}
+      BALE_BACKEND_API_BASE_URL: http://app:8000
       BALE_BACKEND_API_TIMEOUT_SEC: ${BALE_BACKEND_API_TIMEOUT_SEC:-30}
       BALE_INGRESS_POLL_TIMEOUT_SEC: ${BALE_INGRESS_POLL_TIMEOUT_SEC:-30}
       BALE_INGRESS_UPDATE_BATCH_LIMIT: ${BALE_INGRESS_UPDATE_BATCH_LIMIT:-100}
       BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
+      BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
+      BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-http://app:8000/miniapp}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
@@ -203,11 +210,13 @@ services:
       BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
       BALE_API_BASE_URL: ${BALE_API_BASE_URL:-https://tapi.bale.ai}
       BALE_API_FILE_BASE_URL: ${BALE_API_FILE_BASE_URL:-https://tapi.bale.ai}
-      BALE_BACKEND_API_BASE_URL: ${BALE_BACKEND_API_BASE_URL:-http://app:8000}
+      BALE_BACKEND_API_BASE_URL: http://app:8000
       BALE_BACKEND_API_TIMEOUT_SEC: ${BALE_BACKEND_API_TIMEOUT_SEC:-30}
       BALE_INGRESS_POLL_TIMEOUT_SEC: ${BALE_INGRESS_POLL_TIMEOUT_SEC:-30}
       BALE_INGRESS_UPDATE_BATCH_LIMIT: ${BALE_INGRESS_UPDATE_BATCH_LIMIT:-100}
       BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
+      BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
+      BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-http://app:8000/miniapp}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
@@ -215,3 +224,4 @@ services:
 
 volumes:
   postgres-data:
+  redis-data:

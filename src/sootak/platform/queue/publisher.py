@@ -7,6 +7,7 @@ from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import (
     MessageType,
     build_adapter_bale_delivery_message,
+    build_adapter_bale_media_ingest_message,
     build_adapter_bale_orchestrate_message,
     build_chunk_message,
     build_prepare_message,
@@ -126,5 +127,28 @@ class QueuePublisher:
             task_name=MessageType.ADAPTER_BALE_DELIVERY_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_adapter_bale_delivery},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_adapter_bale_media_ingest(
+        self,
+        *,
+        chat_id: str,
+        file_id: str,
+        filename: str,
+        file_size_bytes: int,
+        trace_id: str,
+    ) -> None:
+        message = build_adapter_bale_media_ingest_message(
+            chat_id=chat_id,
+            file_id=file_id,
+            filename=filename,
+            file_size_bytes=file_size_bytes,
+            trace_id=trace_id,
+        )
+        kicker = AsyncKicker(
+            task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_adapter_bale_orchestrate},
         )
         await kicker.kiq(message.model_dump(mode="json"))

@@ -5,7 +5,7 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 ### Architecture
 
 - API ingests file upload and persists a transcription job.
-- API uploads raw audio to S3-compatible storage (MinIO in local dev).
+- API uploads raw audio to S3-compatible storage.
 - API enqueues `transcription.prepare.v1` for async processing.
 - Worker consumes queue tasks and updates job state/events.
 
@@ -13,7 +13,6 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 
 - `postgres`: source of truth for jobs/events.
 - `rabbitmq`: Taskiq broker.
-- `minio`: local S3-compatible object storage.
 - `redis`: distributed cache for ASR rate-limit config.
 - `app`: FastAPI service.
 - `worker`: Taskiq worker for transcription queues.
@@ -50,11 +49,13 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `BALE_BOT_TOKEN`
 - `BALE_API_BASE_URL` (default `https://tapi.bale.ai`)
 - `BALE_API_FILE_BASE_URL` (default `https://tapi.bale.ai`)
-- `BALE_BACKEND_API_BASE_URL` (default `http://127.0.0.1:8000`)
+- `BALE_BACKEND_API_BASE_URL` (default `http://app:8000` in Docker network)
 - `BALE_BACKEND_API_TIMEOUT_SEC` (default `30`)
 - `BALE_INGRESS_POLL_TIMEOUT_SEC` (default `30`)
 - `BALE_INGRESS_UPDATE_BATCH_LIMIT` (default `100`)
 - `BALE_ORCHESTRATE_POLL_INTERVAL_SEC` (default `2.5`)
+- `BALE_STATUS_MIN_EDIT_INTERVAL_SEC` (default `0.75`)
+- `BALE_MINIAPP_URL` (default empty, example `http://127.0.0.1:8000/miniapp`)
 - `METRICS_DB_ENABLED` (default `true`)
 - `METRICS_FLUSH_INTERVAL_SEC` (default `10`, recommended `5-10`)
 - `METRICS_QUEUE_MAXSIZE` (default `10000`)
@@ -62,7 +63,7 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `RUNFLARE_DEBIAN_MIRROR` (default `http://mirror-linux.runflare.com/debian`)
 - `RUNFLARE_PYPI_MIRROR` (default `https://mirror-pypi.runflare.com/simple`)
 - `RUNFLARE_DOCKER_MIRROR` (host docker daemon mirror hint)
-- `RABBITMQ_IMAGE`, `MINIO_IMAGE`, `MINIO_MC_IMAGE` (optional image mirror overrides)
+- `RABBITMQ_IMAGE` (optional image mirror override)
 
 ### Run
 
@@ -86,10 +87,15 @@ uv run python -m sootak.modules.clients.bale.ingress
 
 ### API
 
-- `POST /v1/transcriptions` with multipart `file` and `source_channel` to create job.
+- `POST /v1/uploads/initiate` to start direct upload session.
+- `POST /v1/uploads/{upload_id}/parts/sign` to sign multipart upload parts.
+- `POST /v1/uploads/{upload_id}/progress` to report upload progress.
+- `POST /v1/uploads/{upload_id}/complete` to finalize upload.
+- `POST /v1/transcriptions` with `upload_id` to create transcription job.
 - `GET /v1/transcriptions/{transcription_id}` for status/progress.
 - `GET /v1/transcriptions/{transcription_id}/partial` for progressive transcript revisions.
 - `GET /v1/transcriptions/{transcription_id}/result` for final raw transcript.
+- `GET /miniapp` for simplified management mini-app demo (`history|billing|result` views).
 - `GET /health` for health check.
 - `PUT /v1/internal/admin/asr-limits` to upsert ASR provider limits.
 - `GET /v1/internal/admin/asr-limits/{provider}` to inspect effective limits.

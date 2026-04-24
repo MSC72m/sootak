@@ -1,5 +1,6 @@
 from sootak.modules.clients.base.contracts import RequestStage
 from sootak.platform.queue.contracts import (
+    build_adapter_bale_media_ingest_message,
     build_adapter_bale_delivery_message,
     build_adapter_bale_orchestrate_message,
     build_chunk_message,
@@ -76,3 +77,16 @@ def test_build_adapter_bale_delivery_message_contract_fields() -> None:
     assert message.type == "adapter.bale.delivery.v1"
     assert message.payload["stage"] == "processing"
     assert message.payload["progress_percentage"] == 42
+
+
+def test_build_adapter_bale_media_ingest_message_contract_fields() -> None:
+    message = build_adapter_bale_media_ingest_message(
+        chat_id="chat_10",
+        file_id="file_10",
+        filename="voice.ogg",
+        file_size_bytes=1024,
+        trace_id="trc_1",
+    )
+    assert message.type == "adapter.bale.media.ingest.v1"
+    assert message.payload["chat_id"] == "chat_10"
+    assert message.payload["file_id"] == "file_10"

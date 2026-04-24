@@ -1,129 +1,269 @@
-import io
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
+import httpx
 import pytest
+from aiohttp import web
+from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from aiogram.types import Update
 
-from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
-from sootak.modules.clients.bale.backend_api import InitiateUploadResult, StartTranscriptionResult
-from sootak.modules.clients.bale.worker_services import BaleCommandService
+from sootak.common.config import get_settings
+from sootak.modules.clients.base.contracts import RequestStage
+from sootak.modules.clients.base.state_store import BaseAdapterStateStore
+from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
+from sootak.modules.clients.bale.delivery import BaleDelivery
+from sootak.modules.clients.bale.ingress import _dispatcher
+from sootak.modules.clients.bale.service import BaleAdapterService
+from sootak.modules.clients.bale.worker_services import BaleCommandService, BaleMediaIngestWorkerService
 
 
-class _FakeBot:
-    async def download(self, file_id: str, destination: io.BytesIO) -> None:
-        del file_id
-        destination.write(b"voice-bytes")
+TOKEN = "2077700068:test-token"
 
 
-class _FakeDelivery:
+class InMemoryAdapterStateStore(BaseAdapterStateStore):
     def __init__(self) -> None:
-        self.bot = _FakeBot()
+        super().__init__(namespace="test", ttl_sec=3600)
+        self._values: dict[str, str] = {}
 
-    async def send_message(self, **kwargs: object) -> str:
-        del kwargs
-        return "1"
+    async def _get_value(self, *, key: str) -> str | None:
+        return self._values.get(key)
 
-    async def edit_message(self, **kwargs: object) -> None:
-        del kwargs
-
-
-class _FakeStateStore:
-    def __init__(self) -> None:
-        self.active: dict[str, str] = {}
-
-    async def get_active_transcription_id(self, *, platform: str, chat_id: str) -> str | None:
-        del platform
-        return self.active.get(chat_id)
-
-    async def set_active_transcription_id(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        transcription_id: str,
-    ) -> None:
-        del platform
-        self.active[chat_id] = transcription_id
-
-    async def set_transcription_chat_id(self, **kwargs: object) -> None:
-        del kwargs
+    async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None:
+        del ttl_sec
+        self._values[key] = value
 
 
-class _FakeBackendApi:
-    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadResult:
-        del filename, user_id
-        assert size_bytes > 0
-        return InitiateUploadResult(upload_id="upl_1", total_parts=1)
+@dataclass
+class FakeBaleRuntime:
+    base_url: str
+    bot: Bot
+    sent_messages: list[dict[str, str]]
+    file_payload: bytes
 
-    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[dict[str, object]]:
-        del upload_id, total_parts
-        return [{"part_number": 1, "url": "http://127.0.0.1:9999/upload"}]
 
-    async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None:
-        del upload_id, uploaded_parts
+@asynccontextmanager
+async def run_fake_bale_runtime() -> Any:
+    sent_messages: list[dict[str, str]] = []
+    file_payload = b"real-voice-bytes-for-integration-test"
 
-    async def complete_upload(self, *, upload_id: str, completed_parts: list[dict[str, object]]) -> None:
-        del upload_id
-        assert completed_parts
-
-    async def create_transcription(self, *, upload_id: str) -> StartTranscriptionResult:
-        del upload_id
-        return StartTranscriptionResult(transcription_id="trn_1")
-
-    async def get_transcription_status(self, *, transcription_id: str) -> RequestStatusView:
-        del transcription_id
-        return RequestStatusView(
-            transcription_id="trn_1",
-            stage=RequestStage.QUEUED,
-            progress_percentage=10,
-            chunk_total=0,
-            chunk_done=0,
-            chunk_failed=0,
-            partial_preview=None,
-            updated_at_iso=datetime.now(tz=UTC).isoformat(),
+    async def get_me(_: web.Request) -> web.Response:
+        return web.json_response(
+            {"ok": True, "result": {"id": 2077700068, "is_bot": True, "username": "sootakbot"}}
         )
 
-    async def cancel_transcription(self, *, transcription_id: str) -> None:
-        del transcription_id
+    async def send_message(request: web.Request) -> web.Response:
+        form = await request.post()
+        sent_messages.append({"chat_id": str(form.get("chat_id", "")), "text": str(form.get("text", ""))})
+        return web.json_response(
+            {
+                "ok": True,
+                "result": {"message_id": len(sent_messages), "date": 0, "chat": {"id": 1, "type": "private"}},
+            }
+        )
+
+    async def get_file(_: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "ok": True,
+                "result": {
+                    "file_id": "voice-file-1",
+                    "file_unique_id": "voice-unique-1",
+                    "file_size": len(file_payload),
+                    "file_path": "voice/test.ogg",
+                },
+            }
+        )
+
+    async def download_file(_: web.Request) -> web.Response:
+        return web.Response(status=200, body=file_payload, content_type="audio/ogg")
+
+    app = web.Application()
+    app.router.add_post("/bot{token}/getMe", get_me)
+    app.router.add_post("/bot{token}/sendMessage", send_message)
+    app.router.add_post("/bot{token}/getFile", get_file)
+    app.router.add_get("/file/bot{token}/{path:.*}", download_file)
+    app.router.add_post("/file/bot{token}/{path:.*}", download_file)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    server = TelegramAPIServer(
+        base=f"{base_url}/bot{{token}}/{{method}}",
+        file=f"{base_url}/file/bot{{token}}/{{path}}",
+    )
+    bot = Bot(token=TOKEN, session=AiohttpSession(api=server))
+    try:
+        yield FakeBaleRuntime(
+            base_url=base_url,
+            bot=bot,
+            sent_messages=sent_messages,
+            file_payload=file_payload,
+        )
+    finally:
+        await bot.session.close()
+        await runner.cleanup()
 
 
-class _FakePublisher:
-    async def publish_adapter_bale_orchestrate(self, **kwargs: object) -> None:
-        del kwargs
+@dataclass
+class FakeBackendRuntime:
+    base_url: str
+    uploaded_parts: list[bytes]
 
 
-class _FakeAdapter:
+@asynccontextmanager
+async def run_fake_backend_runtime() -> Any:
+    uploaded_parts: list[bytes] = []
+    base_url_box: dict[str, str] = {"value": ""}
+
+    async def initiate_upload(_: web.Request) -> web.Response:
+        return web.json_response({"upload_id": "upl_1", "total_parts": 1})
+
+    async def sign_parts(request: web.Request) -> web.Response:
+        app_base = base_url_box["value"]
+        return web.json_response(
+            {"parts": [{"part_number": 1, "url": f"{app_base}/uploads/upl_1/parts/1"}]}
+        )
+
+    async def upload_part(request: web.Request) -> web.Response:
+        uploaded_parts.append(await request.read())
+        return web.Response(status=200, headers={"ETag": '"etag-part-1"'})
+
+    async def upload_progress(_: web.Request) -> web.Response:
+        return web.json_response({"ok": True})
+
+    async def upload_complete(_: web.Request) -> web.Response:
+        return web.json_response({"ok": True})
+
+    async def create_transcription(_: web.Request) -> web.Response:
+        return web.json_response({"transcription_id": "trn_1"})
+
+    async def get_transcription(_: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "id": "trn_1",
+                "status": "queued",
+                "progress": {
+                    "progress_percentage": 5,
+                    "chunk_total": 0,
+                    "chunk_done": 0,
+                    "chunk_failed": 0,
+                },
+                "updated_at": datetime.now(tz=UTC).isoformat(),
+            }
+        )
+
+    async def get_partial(_: web.Request) -> web.Response:
+        return web.Response(status=204)
+
+    app = web.Application()
+    app.router.add_post("/v1/uploads/initiate", initiate_upload)
+    app.router.add_post("/v1/uploads/{upload_id}/parts/sign", sign_parts)
+    app.router.add_put("/uploads/{upload_id}/parts/{part_number}", upload_part)
+    app.router.add_post("/v1/uploads/{upload_id}/progress", upload_progress)
+    app.router.add_post("/v1/uploads/{upload_id}/complete", upload_complete)
+    app.router.add_post("/v1/transcriptions", create_transcription)
+    app.router.add_get("/v1/transcriptions/{transcription_id}", get_transcription)
+    app.router.add_get("/v1/transcriptions/{transcription_id}/partial", get_partial)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    base_url_box["value"] = base_url
+    try:
+        yield FakeBackendRuntime(base_url=base_url, uploaded_parts=uploaded_parts)
+    finally:
+        await runner.cleanup()
+
+
+class RecordingPublisher:
     def __init__(self) -> None:
-        self.delivery = _FakeDelivery()
-        self.state_store = _FakeStateStore()
-        self.backend_api = _FakeBackendApi()
+        self.orchestrate_calls: list[dict[str, object]] = []
 
-    async def upsert_status_card(self, **kwargs: object) -> str:
+    async def publish_adapter_bale_orchestrate(self, **kwargs: object) -> None:
+        self.orchestrate_calls.append(kwargs)
+
+    async def publish_adapter_bale_media_ingest(self, **kwargs: object) -> None:
         del kwargs
-        return "m1"
 
 
 @pytest.mark.asyncio
-async def test_ingest_voice_creates_transcription_and_sets_active_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = _FakeAdapter()
-    monkeypatch.setattr(
-        "sootak.modules.clients.bale.worker_services.get_publisher",
-        lambda: _FakePublisher(),
-    )
-    service = BaleCommandService(adapter=adapter)
+async def test_start_command_dispatch_sends_real_message_to_bale_api() -> None:
+    async with run_fake_bale_runtime() as bale:
+        state_store = InMemoryAdapterStateStore()
+        adapter = BaleAdapterService(
+            state_store=state_store,
+            delivery=BaleDelivery(bot=bale.bot),
+        )
+        service = BaleCommandService(adapter=adapter)
+        dp = _dispatcher(service)
 
-    async def _fake_upload_part(*, url: str, content: bytes) -> str:
-        del url
-        assert content == b"voice-bytes"
-        return '"etag-1"'
+        update = Update.model_validate(
+            {
+                "update_id": 1001,
+                "message": {
+                    "message_id": 11,
+                    "date": int(datetime.now(tz=UTC).timestamp()),
+                    "chat": {"id": 555111, "type": "private"},
+                    "from": {"id": 555111, "is_bot": False, "first_name": "Test"},
+                    "text": "/start",
+                    "entities": [{"type": "bot_command", "offset": 0, "length": 6}],
+                },
+            }
+        )
 
-    monkeypatch.setattr(service, "_upload_part", _fake_upload_part)
+        await dp.feed_update(bale.bot, update)
 
-    transcription_id = await service.ingest_voice(
-        chat_id="chat_1",
-        file_id="file_1",
-        filename="voice.ogg",
-        file_size_bytes=100,
-    )
+        assert bale.sent_messages, "no Bale sendMessage call captured"
+        assert "/status" in bale.sent_messages[-1]["text"]
+        assert "/help" in bale.sent_messages[-1]["text"]
 
-    assert transcription_id == "trn_1"
-    assert adapter.state_store.active["chat_1"] == "trn_1"
+
+@pytest.mark.asyncio
+async def test_media_ingest_worker_runs_download_upload_create_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with run_fake_bale_runtime() as bale, run_fake_backend_runtime() as backend:
+        monkeypatch.setenv("BALE_BACKEND_API_BASE_URL", backend.base_url)
+        get_settings.cache_clear()
+
+        state_store = InMemoryAdapterStateStore()
+        backend_api = BaleBackendApiClient(http_client=httpx.AsyncClient(timeout=10.0))
+        adapter = BaleAdapterService(
+            state_store=state_store,
+            delivery=BaleDelivery(bot=bale.bot),
+            backend_api=backend_api,
+        )
+
+        publisher = RecordingPublisher()
+        monkeypatch.setattr(
+            "sootak.modules.clients.bale.worker_services.get_publisher",
+            lambda: publisher,
+        )
+
+        worker_service = BaleMediaIngestWorkerService(adapter=adapter)
+        transcription_id = await worker_service.handle(
+            chat_id="555111",
+            file_id="voice-file-1",
+            filename="voice.ogg",
+            file_size_bytes=123,
+        )
+
+        active_id = await state_store.get_active_transcription_id(platform="bale", chat_id="555111")
+        assert transcription_id == "trn_1"
+        assert active_id == "trn_1"
+        assert backend.uploaded_parts == [bale.file_payload]
+        assert publisher.orchestrate_calls, "orchestrate publish should happen after create_transcription"
+
+        await backend_api.aclose()
+        get_settings.cache_clear()

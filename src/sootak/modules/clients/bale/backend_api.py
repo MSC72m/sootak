@@ -27,6 +27,7 @@ _STATUS_TO_STAGE: dict[str, RequestStage] = {
     "failed": RequestStage.FAILED,
     "canceled": RequestStage.CANCELED,
 }
+_PARTIAL_TEXT_TAIL_CHARS = 3200
 
 
 class BaleBackendApiClient:
@@ -34,7 +35,12 @@ class BaleBackendApiClient:
         settings = get_settings()
         self._base_url = settings.bale_backend_api_base_url.rstrip("/")
         self._timeout = settings.bale_backend_api_timeout_sec
-        self._client = http_client
+        self._client = http_client or httpx.AsyncClient(timeout=self._timeout)
+        self._owns_client = http_client is None
+
+    async def aclose(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
 
     async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadResult:
         payload = {
@@ -115,7 +121,12 @@ class BaleBackendApiClient:
             updated_at_iso = datetime.now(tz=UTC).isoformat()
 
         partial_preview: str | None = None
-        if stage in {RequestStage.PARTIAL_AVAILABLE, RequestStage.COMPLETED, RequestStage.CANCELED}:
+        if stage in {
+            RequestStage.PROCESSING,
+            RequestStage.PARTIAL_AVAILABLE,
+            RequestStage.COMPLETED,
+            RequestStage.CANCELED,
+        }:
             partial_preview = await self._try_get_partial_preview(transcription_id=transcription_id)
 
         return RequestStatusView(
@@ -133,6 +144,16 @@ class BaleBackendApiClient:
         response = await self._request("POST", f"/v1/transcriptions/{transcription_id}/cancel")
         response.raise_for_status()
 
+    async def get_transcription_result_text(self, *, transcription_id: str) -> str | None:
+        response = await self._request("GET", f"/v1/transcriptions/{transcription_id}/result")
+        if response.status_code == 409:
+            return None
+        response.raise_for_status()
+        text = response.json().get("text")
+        if isinstance(text, str) and text.strip():
+            return text
+        return None
+
     async def _try_get_partial_preview(self, *, transcription_id: str) -> str | None:
         response = await self._request(
             "GET",
@@ -145,7 +166,7 @@ class BaleBackendApiClient:
         text = response.json().get("text")
         if not isinstance(text, str) or not text.strip():
             return None
-        return text[-180:]
+        return text[-_PARTIAL_TEXT_TAIL_CHARS:]
 
     async def _request(
         self,
@@ -155,7 +176,7 @@ class BaleBackendApiClient:
         json: dict[str, object] | None = None,
         params: dict[str, object] | None = None,
     ) -> httpx.Response:
-        if self._client is not None:
+        try:
             return await self._client.request(
                 method,
                 f"{self._base_url}{path}",
@@ -163,10 +184,5 @@ class BaleBackendApiClient:
                 params=params,
                 timeout=self._timeout,
             )
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            return await client.request(
-                method,
-                f"{self._base_url}{path}",
-                json=json,
-                params=params,
-            )
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"bale backend request failed: {method} {path}") from exc

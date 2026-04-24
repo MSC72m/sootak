@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from sootak.modules.transcription.domain.enums import ChunkStatus, SourceChannel, TranscriptionStatus
+from sootak.modules.transcription.domain.events import TranscriptionEventType
 from sootak.modules.transcription.infrastructure.models import TranscriptionChunkModel, TranscriptionModel, UserModel
 from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
 
@@ -102,3 +103,18 @@ async def test_mark_chunk_failed_is_noop_when_canceled() -> None:
         error_message="boom",
     )
     assert fake_session.rollbacks == 1
+
+
+@pytest.mark.asyncio
+async def test_mark_processing_is_noop_when_canceled() -> None:
+    fake_session = _FakeSession(transcription_status=TranscriptionStatus.CANCELED)
+    repository = SqlAlchemyTranscriptionRepository(fake_session)  # type: ignore[arg-type]
+    entity = await repository.mark_processing(
+        transcription_id="trn_1",
+        trace_id="trc_1",
+        event_type=TranscriptionEventType.JOB_PROCESSING_STARTED_V1,
+        payload={"chunk_total": 1},
+    )
+    assert entity is not None
+    assert entity.status == TranscriptionStatus.CANCELED
+    assert fake_session.commits == 0
