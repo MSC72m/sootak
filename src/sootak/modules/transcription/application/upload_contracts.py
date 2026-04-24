@@ -14,6 +14,7 @@ class InitiateUploadInput:
     language_hint: str | None
     single_speaker_mode: bool
     idempotency_key: str | None
+    user_id: str | None
 
 
 @dataclass(slots=True)

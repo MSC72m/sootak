@@ -1,5 +1,10 @@
-from typing import Any
 from typing import Any, Protocol
+
+from sootak.modules.clients.base.contracts import RequestStage
+from sootak.modules.transcription.domain.entities import Transcription
+from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
+from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
 
 
 class CachePort(Protocol):
@@ -8,12 +13,6 @@ class CachePort(Protocol):
     async def set(self, *, key: str, value: Any, ttl_sec: int | None = None) -> None: ...
 
     async def delete(self, *, key: str) -> None: ...
-
-from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
-from sootak.modules.transcription.domain.events import TranscriptionEvent
-from sootak.modules.transcription.domain.events import TranscriptionEventType
-from sootak.modules.transcription.domain.entities import Transcription
-from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
 
 
 class TranscriptionRepository(Protocol):
@@ -44,6 +43,15 @@ class TranscriptionRepository(Protocol):
         *,
         event: TranscriptionEvent,
     ) -> None: ...
+
+    async def cancel_transcription(
+        self,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        source: str,
+        reason: str,
+    ) -> Transcription | None: ...
 
     async def create_upload_session(
         self,
@@ -121,6 +129,31 @@ class QueuePublisherPort(Protocol):
         trace_id: str,
     ) -> None: ...
 
+    async def publish_adapter_bale_orchestrate(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None: ...
+
+    async def publish_adapter_bale_delivery(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        stage: RequestStage,
+        progress_percentage: int,
+        chunk_total: int,
+        chunk_done: int,
+        chunk_failed: int,
+        partial_preview: str | None,
+        updated_at_iso: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None: ...
+
 
 class WorkerStoragePort(Protocol):
     async def download_to_tempfile(self, *, key: str) -> str: ...
@@ -183,3 +216,7 @@ class WorkerTranscriptionRepository(Protocol):
         *,
         event: TranscriptionEvent,
     ) -> None: ...
+
+    async def is_canceled(self, *, transcription_id: str) -> bool: ...
+
+    async def get_by_id(self, transcription_id: str) -> Transcription | None: ...

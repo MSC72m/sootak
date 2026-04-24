@@ -57,3 +57,9 @@ class ResultResponse(BaseModel):
     output_type: Literal["raw_complete"]
     text: str
     completed_at: datetime
+
+
+class CancelTranscriptionResponse(BaseModel):
+    transcription_id: str
+    status: TranscriptionStatus
+    canceled_at: datetime

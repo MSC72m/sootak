@@ -1,0 +1,135 @@
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from aiogram import Bot
+from aiogram.client.telegram import TelegramAPIServer
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from sootak.common.config import get_settings
+from sootak.modules.clients.base.contracts import AdapterDeliveryPort, DeliveryMarkup
+
+
+@dataclass(slots=True, frozen=True)
+class BaleRetryPolicy:
+    max_attempts: int
+    base_delay_sec: float
+    max_delay_sec: float
+
+
+class BaleDeliveryConfigurationError(RuntimeError):
+    pass
+
+
+class BaleDelivery(AdapterDeliveryPort):
+    def __init__(
+        self,
+        *,
+        bot: Bot | None = None,
+        retry_policy: BaleRetryPolicy | None = None,
+    ) -> None:
+        settings = get_settings()
+        self._retry_policy = retry_policy or BaleRetryPolicy(
+            max_attempts=max(1, settings.bale_delivery_retry_max),
+            base_delay_sec=max(0.1, settings.bale_delivery_retry_base_delay_sec),
+            max_delay_sec=max(0.1, settings.bale_delivery_retry_max_delay_sec),
+        )
+        self._bot = bot or self._build_bot()
+
+    @property
+    def bot(self) -> Bot:
+        return self._bot
+
+    def _build_bot(self) -> Bot:
+        settings = get_settings()
+        if not settings.bale_bot_token.strip():
+            raise BaleDeliveryConfigurationError("bale_bot_token is required for Bale delivery")
+
+        file_base = settings.bale_api_file_base_url or settings.bale_api_base_url
+        server = TelegramAPIServer.from_base(
+            settings.bale_api_base_url.rstrip("/"),
+            file=file_base.rstrip("/"),
+        )
+        return Bot(token=settings.bale_bot_token, server=server)
+
+    @staticmethod
+    def _to_inline_markup(markup: DeliveryMarkup | None) -> InlineKeyboardMarkup | None:
+        if markup is None:
+            return None
+
+        rows = [
+            [InlineKeyboardButton(text=button.label, callback_data=button.action) for button in row]
+            for row in markup.rows
+        ]
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    async def _run_with_retry(
+        self,
+        *,
+        operation: str,
+        call: Callable[[], Awaitable[Any]],
+    ) -> Any:
+        delay_sec = self._retry_policy.base_delay_sec
+        last_error: Exception | None = None
+        for attempt in range(1, self._retry_policy.max_attempts + 1):
+            try:
+                return await call()
+            except TimeoutError as exc:
+                last_error = exc
+            except OSError as exc:
+                last_error = exc
+            except RuntimeError as exc:
+                if operation == "edit_message" and "not modified" in str(exc).lower():
+                    return None
+                last_error = exc
+
+            if attempt < self._retry_policy.max_attempts:
+                await asyncio.sleep(delay_sec)
+                delay_sec = min(self._retry_policy.max_delay_sec, delay_sec * 2)
+
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError(f"{operation} failed without error context")
+
+    async def send_message(
+        self,
+        *,
+        chat_id: str,
+        text: str,
+        markup: DeliveryMarkup | None = None,
+    ) -> str:
+        inline_markup = self._to_inline_markup(markup)
+
+        async def _call() -> Any:
+            return await self._bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_markup=inline_markup,
+            )
+
+        message = await self._run_with_retry(operation="send_message", call=_call)
+        message_id = getattr(message, "message_id", None)
+        if message_id is None:
+            raise RuntimeError("bale send_message did not return message_id")
+        return str(message_id)
+
+    async def edit_message(
+        self,
+        *,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        markup: DeliveryMarkup | None = None,
+    ) -> None:
+        inline_markup = self._to_inline_markup(markup)
+
+        async def _call() -> Any:
+            return await self._bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=int(message_id),
+                text=text,
+                reply_markup=inline_markup,
+            )
+
+        await self._run_with_retry(operation="edit_message", call=_call)

@@ -66,6 +66,7 @@ class _FakeRepository:
             raw_complete_text=None,
             created_at=now,
             updated_at=now,
+            canceled_at=None,
             completed_at=None,
         )
         self.transcriptions[transcription_id] = entity
@@ -109,8 +110,22 @@ class _FakeRepository:
         del event
         self.events += 1
 
+    async def cancel_transcription(
+        self,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        source: str,
+        reason: str,
+    ) -> Transcription | None:
+        del trace_id, source, reason
+        return self.transcriptions.get(transcription_id)
+
 
 class _FakePublisher:
+    def __init__(self) -> None:
+        self.orchestrate_calls = 0
+
     async def publish_prepare(
         self,
         *,
@@ -122,6 +137,20 @@ class _FakePublisher:
         trace_id: str,
     ) -> None:
         del transcription_id, user_id, source_channel, audio_object_key, language_hint, trace_id
+
+    async def publish_adapter_bale_orchestrate(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None:
+        del transcription_id, chat_id, trace_id, force
+        self.orchestrate_calls += 1
+
+    async def publish_adapter_bale_delivery(self, **kwargs: object) -> None:
+        del kwargs
 
 
 @pytest.mark.asyncio

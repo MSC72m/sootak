@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from sootak.modules.clients.base.contracts import RequestStage
 from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.modules.transcription.domain.events import QueueMessageEnvelope
 
@@ -11,6 +12,8 @@ from sootak.modules.transcription.domain.events import QueueMessageEnvelope
 class MessageType(StrEnum):
     TRANSCRIPTION_PREPARE_V1 = "transcription.prepare.v1"
     TRANSCRIPTION_CHUNK_V1 = "transcription.chunk.v1"
+    ADAPTER_BALE_ORCHESTRATE_V1 = "adapter.bale.orchestrate.v1"
+    ADAPTER_BALE_DELIVERY_V1 = "adapter.bale.delivery.v1"
 
 
 class MessageEnvelope(BaseModel):
@@ -80,6 +83,95 @@ class ChunkPayload(BaseModel):
     start_sec: float
     end_sec: float
     language_hint: str | None = None
+
+
+class AdapterBaleOrchestratePayload(BaseModel):
+    transcription_id: str
+    chat_id: str
+    force: bool = False
+
+
+class AdapterBaleDeliveryPayload(BaseModel):
+    transcription_id: str
+    chat_id: str
+    stage: RequestStage
+    progress_percentage: int
+    chunk_total: int
+    chunk_done: int
+    chunk_failed: int
+    partial_preview: str | None = None
+    updated_at_iso: str
+    force: bool = False
+
+
+def build_adapter_bale_orchestrate_message(
+    *,
+    transcription_id: str,
+    chat_id: str,
+    trace_id: str,
+    force: bool = False,
+) -> MessageEnvelope:
+    payload = AdapterBaleOrchestratePayload(
+        transcription_id=transcription_id,
+        chat_id=chat_id,
+        force=force,
+    )
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.ADAPTER_BALE_ORCHESTRATE_V1.value,
+        trace_id=trace_id,
+        idempotency_key=f"adapter.bale.orchestrate:{transcription_id}:{chat_id}",
+        payload=payload.model_dump(),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
+    )
+
+
+def build_adapter_bale_delivery_message(
+    *,
+    transcription_id: str,
+    chat_id: str,
+    stage: RequestStage,
+    progress_percentage: int,
+    chunk_total: int,
+    chunk_done: int,
+    chunk_failed: int,
+    partial_preview: str | None,
+    updated_at_iso: str,
+    trace_id: str,
+    force: bool = False,
+) -> MessageEnvelope:
+    payload = AdapterBaleDeliveryPayload(
+        transcription_id=transcription_id,
+        chat_id=chat_id,
+        stage=stage,
+        progress_percentage=progress_percentage,
+        chunk_total=chunk_total,
+        chunk_done=chunk_done,
+        chunk_failed=chunk_failed,
+        partial_preview=partial_preview,
+        updated_at_iso=updated_at_iso,
+        force=force,
+    )
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.ADAPTER_BALE_DELIVERY_V1.value,
+        trace_id=trace_id,
+        idempotency_key=f"adapter.bale.delivery:{transcription_id}:{progress_percentage}:{stage}",
+        payload=payload.model_dump(),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
+    )
 
 
 def build_chunk_message(

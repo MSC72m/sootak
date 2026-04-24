@@ -48,6 +48,68 @@ class _FakeRepository:
         self.create_calls += 1
         return self.return_existing_on_create
 
+    async def claim_internal_message(self, *, idempotency_key: str) -> bool:
+        del idempotency_key
+        return True
+
+    async def find_internal_message_result(self, *, idempotency_key: str) -> str | None:
+        del idempotency_key
+        return None
+
+    async def complete_internal_message(self, *, idempotency_key: str, result_ref: str) -> None:
+        del idempotency_key, result_ref
+
+    async def release_internal_message(self, *, idempotency_key: str) -> None:
+        del idempotency_key
+
+    async def create_chunks(self, *, transcription_id: str, chunks: list[object]) -> None:
+        del transcription_id, chunks
+
+    async def mark_processing(self, **kwargs: object) -> object:
+        del kwargs
+        return None
+
+    async def mark_chunk_done(self, **kwargs: object) -> None:
+        del kwargs
+
+    async def mark_chunk_failed(self, **kwargs: object) -> None:
+        del kwargs
+
+    async def append_event(self, **kwargs: object) -> None:
+        del kwargs
+
+    async def is_canceled(self, *, transcription_id: str) -> bool:
+        del transcription_id
+        return False
+
+    async def get_by_id(self, transcription_id: str):
+        del transcription_id
+        return None
+
+    async def cancel_transcription(
+        self,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        source: str,
+        reason: str,
+    ):
+        del transcription_id, trace_id, source, reason
+        return None
+
+    async def create(self, **kwargs: object):
+        del kwargs
+        return None
+
+    async def attach_upload_session_to_transcription(
+        self,
+        *,
+        upload_id: str,
+        transcription_id: str,
+    ) -> str | None:
+        del upload_id, transcription_id
+        return None
+
     async def set_upload_progress(
         self,
         *,
@@ -144,6 +206,7 @@ async def test_initiate_reuses_existing_session_without_new_side_effects() -> No
             language_hint=None,
             single_speaker_mode=False,
             idempotency_key="idem-1",
+            user_id=None,
         )
     )
 
@@ -186,6 +249,7 @@ async def test_initiate_aborts_new_multipart_when_create_reports_existing_sessio
             language_hint=None,
             single_speaker_mode=False,
             idempotency_key="idem-race",
+            user_id=None,
         )
     )
 

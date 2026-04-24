@@ -11,6 +11,7 @@ from fastapi import (
 
 from sootak.app.api.dependencies import get_transcription_service
 from sootak.app.api.schemas import (
+    CancelTranscriptionResponse,
     CreateTranscriptionRequest,
     CreateTranscriptionResponse,
     GetTranscriptionResponse,
@@ -64,3 +65,11 @@ async def get_transcription_result(
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
 ) -> ResultResponse:
     return await service.get_result(transcription_id)
+
+
+@router.post("/{transcription_id}/cancel", response_model=CancelTranscriptionResponse, status_code=status.HTTP_202_ACCEPTED)
+async def cancel_transcription(
+    transcription_id: str,
+    service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+) -> CancelTranscriptionResponse:
+    return await service.cancel_transcription(transcription_id=transcription_id)

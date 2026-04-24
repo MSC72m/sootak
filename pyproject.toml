@@ -7,26 +7,47 @@ requires-python = ">=3.13"
 dependencies = [
     "aio-pika>=9.5.7",
     "aiofiles>=24.1.0",
+    "aiogram>=3.22.0",
     "av>=17.0.0",
     "aioboto3>=15.5.0",
     "alembic>=1.17.1",
     "asyncpg>=0.30.0",
     "fastapi>=0.135.3",
+    "greenlet>=3.2.4",
     "numpy>=2.4.4",
     "openai>=2.6.1",
     "pydantic>=2.12.5",
     "pydantic-settings>=2.13.1",
     "pydub>=0.25.1",
+    "python-telegram-bot>=22.5",
     "scipy>=1.17.1",
     "sqlalchemy>=2.0.44",
     "taskiq>=0.11.20",
     "taskiq-aio-pika>=0.4.1",
-    "pytest>=8.4.2",
-    "pytest-asyncio>=1.2.0",
     "uvicorn>=0.43.0",
     "webrtcvad>=2.0.10",
     "aiopathlib>=0.7.0",
     "redis>=6.4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.4.2",
+    "pytest-asyncio>=1.2.0",
+    "ruff>=0.14.1",
+    "black>=24.1.0",
+    "mypy>=1.14.1",
+    "types-aiofiles",
+    "types-redis",
+    "types-PyYAML",
+    "bandit>=1.8.1",
+    "pylint>=3.0.3",
+    "vulture>=2.11",
+    "pydocstyle>=6.3.0",
+    "autoflake>=2.3.1",
+    "blacken-docs>=1.16.0",
+    "radon>=6.0.1,<7",
+    "pre-commit>=3.0.0",
 ]
 
 [tool.ruff]
@@ -34,16 +55,123 @@ line-length = 100
 src = ["src", "tests", "scripts", "alembic"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "TID"]
+select = [
+    # Core linting
+    "E",      # pycodestyle errors
+    "F",      # pyflakes (undefined names, unused imports)
+    "W",      # pycodestyle warnings
+    # Import organization
+    "I",      # isort (import sorting)
+    "TID",    # flake8-tidy-imports (no relative imports)
+    "TCH",    # flake8-type-checking (type-checking imports in TYPE_CHECKING)
+    # Code quality & smells
+    "UP",     # pyupgrade (modern Python syntax)
+    "B",      # flake8-bugbear (common bugs)
+    "C",      # mccabe (complexity)
+    "C901",   # McCabe complexity
+    "N",      # pep8-naming (naming conventions)
+    "D",      # pydocstyle (docstrings)
+    "A",      # flake8-builtins (builtin shadowing)
+    "PT",     # flake8-pytest-style (pytest best practices)
+    "ASYNC",  # flake8-async (async/await issues)
+    # Code smells & best practices
+    "PIE",    # flake8-pie (best practices)
+    "LOG",    # flake8-logging (logging best practices)
+    "RSE",    # flake8-raise (exception handling)
+    "RET",    # flake8-return (return statement issues)
+    "SIM",    # flake8-simplify (code simplification)
+    "ARG",    # flake8-unused-arguments (unused arguments)
+    "ERA",    # eradicate (commented-out code)
+    "PERF",   # Perflint (performance anti-patterns)
+    "FURB",   # refurb (modern Python patterns)
+    "RUF",    # Ruff-specific rules
+]
+ignore = [
+    # Docstring ignores (adjust based on project needs)
+    "D100",   # Missing docstring in public module
+    "D104",   # Missing docstring in public package
+    "E501",   # Line too long (handled by formatter)
+    "W505",   # Doc line too long (handled by formatter)
+    # Exception handlers - customize as needed
+    "ARG001", # Unused lambda argument (sometimes acceptable)
+    "ARG002", # Unused method argument (use @override or docstring)
+    "SIM105", # Use contextlib.suppress (optional)
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["sootak"]
 section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
 force-sort-within-sections = true
 combine-as-imports = true
+split-on-comma = true
+lines-after-imports = 2
+lines-between-types = 1
+multi-line-mode = 3
+ensure-newline-before-comments = true
+case-sensitive = true
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
+ban-all-relative-imports = true
+
+[tool.ruff.lint.flake8-logging]
+log-object-name = "logger"
+
+[tool.ruff.lint.flake8-type-checking]
+strict = true
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-branches = 10
+max-statements = 50
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.black]
+line-length = 100
+target-version = ["py313"]
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.mypy]
+python_version = "3.13"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+
+[[tool.mypy.overrides]]
+module = [
+    "av.*",
+    "aiogram.*",
+    "aio_pika.*",
+    "taskiq.*",
+    "webrtcvad.*",
+    "aioboto3.*",
+    "aiogram.*",
+]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

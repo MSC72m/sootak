@@ -1,15 +1,17 @@
 # syntax=docker/dockerfile:1.7
 
+ARG PYTHON_IMAGE=python:3.13-slim-bookworm
+
 ############################
 # Builder base (stable apt + uv)
 ############################
-FROM python:3.13-slim AS builder-base
+FROM ${PYTHON_IMAGE} AS builder-base
 
 ARG USE_MIRROR=true
-ARG APT_MIRROR=http://mirror.kernel.ir/debian
-ARG APT_SECURITY_MIRROR=http://mirror.kernel.ir/debian-security
-ARG PYPI_MIRROR=https://mirror-pypi.runflare.com/simple
-ARG PYPI_EXTRA_MIRROR=
+ARG APT_MIRROR=https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/
+ARG APT_SECURITY_MIRROR=https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/
+ARG PYPI_MIRROR=https://package-mirror.liara.ir/repository/pypi/
+ARG PYPI_EXTRA_MIRROR=https://pypi.org/simple
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -18,18 +20,18 @@ WORKDIR /app
 
 # Optional: replace Debian apt sources with mirror URLs
 RUN if [ "$USE_MIRROR" = "true" ]; then \
-      if [ -n "$APT_MIRROR" ]; then \
-        sed -i "s|http://deb.debian.org/debian|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
-      fi; \
       if [ -n "$APT_SECURITY_MIRROR" ]; then \
-        sed -i "s|http://security.debian.org/debian-security|$APT_SECURITY_MIRROR|g" /etc/apt/sources.list.d/debian.sources || true; \
+        sed -i "s|^URIs: http://deb.debian.org/debian-security$|URIs: $APT_SECURITY_MIRROR|g" /etc/apt/sources.list.d/debian.sources || true; \
+      fi; \
+      if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|^URIs: http://deb.debian.org/debian$|URIs: $APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
       fi; \
     fi
 
 # Build deps for packages that need compilation
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && \
+    apt-get -o Acquire::Check-Valid-Until=false update && \
     apt-get install -y --no-install-recommends \
       build-essential \
       gcc \
@@ -56,8 +58,8 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
 FROM builder-base AS builder
 
 ARG USE_MIRROR=true
-ARG PYPI_MIRROR=https://mirror-pypi.runflare.com/simple
-ARG PYPI_EXTRA_MIRROR=
+ARG PYPI_MIRROR=https://package-mirror.liara.ir/repository/pypi/
+ARG PYPI_EXTRA_MIRROR=https://pypi.org/simple
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_LINK_MODE=copy \
@@ -99,11 +101,11 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
 ############################
 # Runtime base (stable apt)
 ############################
-FROM python:3.13-slim AS runtime-base
+FROM ${PYTHON_IMAGE} AS runtime-base
 
 ARG USE_MIRROR=true
-ARG APT_MIRROR=http://mirror.kernel.ir/debian
-ARG APT_SECURITY_MIRROR=http://mirror.kernel.ir/debian-security
+ARG APT_MIRROR=https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/
+ARG APT_SECURITY_MIRROR=https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -112,18 +114,18 @@ WORKDIR /app
 
 # Optional: replace Debian apt sources with mirror URLs
 RUN if [ "$USE_MIRROR" = "true" ]; then \
-      if [ -n "$APT_MIRROR" ]; then \
-        sed -i "s|http://deb.debian.org/debian|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
-      fi; \
       if [ -n "$APT_SECURITY_MIRROR" ]; then \
-        sed -i "s|http://security.debian.org/debian-security|$APT_SECURITY_MIRROR|g" /etc/apt/sources.list.d/debian.sources || true; \
+        sed -i "s|^URIs: http://deb.debian.org/debian-security$|URIs: $APT_SECURITY_MIRROR|g" /etc/apt/sources.list.d/debian.sources || true; \
+      fi; \
+      if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|^URIs: http://deb.debian.org/debian$|URIs: $APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
       fi; \
     fi
 
 # Runtime-only dependency
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && \
+    apt-get -o Acquire::Check-Valid-Until=false update && \
     apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 

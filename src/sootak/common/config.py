@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     rabbitmq_url: str = "amqp://admin:admin@localhost:5672/"
     queue_name_prepare: str = "q.transcription.prepare"
     queue_name_chunk: str = "q.transcription.chunk"
+    queue_name_adapter_bale_orchestrate: str = "q.adapter.bale.orchestrate"
+    queue_name_adapter_bale_delivery: str = "q.adapter.bale.delivery"
     queue_broker_qos: int = 100
 
     worker_processes: int = 4
@@ -78,6 +80,18 @@ class Settings(BaseSettings):
     redis_port: int = 6379
     redis_db: int = 0
     redis_password: str = ""
+
+    bale_bot_token: str = ""
+    bale_api_base_url: str = "https://tapi.bale.ai"
+    bale_api_file_base_url: str | None = None
+    bale_backend_api_base_url: str = "http://127.0.0.1:8000"
+    bale_backend_api_timeout_sec: float = 30.0
+    bale_ingress_poll_timeout_sec: int = 30
+    bale_ingress_update_batch_limit: int = 100
+    bale_orchestrate_poll_interval_sec: float = 2.5
+    bale_delivery_retry_max: int = 3
+    bale_delivery_retry_base_delay_sec: float = 0.75
+    bale_delivery_retry_max_delay_sec: float = 5.0
 
     metrics_db_enabled: bool = True
     metrics_flush_interval_sec: int = 10

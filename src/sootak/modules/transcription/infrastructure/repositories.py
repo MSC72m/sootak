@@ -17,6 +17,13 @@ from sootak.modules.transcription.domain.progress import (
     transcription_progress_for_status,
 )
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
+from sootak.modules.transcription.infrastructure.models import (
+    IdempotencyRecordModel,
+    TranscriptionChunkModel,
+    TranscriptionModel,
+    UploadSessionModel,
+    UserModel,
+)
 from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEventStore
 from sootak.modules.transcription.application.contracts import CachePort
 
@@ -94,6 +101,8 @@ class SqlAlchemyTranscriptionRepository:
         row = await self._session.get(TranscriptionModel, transcription_id)
         if row is None:
             return None
+        if row.status == TranscriptionStatus.CANCELED:
+            return _to_entity(row)
 
         row.status = TranscriptionStatus.PROCESSING
         row.progress_percentage = transcription_progress_for_status(TranscriptionStatus.PROCESSING)
@@ -411,6 +420,9 @@ class SqlAlchemyTranscriptionRepository:
         if transcription is None:
             await self._session.commit()
             return
+        if transcription.status == TranscriptionStatus.CANCELED:
+            await self._session.rollback()
+            return
 
         transcription.chunk_done = (transcription.chunk_done or 0) + 1
         await self._session.flush()
@@ -472,6 +484,9 @@ class SqlAlchemyTranscriptionRepository:
 
         transcription = await self._session.get(TranscriptionModel, transcription_id)
         if transcription is not None:
+            if transcription.status == TranscriptionStatus.CANCELED:
+                await self._session.rollback()
+                return
             if is_new_failure and (transcription.chunk_failed or 0) >= 0:
                 if transcription.chunk_done + transcription.chunk_failed < transcription.chunk_total:
                     transcription.chunk_failed = (transcription.chunk_failed or 0) + 1
@@ -485,6 +500,48 @@ class SqlAlchemyTranscriptionRepository:
                 transcription.completed_at = utcnow()
 
         await self._session.commit()
+
+    async def is_canceled(self, *, transcription_id: str) -> bool:
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is None:
+            return False
+        return transcription.status == TranscriptionStatus.CANCELED
+
+    async def cancel_transcription(
+        self,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        source: str,
+        reason: str,
+    ) -> Transcription | None:
+        row = await self._session.get(TranscriptionModel, transcription_id)
+        if row is None:
+            return None
+
+        if row.status in {TranscriptionStatus.COMPLETED, TranscriptionStatus.FAILED}:
+            return _to_entity(row)
+
+        if row.status == TranscriptionStatus.CANCELED:
+            return _to_entity(row)
+
+        row.status = TranscriptionStatus.CANCELED
+        row.progress_percentage = 100
+        row.canceled_at = utcnow()
+        row.completed_at = None
+
+        self._event_store.add_domain_event(
+            event=TranscriptionEvent.job_canceled(
+                transcription_id=transcription_id,
+                trace_id=trace_id,
+                source=source,
+                reason=reason,
+            )
+        )
+
+        await self._session.commit()
+        await self._session.refresh(row)
+        return _to_entity(row)
 
 
 def _to_entity(row: TranscriptionModel) -> Transcription:
@@ -504,5 +561,6 @@ def _to_entity(row: TranscriptionModel) -> Transcription:
         raw_complete_text=row.raw_complete_text,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        canceled_at=row.canceled_at,
         completed_at=row.completed_at,
     )

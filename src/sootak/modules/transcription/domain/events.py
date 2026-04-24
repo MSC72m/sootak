@@ -12,6 +12,7 @@ class TranscriptionEventType(StrEnum):
     JOB_PROCESSING_STARTED_V1 = "job.processing.started.v1"
     CHUNK_TRANSCRIPTION_RECEIVED_V1 = "chunk.transcription.received.v1"
     CHUNK_TRANSCRIPTION_FAILED_V1 = "chunk.transcription.failed.v1"
+    JOB_CANCELED_V1 = "job.canceled.v1"
 
 
 @dataclass(slots=True, frozen=True)
@@ -120,6 +121,25 @@ class TranscriptionEvent:
                 "chunk_index": chunk_index,
                 "chunk_object_key": chunk_object_key,
                 "error": error,
+            },
+        )
+
+    @classmethod
+    def job_canceled(
+        cls,
+        *,
+        transcription_id: str,
+        trace_id: str,
+        source: str,
+        reason: str,
+    ) -> "TranscriptionEvent":
+        return cls(
+            transcription_id=transcription_id,
+            trace_id=trace_id,
+            event_type=TranscriptionEventType.JOB_CANCELED_V1,
+            payload={
+                "source": source,
+                "reason": reason,
             },
         )
 

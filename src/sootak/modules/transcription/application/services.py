@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sootak.app.api.schemas import (
+    CancelTranscriptionResponse,
     CreateTranscriptionRequest,
     CreateTranscriptionResponse,
     GetTranscriptionResponse,
@@ -110,6 +111,13 @@ class TranscriptionService:
             language_hint=language_hint,
             trace_id=trace_id,
         )
+        if session_source_channel == SourceChannel.BALE:
+            await self._queue_publisher.publish_adapter_bale_orchestrate(
+                transcription_id=entity.id,
+                chat_id=upload_context.user_id,
+                trace_id=trace_id,
+                force=True,
+            )
 
         return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
@@ -186,6 +194,40 @@ class TranscriptionService:
             output_type="raw_complete",
             text=entity.raw_complete_text,
             completed_at=completed_at,
+        )
+
+    async def cancel_transcription(
+        self,
+        *,
+        transcription_id: str,
+        source: str = "api",
+        reason: str = "user_requested",
+    ) -> CancelTranscriptionResponse:
+        trace_id = new_id("trc")
+        entity = await self._repository.cancel_transcription(
+            transcription_id=transcription_id,
+            trace_id=trace_id,
+            source=source,
+            reason=reason,
+        )
+        if entity is None:
+            raise NotFoundError("transcription not found")
+        if entity.status in {TranscriptionStatus.COMPLETED, TranscriptionStatus.FAILED}:
+            raise ConflictError("transcription cannot be canceled in current state")
+        if entity.status != TranscriptionStatus.CANCELED:
+            raise ConflictError("transcription cannot be canceled in current state")
+        canceled_at = entity.canceled_at or entity.updated_at
+        if entity.source_channel == SourceChannel.BALE:
+            await self._queue_publisher.publish_adapter_bale_orchestrate(
+                transcription_id=entity.id,
+                chat_id=entity.user_id,
+                trace_id=trace_id,
+                force=True,
+            )
+        return CancelTranscriptionResponse(
+            transcription_id=entity.id,
+            status=TranscriptionStatus.CANCELED,
+            canceled_at=canceled_at,
         )
 
     async def _get_uploaded_session(self, *, upload_id: str) -> "UploadedSessionContext":

@@ -1,0 +1,178 @@
+from abc import ABC, abstractmethod
+
+from sootak.modules.clients.base.contracts import AdapterStateStorePort
+from sootak.platform.redis.client import RedisClient
+
+
+class BaseAdapterStateStore(AdapterStateStorePort, ABC):
+    def __init__(self, *, namespace: str = "adapter_state", ttl_sec: int = 86400) -> None:
+        self._namespace = namespace
+        self._ttl_sec = ttl_sec
+
+    def _build_key(self, *, platform: str, chat_id: str, transcription_id: str, field: str) -> str:
+        return f"{self._namespace}:{platform}:{chat_id}:{transcription_id}:{field}"
+
+    @abstractmethod
+    async def _get_value(self, *, key: str) -> str | None: ...
+
+    @abstractmethod
+    async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None: ...
+
+    async def get_status_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
+        return await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="status_message_id",
+            )
+        )
+
+    async def set_status_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        message_id: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="status_message_id",
+            ),
+            value=message_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_last_render_hash(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
+        return await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_render_hash",
+            )
+        )
+
+    async def set_last_render_hash(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        render_hash: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_render_hash",
+            ),
+            value=render_hash,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_last_edit_ts(self, *, platform: str, chat_id: str, transcription_id: str) -> float | None:
+        raw_value = await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_edit_ts",
+            )
+        )
+        if raw_value is None:
+            return None
+        try:
+            return float(raw_value)
+        except ValueError:
+            return None
+
+    async def set_last_edit_ts(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        timestamp_sec: float,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="last_edit_ts",
+            ),
+            value=str(timestamp_sec),
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_active_transcription_id(self, *, platform: str, chat_id: str) -> str | None:
+        return await self._get_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:active_transcription_id"
+        )
+
+    async def set_active_transcription_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> None:
+        await self._set_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:active_transcription_id",
+            value=transcription_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def clear_active_transcription_id(self, *, platform: str, chat_id: str) -> None:
+        await self._set_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:active_transcription_id",
+            value="",
+            ttl_sec=1,
+        )
+
+    async def get_transcription_chat_id(self, *, platform: str, transcription_id: str) -> str | None:
+        return await self._get_value(
+            key=f"{self._namespace}:{platform}:{transcription_id}:chat_id"
+        )
+
+    async def set_transcription_chat_id(
+        self,
+        *,
+        platform: str,
+        transcription_id: str,
+        chat_id: str,
+    ) -> None:
+        await self._set_value(
+            key=f"{self._namespace}:{platform}:{transcription_id}:chat_id",
+            value=chat_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+
+class RedisAdapterStateStore(BaseAdapterStateStore):
+    def __init__(
+        self,
+        *,
+        redis_client: RedisClient | None = None,
+        namespace: str = "adapter_state",
+        ttl_sec: int = 86400,
+        require_enabled: bool = True,
+    ) -> None:
+        super().__init__(namespace=namespace, ttl_sec=ttl_sec)
+        self._redis = redis_client or RedisClient()
+        if require_enabled and not self._redis.enabled:
+            raise RuntimeError("redis must be enabled for adapter state store")
+
+    async def _get_value(self, *, key: str) -> str | None:
+        return await self._redis.get(key=key)
+
+    async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None:
+        persisted = await self._redis.set(key=key, value=value, ex=max(1, ttl_sec))
+        if persisted is None:
+            raise RuntimeError("failed to persist adapter state in redis")

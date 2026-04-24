@@ -41,6 +41,7 @@ async def initiate_upload(
             language_hint=body.language_hint,
             single_speaker_mode=body.single_speaker_mode,
             idempotency_key=idempotency_key,
+            user_id=body.user_id,
         )
     )
     return InitiateUploadResponse(**asdict(result))

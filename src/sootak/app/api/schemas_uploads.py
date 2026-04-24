@@ -13,6 +13,7 @@ class InitiateUploadRequest(BaseModel):
     size_bytes: int = Field(gt=0)
     language_hint: str | None = Field(default=None, max_length=16)
     single_speaker_mode: bool = False
+    user_id: str | None = Field(default=None, min_length=3, max_length=64)
 
 
 class InitiateUploadResponse(BaseModel):

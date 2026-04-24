@@ -21,4 +21,5 @@ class Transcription:
     raw_complete_text: str | None
     created_at: datetime
     updated_at: datetime
+    canceled_at: datetime | None
     completed_at: datetime | None

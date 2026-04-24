@@ -70,7 +70,9 @@ class UploadService:
             raise ValidationError("filename is required")
 
         upload_id = new_id("upl")
-        user_id = new_id("usr")
+        user_id = data.user_id or new_id("usr")
+        if not user_id.strip():
+            user_id = new_id("usr")
 
         if data.idempotency_key:
             existing_upload_id = await self._repository.find_upload_session_by_idempotency_key(
@@ -199,6 +201,7 @@ class UploadService:
             for part_number, url in zip(unique_part_numbers, signed_urls, strict=True)
         ]
 
+        upload_status = session.status
         if upload_status == UploadStatus.INITIATED:
             await self._repository.set_upload_progress(
                 upload_id=upload_id,

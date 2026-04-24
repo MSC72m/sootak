@@ -1,14 +1,187 @@
 repos:
+  # ============================================================================
+  # RUFF: Ultra-fast Python linter with comprehensive code smell detection
+  # ============================================================================
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.1
     hooks:
+      # Fix automatic issues (unused imports, formatting, etc.)
       - id: ruff-check
         args: [--fix]
-      - id: ruff-format
+        stages: [commit]
+        description: "Ruff: Check and fix linting issues"
 
+      # Format code for consistency
+      - id: ruff-format
+        stages: [commit]
+        description: "Ruff: Format code"
+
+  # ============================================================================
+  # TYPE CHECKING: MyPy for static type analysis
+  # ============================================================================
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.14.1
+    hooks:
+      - id: mypy
+        additional_dependencies:
+          - types-aiofiles
+          - types-redis
+          - types-PyYAML
+          - sqlalchemy[mypy]
+          - pydantic
+          - pydantic-settings
+        args: [--warn-unused-ignores, --no-implicit-optional, --strict]
+        stages: [commit]
+        description: "MyPy: Static type checking"
+
+  # ============================================================================
+  # SECURITY: Bandit for security vulnerability detection
+  # ============================================================================
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.8.1
+    hooks:
+      - id: bandit
+        args: [-ll, -r, src, tests]
+        stages: [commit]
+        description: "Bandit: Security vulnerability scanning"
+
+  # ============================================================================
+  # CODE SMELL & COMPLEXITY: Pylint for advanced analysis
+  # ============================================================================
+  - repo: https://github.com/PyCQA/pylint
+    rev: v3.0.3
+    hooks:
+      - id: pylint
+        args:
+          - --max-locals=10
+          - --max-branches=10
+          - --max-attributes=8
+          - --disable=fixme
+          - --fail-under=8.0
+        additional_dependencies:
+          - fastapi
+          - sqlalchemy
+          - pydantic
+          - aio-pika
+          - asyncpg
+        stages: [commit]
+        description: "Pylint: Code quality and smell detection"
+
+  # ============================================================================
+  # DEAD CODE: Vulture for finding unused variables and functions
+  # ============================================================================
+  - repo: https://github.com/jendrikseipp/vulture
+    rev: v2.11
+    hooks:
+      - id: vulture
+        args: [src, tests, --min-confidence=80]
+        stages: [commit]
+        description: "Vulture: Dead code detection"
+
+  # ============================================================================
+  # DOCSTRING VALIDATION: Pydocstyle with strict conventions
+  # ============================================================================
+  - repo: https://github.com/PyCQA/pydocstyle
+    rev: 6.3.0
+    hooks:
+      - id: pydocstyle
+        args: [--convention=google, "--add-ignore=D100,D104"]
+        stages: [commit]
+        description: "PyDocStyle: Docstring convention checking"
+
+  # ============================================================================
+  # COMPLEXITY ANALYSIS: Radon for code metrics
+  # ============================================================================
+  - repo: https://github.com/fredrikaverpil/radon-pre-commit-hook
+    rev: v0.1.6
+    hooks:
+      - id: radon-cc
+        args: [-s, -nb, --total-average, src]
+        stages: [commit]
+        description: "Radon: Cyclomatic complexity analysis"
+
+      - id: radon-mi
+        args: [-s, --total, src]
+        stages: [commit]
+        description: "Radon: Maintainability index analysis"
+
+  # ============================================================================
+  # UNUSED CODE: Autoflake for removing unused imports and variables
+  # ============================================================================
+  - repo: https://github.com/asottile/autoflake
+    rev: v2.3.1
+    hooks:
+      - id: autoflake
+        args:
+          - --in-place
+          - --remove-all-unused-imports
+          - --remove-unused-variables
+          - --expand-star-imports
+        stages: [commit]
+        description: "AutoFlake: Remove unused imports and variables"
+
+  # ============================================================================
+  # BASIC CHECKS: Pre-commit hooks for file integrity
+  # ============================================================================
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
+      # Detect merge conflicts
       - id: check-merge-conflict
+        stages: [commit]
+        description: "Check: Merge conflict markers"
+
+      # Ensure files end with newline
       - id: end-of-file-fixer
+        stages: [commit]
+        description: "Fix: Missing newline at EOF"
+
+      # Remove trailing whitespace
       - id: trailing-whitespace
+        stages: [commit]
+        description: "Fix: Trailing whitespace"
+
+      # Validate YAML files
+      - id: check-yaml
+        stages: [commit]
+        description: "Check: YAML syntax"
+
+      # Validate JSON files
+      - id: check-json
+        stages: [commit]
+        description: "Check: JSON syntax"
+
+      # Validate TOML files
+      - id: check-toml
+        stages: [commit]
+        description: "Check: TOML syntax"
+
+      # Detect private keys
+      - id: detect-private-key
+        stages: [commit]
+        description: "Check: Private key detection"
+
+      # Fix line endings
+      - id: mixed-line-ending
+        args: [--fix=lf]
+        stages: [commit]
+        description: "Fix: Mixed line endings"
+
+      # Debugger imports
+      - id: debug-statements
+        stages: [commit]
+        description: "Check: Debugger statements"
+
+  # ============================================================================
+  # DOCSTRING EXAMPLES: Blacken-docs for code in docstrings
+  # ============================================================================
+  - repo: https://github.com/asottile/blacken-docs
+    rev: 1.16.0
+    hooks:
+      - id: blacken-docs
+        args: [--line-length=100]
+        stages: [commit]
+        description: "Blacken: Format code in docstrings"
+
+default_language_version:
+  python: python3.13

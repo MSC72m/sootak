@@ -24,6 +24,8 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `RABBITMQ_URL` (default `amqp://admin:admin@localhost:5672/`)
 - `QUEUE_NAME_PREPARE` (default `q.transcription.prepare`)
 - `QUEUE_NAME_CHUNK` (default `q.transcription.chunk`)
+- `QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE` (default `q.adapter.bale.orchestrate`)
+- `QUEUE_NAME_ADAPTER_BALE_DELIVERY` (default `q.adapter.bale.delivery`)
 - `QUEUE_BROKER_QOS` (default `100`)
 - `WORKER_PROCESSES`, `WORKER_MAX_ASYNC_TASKS`, `WORKER_MAX_PREFETCH`, `WORKER_PREPARE_IO_FANOUT`
 - `S3_BUCKET_NAME` (default `voice-messages`)
@@ -45,6 +47,14 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `ASR_GLOBAL_RATE_LIMIT_ENABLED` (default `true`)
 - `REDIS_ENABLED` (default `false`)
 - `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, `REDIS_PASSWORD`
+- `BALE_BOT_TOKEN`
+- `BALE_API_BASE_URL` (default `https://tapi.bale.ai`)
+- `BALE_API_FILE_BASE_URL` (default `https://tapi.bale.ai`)
+- `BALE_BACKEND_API_BASE_URL` (default `http://127.0.0.1:8000`)
+- `BALE_BACKEND_API_TIMEOUT_SEC` (default `30`)
+- `BALE_INGRESS_POLL_TIMEOUT_SEC` (default `30`)
+- `BALE_INGRESS_UPDATE_BATCH_LIMIT` (default `100`)
+- `BALE_ORCHESTRATE_POLL_INTERVAL_SEC` (default `2.5`)
 - `METRICS_DB_ENABLED` (default `true`)
 - `METRICS_FLUSH_INTERVAL_SEC` (default `10`, recommended `5-10`)
 - `METRICS_QUEUE_MAXSIZE` (default `10000`)
@@ -66,6 +76,12 @@ DOCKER_BUILDKIT=1 docker build \
   -t sootak:latest .
 
 DOCKER_BUILDKIT=1 docker run -d
+```
+
+Run Bale ingress locally:
+
+```bash
+uv run python -m sootak.modules.clients.bale.ingress
 ```
 
 ### API

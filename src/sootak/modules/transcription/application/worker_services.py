@@ -1,6 +1,6 @@
 import logging
 import time
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from sootak.common.async_runtime import gather_with_fanout_limit
 from sootak.common.async_runtime import BaseLimiter
@@ -14,6 +14,7 @@ from sootak.modules.transcription.application.contracts import (
     WorkerStoragePort,
     WorkerTranscriptionRepository,
 )
+from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.modules.transcription.domain.events import TranscriptionEvent
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput
 from sootak.platform.asr.contracts import AsrAdapter
@@ -90,6 +91,9 @@ class PrepareTranscriptionWorkerService:
 
     async def handle(self, envelope: MessageEnvelope, payload: PreparePayload) -> None:
         async def core_work() -> tuple[str, dict[str, Any]]:
+            if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                return payload.transcription_id, {"chunk_count": 0.0, "canceled": 1.0}
+
             raw_path = await self._storage.download_to_tempfile(key=payload.audio_object_key)
             chunk_config = ChunkConfig(
                 min_sec=payload.chunk_config["min_sec"],
@@ -163,6 +167,9 @@ class PrepareTranscriptionWorkerService:
 
             await self._repository.create_chunks(transcription_id=payload.transcription_id, chunks=chunks)
 
+            if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                return payload.transcription_id, {"chunk_count": float(len(chunks)), "canceled": 1.0}
+
             processing_event = TranscriptionEvent.job_processing_started(
                 transcription_id=payload.transcription_id,
                 trace_id=envelope.trace_id,
@@ -228,15 +235,20 @@ class TranscribeChunkWorkerService:
         repository: WorkerTranscriptionRepository,
         storage: WorkerStoragePort,
         asr_adapter: AsrAdapter,
+        publisher: QueuePublisherPort | None = None,
         asr_call_limiter: BaseLimiter | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._asr_adapter = asr_adapter
+        self._publisher = publisher
         self._asr_call_limiter = asr_call_limiter
 
     async def handle(self, envelope: MessageEnvelope, payload: ChunkPayload) -> None:
         async def core_work() -> tuple[str, dict[str, Any]]:
+            if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
+
             chunk_local_path = await self._storage.download_to_tempfile(key=payload.chunk_object_key)
             if self._asr_call_limiter is None:
                 transcript_raw = await self._asr_adapter.transcribe_file(
@@ -254,6 +266,8 @@ class TranscribeChunkWorkerService:
                 chunk_id=payload.chunk_id,
                 transcript_raw=transcript_raw,
             )
+            if await self._repository.is_canceled(transcription_id=payload.transcription_id):
+                return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
             await self._repository.append_event(
                 event=TranscriptionEvent.chunk_transcription_received(
                     transcription_id=payload.transcription_id,
@@ -266,6 +280,18 @@ class TranscribeChunkWorkerService:
                     transcript_raw=transcript_raw,
                 ),
             )
+            entity = await self._repository.get_by_id(payload.transcription_id)
+            if (
+                entity is not None
+                and entity.source_channel == SourceChannel.BALE
+                and self._publisher is not None
+            ):
+                await self._publisher.publish_adapter_bale_orchestrate(
+                    transcription_id=payload.transcription_id,
+                    chat_id=entity.user_id,
+                    trace_id=envelope.trace_id,
+                    force=False,
+                )
             return payload.chunk_id, {"transcript_chars": float(len(transcript_raw))}
 
         async def error_handler(exc: Exception) -> None:

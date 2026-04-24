@@ -1,9 +1,16 @@
+from sootak.modules.clients.base.contracts import RequestStage
 from taskiq.kicker import AsyncKicker
 
 from sootak.common.config import get_settings
 from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.platform.queue.broker import broker
-from sootak.platform.queue.contracts import MessageType, build_chunk_message, build_prepare_message
+from sootak.platform.queue.contracts import (
+    MessageType,
+    build_adapter_bale_delivery_message,
+    build_adapter_bale_orchestrate_message,
+    build_chunk_message,
+    build_prepare_message,
+)
 from sootak.platform.storage.chunk_config import default_chunk_config
 
 
@@ -63,5 +70,61 @@ class QueuePublisher:
             task_name=MessageType.TRANSCRIPTION_CHUNK_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_chunk},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_adapter_bale_orchestrate(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None:
+        message = build_adapter_bale_orchestrate_message(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+            trace_id=trace_id,
+            force=force,
+        )
+        kicker = AsyncKicker(
+            task_name=MessageType.ADAPTER_BALE_ORCHESTRATE_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_adapter_bale_orchestrate},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_adapter_bale_delivery(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        stage: RequestStage,
+        progress_percentage: int,
+        chunk_total: int,
+        chunk_done: int,
+        chunk_failed: int,
+        partial_preview: str | None,
+        updated_at_iso: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None:
+        message = build_adapter_bale_delivery_message(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+            stage=stage,
+            progress_percentage=progress_percentage,
+            chunk_total=chunk_total,
+            chunk_done=chunk_done,
+            chunk_failed=chunk_failed,
+            partial_preview=partial_preview,
+            updated_at_iso=updated_at_iso,
+            trace_id=trace_id,
+            force=force,
+        )
+        kicker = AsyncKicker(
+            task_name=MessageType.ADAPTER_BALE_DELIVERY_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_adapter_bale_delivery},
         )
         await kicker.kiq(message.model_dump(mode="json"))
