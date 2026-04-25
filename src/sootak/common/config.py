@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     bale_delivery_retry_max_delay_sec: float = 5.0
     bale_delivery_flush_interval_sec: float = 0.9
     bale_miniapp_url: str = ""
+    bale_media_download_timeout_sec: float = 300.0
+    bale_media_download_retries: int = 4
 
     metrics_db_enabled: bool = True
     metrics_flush_interval_sec: int = 10

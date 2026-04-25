@@ -4,7 +4,7 @@ import hashlib
 import io
 import logging
 import time
-from typing import cast
+from typing import ClassVar, cast
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -92,9 +92,9 @@ class BaleOrchestrateWorkerService:
 
 
 class BaleDeliveryWorkerService:
-    _flush_locks: dict[str, asyncio.Lock] = {}
+    _flush_locks: ClassVar[dict[str, asyncio.Lock]] = {}
     _flush_guard = asyncio.Lock()
-    _last_flush_ts: dict[str, float] = {}
+    _last_flush_ts: ClassVar[dict[str, float]] = {}
 
     def __init__(self, *, adapter: BaleAdapterService | None = None) -> None:
         self._adapter = adapter or BaleAdapterService()
@@ -144,7 +144,7 @@ class BaleDeliveryWorkerService:
                     chat_id=chat_id,
                     transcription_id=transcription_id,
                 )
-                return cast(str, existing or "")
+                return cast("str", existing or "")
         if state_store is not None:
             await state_store.set_transcription_chat_id(
                 platform="bale",
@@ -200,7 +200,7 @@ class BaleDeliveryWorkerService:
                 stage=stage,
                 state_store=state_store,
             )
-        return cast(str, message_id)
+        return cast("str", message_id)
 
     @staticmethod
     def _display_progress(
@@ -428,7 +428,7 @@ class BaleCommandService:
 
     async def _resolve_active_transcription_id(self, *, chat_id: str) -> str | None:
         active_transcription_id = cast(
-            str | None,
+            "str | None",
             await self._adapter.state_store.get_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
@@ -438,7 +438,7 @@ class BaleCommandService:
             return active_transcription_id
 
         recent_last = cast(
-            str | None,
+            "str | None",
             await self._adapter.state_store.get_recent_last_transcription_id(
             platform="bale",
             chat_id=chat_id,
@@ -454,7 +454,7 @@ class BaleCommandService:
                 chat_id=chat_id,
             )
             if recovered:
-                resolved = cast(str, recovered)
+                resolved = cast("str", recovered)
                 await state_store.set_active_transcription_id(
                     platform="bale",
                     chat_id=chat_id,
@@ -467,7 +467,7 @@ class BaleCommandService:
     async def _recent_transcription_ids(self, *, chat_id: str, limit: int = 5) -> list[str]:
         ids: list[str] = []
         active = cast(
-            str | None,
+            "str | None",
             await self._adapter.state_store.get_active_transcription_id(platform="bale", chat_id=chat_id),
         )
         if active and not _is_pending_transcription_id(active):
@@ -768,18 +768,21 @@ class BaleCommandService:
         filename: str,
         file_size_bytes: int,
     ) -> str:
-        del file_size_bytes
         delivery = self._adapter.delivery
         if not isinstance(delivery, BaleDelivery):
             raise RuntimeError("bale delivery implementation does not expose bot transport")
         bot = delivery.bot
-        audio_bytes = await self._download_file_bytes(bot=bot, file_id=file_id)
+        audio_bytes = await self._download_file_bytes(
+            bot=bot,
+            file_id=file_id,
+            file_size_bytes=file_size_bytes,
+        )
         pending_id = await self._adapter.state_store.get_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
         )
         transcription_id = cast(
-            str,
+            "str",
             await self._ingest_service.create_transcription_from_audio_bytes(
             chat_id=chat_id,
             filename=filename,
@@ -828,23 +831,54 @@ class BaleCommandService:
         view = await self._adapter.backend_api.get_transcription_status(transcription_id=transcription_id)
         await self._adapter.upsert_status_card(chat_id=chat_id, view=view, force=force)
 
-    async def _download_file_bytes(self, *, bot: Bot, file_id: str) -> bytes:
-        attempts = 3
+    async def _download_file_bytes(
+        self,
+        *,
+        bot: Bot,
+        file_id: str,
+        file_size_bytes: int,
+    ) -> bytes:
+        settings = get_settings()
+        attempts = max(1, settings.bale_media_download_retries)
         delay_sec = 0.6
+        timeout_sec = self._download_timeout_sec(file_size_bytes=file_size_bytes)
         last_exc: Exception | None = None
         for attempt in range(1, attempts + 1):
             buffer = io.BytesIO()
             try:
                 try:
-                    await bot.download(file_id, destination=buffer)
+                    await bot.download(
+                        file_id,
+                        destination=buffer,
+                        timeout=timeout_sec,
+                    )
                 except TelegramBadRequest:
                     file = await bot.get_file(file_id)
                     if not file.file_path:
-                        raise RuntimeError("bale get_file returned empty file_path")
-                    await bot.download(file.file_path, destination=buffer)
+                        raise RuntimeError("bale get_file returned empty file_path") from None
+                    await bot.download(
+                        file.file_path,
+                        destination=buffer,
+                        timeout=timeout_sec,
+                    )
                 return buffer.getvalue()
             except (TelegramNetworkError, OSError, TimeoutError) as exc:
                 last_exc = exc
+                logger.warning(
+                    "bale media download retry",
+                    extra={
+                        "trace_id": "n/a",
+                        "chat_id": "n/a",
+                        "transcription_id": "n/a",
+                        "message_id": "n/a",
+                        "file_id": file_id,
+                        "file_size_bytes": file_size_bytes,
+                        "attempt": attempt,
+                        "attempts": attempts,
+                        "timeout_sec": timeout_sec,
+                        "error_type": type(exc).__name__,
+                    },
+                )
                 if attempt < attempts:
                     await asyncio.sleep(delay_sec)
                     delay_sec = min(2.0, delay_sec * 2)
@@ -853,6 +887,17 @@ class BaleCommandService:
         if last_exc is not None:
             raise last_exc
         raise RuntimeError("failed to download file from bale")
+
+    @staticmethod
+    def _download_timeout_sec(*, file_size_bytes: int) -> float:
+        settings = get_settings()
+        baseline = max(30.0, settings.bale_media_download_timeout_sec)
+        if file_size_bytes <= 0:
+            return baseline
+        # Keep headroom for slower links without waiting forever.
+        size_mb = file_size_bytes / (1024 * 1024)
+        adaptive = 45.0 + (size_mb * 8.0)
+        return min(600.0, max(baseline, adaptive))
 
 class BaleMediaIngestWorkerService:
     def __init__(
@@ -888,31 +933,75 @@ class BaleMediaIngestWorkerService:
                     "transcription_id": "n/a",
                     "message_id": "n/a",
                     "file_id": file_id,
+                    "filename": filename,
+                    "file_size_bytes": file_size_bytes,
+                    "error_type": type(exc).__name__,
                 },
             )
             active = await self._adapter.state_store.get_active_transcription_id(
                 platform="bale",
                 chat_id=chat_id,
             )
+            notified_via_status_card = False
             if _is_pending_transcription_id(active):
+                failed_view = RequestStatusView(
+                    transcription_id=active,
+                    stage=RequestStage.FAILED,
+                    progress_percentage=100,
+                    chunk_total=0,
+                    chunk_done=0,
+                    chunk_failed=1,
+                    partial_preview=None,
+                    updated_at_iso=datetime.now(tz=UTC).isoformat(),
+                )
+                await self._adapter.upsert_status_card(
+                    chat_id=chat_id,
+                    view=failed_view,
+                    force=True,
+                )
+                stream_message_id = await self._adapter.state_store.get_stream_message_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=active,
+                )
+                if stream_message_id:
+                    try:
+                        await self._adapter.delivery.edit_message(
+                            chat_id=chat_id,
+                            message_id=stream_message_id,
+                            text="بارگذاری فایل ناموفق شد. لطفا دوباره تلاش کنید.",
+                            markup=None,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "failed to edit pending stream message on ingest failure",
+                            extra={
+                                "trace_id": "n/a",
+                                "chat_id": chat_id,
+                                "transcription_id": active,
+                                "message_id": stream_message_id,
+                            },
+                        )
                 await self._adapter.state_store.clear_active_transcription_id(
                     platform="bale",
                     chat_id=chat_id,
                 )
-            try:
-                await self._adapter.delivery.send_message(
-                    chat_id=chat_id,
-                    text="پردازش فایل شروع نشد. لطفا دوباره تلاش کنید.",
-                    markup=None,
-                )
-            except Exception:
-                logger.exception(
-                    "failed to notify chat about media ingest failure",
-                    extra={
-                        "trace_id": "n/a",
-                        "chat_id": chat_id,
-                        "transcription_id": "n/a",
-                        "message_id": "n/a",
-                    },
-                )
+                notified_via_status_card = True
+            if not notified_via_status_card:
+                try:
+                    await self._adapter.delivery.send_message(
+                        chat_id=chat_id,
+                        text="پردازش فایل شروع نشد. لطفا دوباره تلاش کنید.",
+                        markup=None,
+                    )
+                except Exception:
+                    logger.exception(
+                        "failed to notify chat about media ingest failure",
+                        extra={
+                            "trace_id": "n/a",
+                            "chat_id": chat_id,
+                            "transcription_id": "n/a",
+                            "message_id": "n/a",
+                        },
+                    )
             raise RuntimeError("bale media ingest failed") from exc
