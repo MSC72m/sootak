@@ -354,6 +354,26 @@ class SqlAlchemyTranscriptionRepository:
             await self._session.rollback()
             return False
 
+    async def reclaim_stale_internal_message(
+        self,
+        *,
+        idempotency_key: str,
+        older_than_seconds: float,
+    ) -> bool:
+        cutoff = datetime.now(tz=UTC) - timedelta(seconds=max(1.0, older_than_seconds))
+        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
+            IdempotencyRecordModel.scope == "internal_message",
+            IdempotencyRecordModel.scope_key == idempotency_key,
+            IdempotencyRecordModel.result_ref.is_(None),
+            IdempotencyRecordModel.created_at <= cutoff,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return False
+        await self._session.delete(row)
+        await self._session.commit()
+        return True
+
     async def complete_internal_message(self, *, idempotency_key: str, result_ref: str) -> None:
         stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
             IdempotencyRecordModel.scope == "internal_message",

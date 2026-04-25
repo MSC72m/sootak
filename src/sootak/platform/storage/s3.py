@@ -1,17 +1,16 @@
-import json
+import asyncio
 from datetime import UTC, datetime
-from typing import Any
+import json
 
 import aioboto3
 import aiofiles
 from aiopathlib import AsyncPath
 from botocore.config import Config
-from botocore.exceptions import ClientError
-from botocore.exceptions import BotoCoreError
-from sootak.modules.transcription.application.upload_contracts import UploadPartETag
+from botocore.exceptions import BotoCoreError, ClientError
+
 from sootak.common.config import get_settings
-from sootak.common.errors import InternalError
-from sootak.common.errors import ValidationError
+from sootak.common.errors import InternalError, ValidationError
+from sootak.modules.transcription.application.upload_contracts import UploadPartETag
 
 
 class S3Storage:
@@ -190,6 +189,42 @@ class S3Storage:
                 Metadata=metadata,
             )
         return key
+
+    async def upload_files(
+        self,
+        *,
+        items: list[tuple[str, str, dict[str, str]]],
+        max_concurrency: int,
+    ) -> list[str]:
+        pending = list(items)
+        if not pending:
+            return []
+
+        semaphore = asyncio.Semaphore(max(1, max_concurrency))
+
+        async with self._session.client(
+            "s3",
+            endpoint_url=self._settings.s3_endpoint_url,
+            region_name=self._settings.s3_region,
+            aws_access_key_id=self._settings.s3_access_key_id,
+            aws_secret_access_key=self._settings.s3_secret_access_key,
+            config=self._client_config,
+        ) as client:
+            async def _upload_one(item: tuple[str, str, dict[str, str]]) -> str:
+                key, path, metadata = item
+                async with semaphore:
+                    async with aiofiles.open(path, "rb") as file_obj:
+                        data = await file_obj.read()
+                    await client.put_object(
+                        Bucket=self._settings.s3_bucket_name,
+                        Key=key,
+                        Body=data,
+                        Metadata=metadata,
+                    )
+                    return key
+
+            tasks = [asyncio.create_task(_upload_one(item)) for item in pending]
+            return await asyncio.gather(*tasks)
 
     async def upload_json(self, *, key: str, payload: dict[str, object], metadata: dict[str, str]) -> str:
         data = json.dumps(payload, ensure_ascii=True).encode("utf-8")

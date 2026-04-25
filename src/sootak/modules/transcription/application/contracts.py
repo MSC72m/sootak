@@ -197,6 +197,13 @@ class WorkerStoragePort(Protocol):
 
     async def upload_file(self, *, key: str, path: str, metadata: dict[str, str]) -> str: ...
 
+    async def upload_files(
+        self,
+        *,
+        items: list[tuple[str, str, dict[str, str]]],
+        max_concurrency: int,
+    ) -> list[str]: ...
+
 
 class AudioChunkingPort(Protocol):
     async def plan_and_export(
@@ -209,6 +216,13 @@ class AudioChunkingPort(Protocol):
 
 class WorkerTranscriptionRepository(Protocol):
     async def claim_internal_message(self, *, idempotency_key: str) -> bool: ...
+
+    async def reclaim_stale_internal_message(
+        self,
+        *,
+        idempotency_key: str,
+        older_than_seconds: float,
+    ) -> bool: ...
 
     async def find_internal_message_result(self, *, idempotency_key: str) -> str | None: ...
 

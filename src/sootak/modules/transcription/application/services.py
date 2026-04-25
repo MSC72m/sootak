@@ -132,9 +132,6 @@ class TranscriptionService:
 
     async def get_status(self, transcription_id: str) -> GetTranscriptionResponse:
         cache_key = f"transcription:status:{transcription_id}"
-        recovered = await self._recover_orphaned_chunks(transcription_id=transcription_id)
-        if recovered > 0 and self._cache:
-            await self._cache.delete(key=cache_key)
         if self._cache:
             cached = await self._cache.get(key=cache_key)
             if cached:
@@ -168,11 +165,6 @@ class TranscriptionService:
         self, *, transcription_id: str, since_revision: int
     ) -> PartialResponse | None:
         cache_key = f"transcription:partial:{transcription_id}:{since_revision}"
-        recovered = await self._recover_orphaned_chunks(
-            transcription_id=transcription_id,
-        )
-        if recovered > 0 and self._cache:
-            await self._cache.delete(key=cache_key)
         if self._cache:
             cached = await self._cache.get(key=cache_key)
             if cached:

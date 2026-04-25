@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from urllib.parse import parse_qs, urlsplit
 
@@ -35,8 +36,8 @@ class BaseAdapterIngestService:
             size_bytes=max(1, len(audio_bytes)),
             user_id=chat_id,
         )
-        upload_id = str(getattr(init, "upload_id"))
-        total_parts = int(getattr(init, "total_parts"))
+        upload_id = str(init.upload_id)
+        total_parts = int(init.total_parts)
         parts = await self._backend_api.sign_upload_parts(
             upload_id=upload_id,
             total_parts=total_parts,
@@ -53,8 +54,8 @@ class BaseAdapterIngestService:
 
         completed_parts: list[dict[str, object]] = []
         for part, payload in zip(parts, payload_parts, strict=True):
-            part_number = int(getattr(part, "part_number"))
-            upload_url = str(getattr(part, "url"))
+            part_number = int(part.part_number)
+            upload_url = str(part.url)
             etag = await self._upload_part(url=upload_url, content=payload)
             completed_parts.append({"part_number": part_number, "etag": etag})
             await self._backend_api.report_upload_progress(
@@ -68,7 +69,7 @@ class BaseAdapterIngestService:
         )
 
         created = await self._backend_api.create_transcription(upload_id=upload_id)
-        transcription_id = str(getattr(created, "transcription_id"))
+        transcription_id = str(created.transcription_id)
 
         await self._state_store.set_active_transcription_id(
             platform=self._platform,
@@ -85,14 +86,34 @@ class BaseAdapterIngestService:
         return transcription_id
 
     async def _upload_part(self, *, url: str, content: bytes) -> str:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.put(url, content=content)
-        response.raise_for_status()
-        etag = response.headers.get("ETag") or response.headers.get("etag")
-        if etag:
-            return str(etag)
-        parsed = parse_qs(urlsplit(url).query)
-        candidate = parsed.get("etag", [])
-        if candidate:
-            return str(candidate[0])
-        return '"etag-fallback"'
+        timeout = httpx.Timeout(
+            connect=max(1.0, float(self._settings.s3_connect_timeout_sec)),
+            read=max(1.0, float(self._settings.s3_read_timeout_sec)),
+            write=max(1.0, float(self._settings.s3_read_timeout_sec)),
+            pool=max(1.0, float(self._settings.s3_connect_timeout_sec)),
+        )
+        delay_sec = 0.5
+        attempts = max(1, int(self._settings.s3_retries_max_attempts))
+        last_error: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    response = await client.put(url, content=content)
+                response.raise_for_status()
+                etag = response.headers.get("ETag") or response.headers.get("etag")
+                if etag:
+                    return str(etag)
+                parsed = parse_qs(urlsplit(url).query)
+                candidate = parsed.get("etag", [])
+                if candidate:
+                    return str(candidate[0])
+                return '"etag-fallback"'
+            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                last_error = exc
+                if attempt >= attempts:
+                    break
+                await asyncio.sleep(delay_sec)
+                delay_sec = min(5.0, delay_sec * 2)
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("upload part failed without a captured exception")

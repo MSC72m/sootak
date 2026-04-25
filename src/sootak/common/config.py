@@ -33,12 +33,14 @@ class Settings(BaseSettings):
     worker_max_async_tasks: int = 25
     worker_max_prefetch: int = 100
     worker_prepare_io_fanout: int = 20
+    worker_prepare_upload_fanout: int = 6
     worker_prepare_export_workers: int = 4
     worker_chunk_order_enforced: bool = False
     worker_chunk_turn_wait_timeout_sec: float = 240.0
     worker_chunk_turn_poll_interval_sec: float = 0.25
     worker_chunk_orphan_recovery_enabled: bool = True
     worker_chunk_orphan_recovery_age_sec: float = 180.0
+    worker_internal_message_recovery_age_sec: float = 180.0
 
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7

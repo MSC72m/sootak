@@ -1,13 +1,14 @@
 import asyncio
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import lru_cache
 import hashlib
 import json
 import logging
 import time
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from functools import lru_cache
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from sootak.common.config import get_settings
 from sootak.modules.transcription.infrastructure.models import OperationalMetricModel
@@ -154,41 +155,43 @@ class DbMetricsStore:
 
         async with SessionFactory() as session:
             for (metric_name, tags_hash), aggregate in aggregates.items():
-                stmt = select(OperationalMetricModel).where(
-                    OperationalMetricModel.metric_name == metric_name,
-                    OperationalMetricModel.bucket_start == bucket_start,
-                    OperationalMetricModel.tags_hash == tags_hash,
+                stmt = insert(OperationalMetricModel).values(
+                    metric_name=metric_name,
+                    bucket_start=bucket_start,
+                    tags_hash=tags_hash,
+                    tags=aggregate.tags,
+                    sample_count=aggregate.sample_count,
+                    sum_value=aggregate.sum_value,
+                    min_value=aggregate.min_value,
+                    max_value=aggregate.max_value,
                 )
-                row = (await session.execute(stmt)).scalar_one_or_none()
-                if row is None:
-                    row = OperationalMetricModel(
-                        metric_name=metric_name,
-                        bucket_start=bucket_start,
-                        tags_hash=tags_hash,
-                        tags=aggregate.tags,
-                        sample_count=aggregate.sample_count,
-                        sum_value=aggregate.sum_value,
-                        min_value=aggregate.min_value,
-                        max_value=aggregate.max_value,
-                    )
-                    session.add(row)
-                    continue
-
-                row.sample_count += aggregate.sample_count
-                row.sum_value += aggregate.sum_value
-                if aggregate.min_value is not None:
-                    row.min_value = (
-                        aggregate.min_value
-                        if row.min_value is None
-                        else min(row.min_value, aggregate.min_value)
-                    )
-                if aggregate.max_value is not None:
-                    row.max_value = (
-                        aggregate.max_value
-                        if row.max_value is None
-                        else max(row.max_value, aggregate.max_value)
-                    )
-                row.tags = aggregate.tags
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=[
+                        OperationalMetricModel.metric_name,
+                        OperationalMetricModel.bucket_start,
+                        OperationalMetricModel.tags_hash,
+                    ],
+                    set_={
+                        "tags": stmt.excluded.tags,
+                        "sample_count": OperationalMetricModel.sample_count + aggregate.sample_count,
+                        "sum_value": OperationalMetricModel.sum_value + aggregate.sum_value,
+                        "min_value": func.least(
+                            func.coalesce(
+                                OperationalMetricModel.min_value,
+                                stmt.excluded.min_value,
+                            ),
+                            stmt.excluded.min_value,
+                        ),
+                        "max_value": func.greatest(
+                            func.coalesce(
+                                OperationalMetricModel.max_value,
+                                stmt.excluded.max_value,
+                            ),
+                            stmt.excluded.max_value,
+                        ),
+                    },
+                )
+                await session.execute(stmt)
 
             await session.commit()
 

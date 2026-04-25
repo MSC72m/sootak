@@ -67,6 +67,7 @@ async def _run_idempotent_worker_job(
     Returns (result_ref, metrics_tags)
     """
     started = time.monotonic()
+    settings = get_settings()
     claimed = await repository.claim_internal_message(idempotency_key=envelope.idempotency_key)
     if not claimed:
         result_ref = await repository.find_internal_message_result(
@@ -74,7 +75,33 @@ async def _run_idempotent_worker_job(
         )
         if result_ref:
             return
-        raise RuntimeError("message is already being processed")
+        reclaimed = await repository.reclaim_stale_internal_message(
+            idempotency_key=envelope.idempotency_key,
+            older_than_seconds=settings.worker_internal_message_recovery_age_sec,
+        )
+        if reclaimed:
+            logger.warning(
+                "reclaimed stale internal message claim",
+                extra={
+                    "trace_id": envelope.trace_id,
+                    "transcription_id": getattr(payload, "transcription_id", "n/a"),
+                    "message_id": envelope.message_id,
+                    "idempotency_key": envelope.idempotency_key,
+                },
+            )
+            claimed = await repository.claim_internal_message(
+                idempotency_key=envelope.idempotency_key
+            )
+            if claimed:
+                started = time.monotonic()
+            else:
+                result_ref = await repository.find_internal_message_result(
+                    idempotency_key=envelope.idempotency_key
+                )
+                if result_ref:
+                    return
+        if not claimed:
+            raise RuntimeError("message is already being processed")
 
     try:
         result_ref, extra_tags = await core_work()
@@ -154,50 +181,51 @@ class PrepareTranscriptionWorkerService:
                 )
                 for idx, record in enumerate(plan)
             ]
+            chunk_upload_items = [
+                (
+                    chunk.chunk_object_key,
+                    chunk_path,
+                    {
+                        "job-id": payload.transcription_id,
+                        "user-id": payload.user_id,
+                        "artifact-type": "chunk",
+                    },
+                )
+                for chunk, chunk_path in zip(chunks, chunk_paths, strict=True)
+            ]
 
             started = time.monotonic()
-            await gather_with_fanout_limit(
-                [
-                    self._storage.upload_file(
-                        key=chunk.chunk_object_key,
-                        path=chunk_path,
-                        metadata={
-                            "job-id": payload.transcription_id,
-                            "user-id": payload.user_id,
-                            "artifact-type": "chunk",
-                        },
-                    )
-                    for chunk, chunk_path in zip(chunks, chunk_paths, strict=True)
-                ],
-                max_concurrency=self._settings.worker_prepare_io_fanout,
+            await self._storage.upload_files(
+                items=chunk_upload_items,
+                max_concurrency=self._settings.worker_prepare_upload_fanout,
             )
             chunk_upload_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
             manifest_key = f"manifests/{payload.transcription_id}/manifest.json"
             analysis_key = f"analysis/{payload.transcription_id}/analysis.log"
             started = time.monotonic()
-            await gather_with_fanout_limit(
-                [
-                    self._storage.upload_file(
-                        key=manifest_key,
-                        path=manifest_path,
-                        metadata={
+            await self._storage.upload_files(
+                items=[
+                    (
+                        manifest_key,
+                        manifest_path,
+                        {
                             "job-id": payload.transcription_id,
                             "user-id": payload.user_id,
                             "artifact-type": "manifest",
                         },
                     ),
-                    self._storage.upload_file(
-                        key=analysis_key,
-                        path=analysis_path,
-                        metadata={
+                    (
+                        analysis_key,
+                        analysis_path,
+                        {
                             "job-id": payload.transcription_id,
                             "user-id": payload.user_id,
                             "artifact-type": "analysis",
                         },
                     ),
                 ],
-                max_concurrency=self._settings.worker_prepare_io_fanout,
+                max_concurrency=min(2, self._settings.worker_prepare_upload_fanout),
             )
             artifact_upload_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
