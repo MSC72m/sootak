@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 import wave
 
@@ -14,10 +15,14 @@ def export_chunks(
     output_dir: str,
     plan: list[ChunkRecord],
     config: ChunkConfig,
+    max_workers: int = 1,
 ) -> list[str]:
     os.makedirs(output_dir, exist_ok=True)
-    paths: list[str] = []
-    for chunk in plan:
+    chunks = list(plan)
+    if not chunks:
+        return []
+
+    def _write_chunk(chunk: ChunkRecord) -> str:
         out_path = os.path.join(output_dir, f"{chunk.index:06d}.{config.output_ext}")
         start_idx = int(chunk.start_sec * sample_rate)
         end_idx = int(chunk.end_sec * sample_rate)
@@ -27,5 +32,11 @@ def export_chunks(
             wf.setsampwidth(2)
             wf.setframerate(sample_rate)
             wf.writeframes(segment.astype(np.int16).tobytes())
-        paths.append(out_path)
-    return paths
+        return out_path
+
+    worker_count = max(1, min(int(max_workers), len(chunks)))
+    if worker_count == 1:
+        return [_write_chunk(chunk) for chunk in chunks]
+
+    with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="chunk-export") as executor:
+        return list(executor.map(_write_chunk, chunks))

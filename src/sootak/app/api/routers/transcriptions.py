@@ -15,6 +15,7 @@ from sootak.app.api.schemas import (
     CreateTranscriptionRequest,
     CreateTranscriptionResponse,
     GetTranscriptionResponse,
+    PartialDeltaResponse,
     PartialResponse,
     ResultResponse,
 )
@@ -52,6 +53,20 @@ async def get_transcription_partial(
     since_revision: int = 0,
 ) -> PartialResponse | Response:
     partial = await service.get_partial(
+        transcription_id=transcription_id, since_revision=since_revision
+    )
+    if partial is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return partial
+
+
+@router.get("/{transcription_id}/partial-delta", response_model=PartialDeltaResponse)
+async def get_transcription_partial_delta(
+    transcription_id: str,
+    service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    since_revision: int = 0,
+) -> PartialDeltaResponse | Response:
+    partial = await service.get_partial_delta(
         transcription_id=transcription_id, since_revision=since_revision
     )
     if partial is None:

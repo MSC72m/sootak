@@ -192,6 +192,80 @@ class AdapterStateStorePort(Protocol):
         stream_hash: str,
     ) -> None: ...
 
+    async def get_stream_segment_count(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> int | None: ...
+
+    async def set_stream_segment_count(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        count: int,
+    ) -> None: ...
+
+    async def get_stream_segment_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+    ) -> str | None: ...
+
+    async def set_stream_segment_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+        message_id: str,
+    ) -> None: ...
+
+    async def get_stream_segment_chars(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+    ) -> int | None: ...
+
+    async def set_stream_segment_chars(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+        char_count: int,
+    ) -> None: ...
+
+    async def get_stream_segment_text(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+    ) -> str | None: ...
+
+    async def set_stream_segment_text(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+        text: str,
+    ) -> None: ...
+
     async def is_completion_result_sent(
         self,
         *,

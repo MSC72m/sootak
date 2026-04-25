@@ -2,199 +2,174 @@
 
 ## Purpose
 
-Define practical scaling architecture for adapter runtime in MVP direction.
+Define the practical scaling architecture for the current adapter runtime.
 
 Current lock:
-- ingress mode for now is long polling.
-- architecture must remain async-first and production-ready.
+- ingress mode remains long polling
+- architecture remains async-first
+- adapter state must be safe across multiple workers and multiple machines
 
-## Key Question: Can We Use RabbitMQ/Taskiq for Bot Scaling?
+## Runtime Topology
 
-Short answer: yes, and this is the recommended design.
+1. Adapter ingress service
+- receives platform updates
+- validates and deduplicates inbound events
+- acknowledges callbacks quickly
+- publishes normalized orchestration work
 
-Guideline:
-- Do not run long polling loop itself as a Taskiq task.
-- Run long polling as dedicated adapter ingress process.
-- Offload heavy and retryable work to Taskiq workers via RabbitMQ.
+2. Adapter orchestrate workers
+- poll backend status
+- map backend state into adapter-facing UI state
+- emit delivery work only when needed
 
-Why:
-- polling loop needs stable, continuous update cursor control,
-- queue workers are ideal for fanout, retries, backpressure, and horizontal scaling,
-- this cleanly separates ingress from processing.
+3. Adapter delivery workers
+- send/edit messages
+- own platform-specific retry and rate-limit handling
+- maintain canonical message ids through the shared state store
 
-## Recommended Runtime Topology
-
-1. Adapter Ingress Service (long polling)
-- receives platform updates,
-- performs lightweight validation + dedupe,
-- publishes normalized commands/events to queue,
-- sends immediate UX ack when needed.
-
-2. Adapter Orchestrator Workers (Taskiq)
-- execute upload->transcription orchestration,
-- poll backend transcription status,
-- prepare rendered UI card updates,
-- schedule edit intents with throttle policy.
-
-3. Delivery Workers (Taskiq)
-- send/edit platform messages,
-- apply retry/backoff/rate-limits,
-- enforce idempotent outbound behavior.
-
-4. Core Transcription Workers (already existing)
-- prepare worker,
-- chunk worker,
-- optional aggregate worker later.
+4. Core transcription workers
+- upload ingest workers
+- prepare workers
+- chunk workers
+- aggregate/state workers implicit in repository transitions
 
 ## Queue Usage Pattern
 
-Use workload-oriented queues:
-- `q.adapter.<platform>.orchestrate` (for example: `q.adapter.bale.orchestrate`)
-- `q.adapter.<platform>.delivery` (for example: `q.adapter.bale.delivery`)
-- optional `q.adapter.<platform>.ingress` if you choose to queue normalized updates
-- existing transcription queues (`q.transcription.prepare`, `q.transcription.chunk`)
+Recommended workload-oriented queues:
+- `q.adapter.<platform>.orchestrate`
+- `q.adapter.<platform>.delivery`
+- `q.transcription.prepare`
+- `q.transcription.chunk`
 
-Do not create queue-per-micro-step.
+Guideline:
+- do not create a queue per tiny UI action
+- keep queue hops minimal
 
-Latency note:
-- Keep queue hops minimal in MVP to avoid unnecessary latency.
-- Recommended minimal path:
-  - ingress process -> `q.adapter.<platform>.orchestrate`
-  - orchestrator calls backend + emits delivery intents to `q.adapter.<platform>.delivery` only when needed
-- Avoid extra queues for simple command routing.
+## Current Adapter State Model
 
-## Async and Concurrency Policy
+The current system does not rely on in-process memory for authority.
 
-- Use async-native adapter library (recommended: aiogram v3 style runtime for compatible adapters).
-- Use shared async HTTP clients and SDK clients as singletons.
-- Bound outbound edit/send concurrency by platform and by chat.
-- Use semaphores/fanout limits for I/O-heavy adapter tasks.
-- Never perform long media download/upload directly in update handler.
+Shared adapter state must include:
+- canonical status message id
+- stream message id
+- stream segment count
+- stream segment message ids
+- stream segment current text / char count
+- active transcription id per chat
+- recent-last transcription pointer per chat
+- last streamed revision
+- last streamed full-text hash
+- delivery idempotency keys
 
-## Long Polling Scaling Notes
+This state is backed by Redis in the current Bale runtime.
 
-- A single bot token typically expects one active long-polling consumer for ordered updates.
-- Horizontal scale is achieved mainly by queue-backed workers, not many polling consumers.
-- Keep ingress thin; scale worker fleets aggressively.
+## Distributed Flush Coalescing
 
-Per-platform scaling model:
-- Each platform gets its own worker pools and queue names.
-- You can scale Bale and Telegram independently (for example Bale workers 10 -> 30).
-- Effective throughput increases near-linearly until external bottlenecks (platform limits, DB, network, ASR budget) dominate.
-- Always tune with metrics; do not assume exact 3x under every load profile.
+The old in-process-only throttle is not sufficient for multi-worker scale.
 
-## FAQ from Design Session
+Current contract:
+- a worker must claim a per-transcription flush window in shared state
+- if another worker already owns the current flush window, later delivery intents should exit early
+- after the flush window delay, the owner fetches the latest backend state and emits one canonical update
 
-### 1) If ASR processing is already in backend workers, what does bot side scale?
+Result:
+- duplicate edits are reduced across workers and machines
+- bursty chunk completions collapse into bounded UI work
 
-Bot runtime is not only CRUD. It handles high-volume I/O orchestration:
-- update intake and dedupe,
-- media/reference handling,
-- upload control-plane orchestration,
-- transcription lifecycle polling,
-- edit-based live status delivery,
-- callback handling (`لغو درخواست`, refresh),
-- outbound retry and rate-limit control.
+## Partial Streaming at Scale
 
-These are queue-friendly, retryable, horizontally scalable workloads.
+Adapters should not rebuild full transcript messages from snapshots on every update.
 
-### 2) Why queue bot work at all?
+Current preferred model:
+- backend persists partial revisions
+- adapters poll `partial-delta`
+- adapters append only `delta_text`
+- adapters open continuation messages when the current segment is full
 
-Because long polling ingress should stay thin. Queue-backed workers provide:
-- spike buffering,
-- bounded retry/backoff and DLQ,
-- horizontal scaling by adding workers,
-- stable ingress latency during traffic peaks.
+Why this scales better:
+- less text churn per edit
+- lower risk of head/tail loss at message limits
+- less redundant edit traffic
+- deterministic replay after worker restarts
 
-### 3) Are three adapter queues too much and high-latency?
+Important limitation:
+- stored revisions are per contiguous assembly advance, not guaranteed one raw ASR chunk per revision
+- if exact one-chunk-at-a-time visual stepping is required, the aggregate has to emit one stored revision per chunk advance
 
-They can be if used blindly. For MVP, keep minimal queue path:
-- ingress -> orchestrate queue,
-- orchestrator -> delivery queue only when rendering/sending is needed.
+## Concurrency Policy
 
-Optional ingress queue is not mandatory in early rollout.
+- use shared async HTTP clients
+- keep ingress thin
+- bound outbound edits per platform and per chat
+- allow chunk workers to remain parallel
+- do not serialize ASR execution per transcription just to improve UX
 
-### 4) Can we scale by only increasing worker count?
+Current design direction:
+- preserve throughput in chunk processing
+- smooth user-visible delivery on the adapter side
 
-Yes, this design supports horizontal scale by increasing per-platform workers
-(for example Bale 10 -> 30 workers). Throughput usually increases close to linearly
-until one bottleneck dominates (platform API limits, DB contention, network, ASR budgets).
+## Prepare-Phase Performance
 
-### 5) Do we support per-adapter independent scaling?
+Prepare time can dominate early latency for large media.
 
-Yes. Each platform has dedicated queues and worker pools
-(`q.adapter.bale.*`, `q.adapter.telegram.*`, ...).
-This allows scaling Bale and Telegram separately based on load profile.
+Current implementation notes:
+- chunk export is parallelized with a bounded thread pool
+- prepare-stage metrics are emitted separately for:
+  - raw media download
+  - chunking total
+  - chunk upload
+  - artifact upload
+  - chunk row creation
+  - total prepare duration
 
-### 6) Why use "adapter" naming if web client has separate APIs?
+This is the correct place to optimize prepare latency without compromising chunk concurrency.
 
-Here, adapter means platform connector runtime (Bale/Telegram/Rubika/Eita).
-Web client is not part of this adapter worker topology and can evolve with its own API surface.
+## Reliability and Recovery
 
-### 7) Can we run bot via Taskiq directly?
+Required behaviors:
+- worker guard clauses must stop work on canceled transcriptions
+- orphan chunk recovery must be conservative
+- terminal transcriptions must not be mutated by recovery
+- remaining non-terminal chunks should be finalized on cancel
 
-Use Taskiq for orchestration and delivery workers.
-Do not run the long polling cursor loop as a queued task.
-Keep polling as a dedicated ingress process and offload heavy/retryable work to Taskiq.
+Current recovery behavior:
+- uses `processing_started_at` plus internal idempotency claim age
+- skips `completed|failed|canceled`
+- invalidates status/partial cache when recovery changes state
+- emits dedicated logs/metrics
 
-### 8) How do mini apps scale, and can we avoid re-implementing each platform UI?
+## Operational Metrics
 
-Mini apps scale mostly as web applications:
-- CDN/static asset caching,
-- stateless backend API scaling,
-- queue-backed async workloads for heavy processing.
+Important metrics currently expected in this area:
+- `queue_lag`
+- `time_to_first_text`
+- `partial_fetch_latency`
+- `cancel_latency`
+- `delivery_error_rate`
+- orphan recovery count
+- prepare-stage timing metrics
 
-To avoid duplication, keep one shared frontend and isolate platform differences in a provider layer.
-See `docs/adaptors/miniapp-boundary-v1.md` for the shared UI + provider abstraction approach.
+Important logging dimensions:
+- `trace_id`
+- `chat_id`
+- `transcription_id`
+- `message_id`
+- `chunk_id`
+- `chunk_index`
 
-## State and Idempotency Requirements
+## Deployment Shape
 
-Inbound idempotency keys:
-- platform update id,
-- callback query id,
-- adapter action correlation id.
+- one ingress process per platform token
+- many orchestrate workers per platform
+- many delivery workers per platform
+- many transcription workers
 
-Outbound idempotency keys:
-- transcription_id + ui_revision,
-- message_edit intent key.
-
-State store:
-- persistent DB/Redis-backed state only,
-- no in-memory-only authority.
-
-## Backpressure and Reliability
-
-- apply queue-level retry policies with bounded backoff,
-- send poison messages to DLQ,
-- implement per-platform delivery throttles,
-- protect provider APIs with limiter budgets.
-
-## Observability for Scaling
-
-Required metrics:
-- ingress update lag,
-- queue depth by adapter queue,
-- delivery success/failure/edit-rate-limit counts,
-- time from user update to first status card,
-- cancel propagation latency,
-- duplicate update suppression count.
-
-Required logging dimensions:
-- `trace_id`, `adapter`, `platform`, `user_id`, `chat_id`, `transcription_id`, `message_id`.
-
-## Deployment Shape (MVP)
-
-- process A: adapter ingress (long polling, per platform token)
-- process B..N: adapter orchestrator workers (per platform)
-- process C..M: adapter delivery workers (per platform)
-- process D..K: transcription workers
-
-All stateless processes can be replicated independently except polling singleton per token.
+All stateless processes can be replicated independently except the polling singleton per token.
 
 ## Future Upgrade Path
 
-When needed, move ingress from long polling to webhook without changing worker contracts:
-- keep normalized internal command schema stable,
-- only ingress transport changes.
-
-This preserves implementation investment and lowers migration risk.
+The current contracts are designed so webhook ingress can replace long polling later without changing:
+- adapter orchestration contracts
+- delivery semantics
+- backend partial-delta semantics
+- shared state store keys

@@ -1,8 +1,9 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
 import time
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
@@ -24,6 +25,7 @@ from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, Prepa
 
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
+_PREPARE_METRIC_PREFIX = "worker_prepare"
 
 
 @dataclass(slots=True, frozen=True)
@@ -120,7 +122,9 @@ class PrepareTranscriptionWorkerService:
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 return payload.transcription_id, {"chunk_count": 0.0, "canceled": 1.0}
 
+            started = time.monotonic()
             raw_path = await self._storage.download_to_tempfile(key=payload.audio_object_key)
+            raw_download_ms = max(0.0, (time.monotonic() - started) * 1000.0)
             chunk_config = ChunkConfig(
                 min_sec=payload.chunk_config["min_sec"],
                 target_sec=payload.chunk_config["target_sec"],
@@ -133,10 +137,12 @@ class PrepareTranscriptionWorkerService:
                 vad_enabled=True,
                 frame_ms=30,
             )
-            plan, chunk_paths, manifest_path, analysis_path = await self._chunking.plan_and_export(
+            started = time.monotonic()
+            plan, chunk_paths, manifest_path, analysis_path, chunking_timings = await self._chunking.plan_and_export(
                 input_path=raw_path,
                 config=chunk_config,
             )
+            chunking_total_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
             chunks = [
                 ChunkCreateInput(
@@ -149,6 +155,7 @@ class PrepareTranscriptionWorkerService:
                 for idx, record in enumerate(plan)
             ]
 
+            started = time.monotonic()
             await gather_with_fanout_limit(
                 [
                     self._storage.upload_file(
@@ -164,9 +171,11 @@ class PrepareTranscriptionWorkerService:
                 ],
                 max_concurrency=self._settings.worker_prepare_io_fanout,
             )
+            chunk_upload_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
             manifest_key = f"manifests/{payload.transcription_id}/manifest.json"
             analysis_key = f"analysis/{payload.transcription_id}/analysis.log"
+            started = time.monotonic()
             await gather_with_fanout_limit(
                 [
                     self._storage.upload_file(
@@ -190,8 +199,11 @@ class PrepareTranscriptionWorkerService:
                 ],
                 max_concurrency=self._settings.worker_prepare_io_fanout,
             )
+            artifact_upload_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
+            started = time.monotonic()
             await self._repository.create_chunks(transcription_id=payload.transcription_id, chunks=chunks)
+            create_chunks_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 return payload.transcription_id, {"chunk_count": float(len(chunks)), "canceled": 1.0}
@@ -236,6 +248,50 @@ class PrepareTranscriptionWorkerService:
                     for chunk in chunks
                 ],
                 max_concurrency=self._settings.worker_prepare_io_fanout,
+            )
+
+            metric_tags = {"source_channel": payload.source_channel.value}
+            total_prepare_ms = (
+                raw_download_ms
+                + chunking_total_ms
+                + chunk_upload_ms
+                + artifact_upload_ms
+                + create_chunks_ms
+            )
+            prepare_metrics = {
+                f"{_PREPARE_METRIC_PREFIX}_raw_download_ms": raw_download_ms,
+                f"{_PREPARE_METRIC_PREFIX}_chunking_total_ms": chunking_total_ms,
+                f"{_PREPARE_METRIC_PREFIX}_chunk_upload_ms": chunk_upload_ms,
+                f"{_PREPARE_METRIC_PREFIX}_artifact_upload_ms": artifact_upload_ms,
+                f"{_PREPARE_METRIC_PREFIX}_create_chunks_ms": create_chunks_ms,
+                f"{_PREPARE_METRIC_PREFIX}_total_ms": total_prepare_ms,
+            }
+            for metric_name, value in prepare_metrics.items():
+                await metrics_store.record(metric_name=metric_name, value=value, tags=metric_tags)
+            for key, value in chunking_timings.items():
+                await metrics_store.record(
+                    metric_name=f"{_PREPARE_METRIC_PREFIX}_{key}",
+                    value=value,
+                    tags=metric_tags,
+                )
+            logger.info(
+                "prepare worker completed",
+                extra={
+                    "trace_id": envelope.trace_id,
+                    "chat_id": payload.user_id,
+                    "transcription_id": payload.transcription_id,
+                    "message_id": envelope.message_id,
+                    "chunk_total": len(chunks),
+                    "raw_download_ms": round(raw_download_ms, 3),
+                    "chunking_total_ms": round(chunking_total_ms, 3),
+                    "chunk_upload_ms": round(chunk_upload_ms, 3),
+                    "artifact_upload_ms": round(artifact_upload_ms, 3),
+                    "create_chunks_ms": round(create_chunks_ms, 3),
+                    "decode_ms": round(chunking_timings.get("decode_ms", 0.0), 3),
+                    "plan_ms": round(chunking_timings.get("plan_ms", 0.0), 3),
+                    "export_ms": round(chunking_timings.get("export_ms", 0.0), 3),
+                    "manifest_ms": round(chunking_timings.get("manifest_ms", 0.0), 3),
+                },
             )
 
             return payload.transcription_id, {"chunk_count": float(len(chunks))}

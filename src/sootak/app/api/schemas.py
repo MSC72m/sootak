@@ -51,6 +51,16 @@ class PartialResponse(BaseModel):
     updated_at: datetime
 
 
+class PartialDeltaResponse(BaseModel):
+    transcription_id: str
+    status: TranscriptionStatus
+    revision: int
+    assembled_until_chunk: int
+    delta_text: str
+    full_text: str
+    updated_at: datetime
+
+
 class ResultResponse(BaseModel):
     transcription_id: str
     status: TranscriptionStatus

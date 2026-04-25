@@ -2,114 +2,164 @@
 
 ## Purpose
 
-Define the shared user experience contract for all bot adapters in Telegram-like platforms.
+Define the shared user experience contract for all Telegram-like bot adapters.
 
-This contract is platform-agnostic and must be reused by:
-- Bale (Phase 3 first)
-- Telegram (next)
-- Rubika (next)
-- Eita (potential future)
+This contract is platform-agnostic and is intended to be reused by:
+- Bale
+- Telegram
+- Rubika
+- Eita
 
 ## Product Language and Naming
 
-- UX language is Persian-first.
-- Canonical user-facing entity name is `درخواست رونویسی`.
-- Do not use the word "job" in any user-facing text.
-- Internal/backend naming remains English (domain entities, queue labels, API contracts, logs, metrics).
+- UX language is Persian-first
+- Canonical user-facing entity name is `درخواست رونویسی`
+- Do not use the word `job` in user-facing copy
+- Internal/backend naming remains English
 
 ## Core UX Principles
 
-- Single live card per active request (message edit based updates).
-- Throttled update edits every 2-3 seconds for partial/progress refresh.
-- Never spam chat with a new message for each progress tick.
-- Use short, actionable Persian copy.
-- Always provide clear next action on errors.
+- Keep one canonical editable status card per request
+- Keep transcript streaming separate from the status card
+- Never spam chat with a new message for each progress tick
+- Use short, actionable Persian copy
+- Always provide a clear recovery action on failure
+- Never lose transcript text because of platform message limits
 
 ## Shared Command Set
 
 - `/start` onboarding and quick actions
-- `/new` create new transcription request
-- `/status` active request status
-- `/history` recent transcription requests
+- `/new` create a new transcription request
+- `/status` show active or latest request status
+- `/history` show recent transcription requests
 - `/cancel` cancel active request
-- `/settings` user preferences (language/display style/update mode)
+- `/settings` user preferences
 - `/help` usage guidance and limits
-- `/app` open mini app dashboard
 - `/privacy` retention and deletion policy
+
+Note:
+- `/app` and mini-app affordances remain optional at the product layer, not mandatory in every active-request surface.
 
 ## Shared Inline Buttons
 
-Global (home card):
+Global:
 - `رونویسی جدید`
 - `وضعیت فعلی`
 - `تاریخچه`
-- `باز کردن داشبورد`
 - `تنظیمات`
 
-Active request card:
+Active request:
 - `بروزرسانی وضعیت`
 - `لغو درخواست`
-- `نمایش متن کامل` (only when available)
-- `باز کردن در مینی اپ`
+
+Terminal request:
+- `رونویسی جدید`
+- `تاریخچه`
+
+Optional:
+- `نمایش متن کامل` only if the platform flow explicitly needs a result jump action
 
 Constraints:
-- No pause/resume button in v1.
-- No destructive action without clear confirmation where needed.
+- no pause/resume in v1
+- no destructive action without clear intent
 
-## Message Card Structure (Editable)
+## Status Card Contract
 
 Each active request owns one editable status card message.
 
 Recommended card sections:
-1. Header: request title and current status
-2. Progress: percent + chunk done/total/failed
-3. Partial preview: latest meaningful snippet (when available)
+1. Header: request title and localized status
+2. Progress: display percent + chunk done/total/failed summary
+3. Latest transcript snippet: short human-readable snippet or fallback summary
 4. Last update timestamp
-5. Actions (inline buttons)
+5. Actions
 
-Status labels (Persian):
+Status labels:
 - `در حال بارگذاری`
 - `در صف پردازش`
 - `در حال پردازش`
-- `متن اولیه آماده است`
+- `متن در حال تکمیل است`
 - `تکمیل شد`
 - `ناموفق`
 - `لغو شد`
 
-## Update Policy (2-3 second throttle)
+Important:
+- The status card is not the primary full-text container.
+- It must stay concise and stable even for long transcripts.
 
-- Edit the status card when one of these happens:
-  - status transition
-  - percent changed meaningfully
-  - partial revision advanced
-  - terminal state reached
-- Throttle edits to 2-3 seconds in non-terminal processing path.
-- Skip edit if rendered content hash has no change.
-- Always force final edit on terminal state.
+## Transcript Stream Contract
+
+Transcript delivery is separate from the status card.
+
+Current contract:
+- adapters may create one transcript stream message early as a placeholder
+- first real assembled text replaces the placeholder instead of appending to it
+- later transcript deltas are appended by editing the current stream message when they fit
+- if the next delta does not fit inside the current platform-safe text limit, the adapter must send a continuation message and continue there
+- no text may be dropped from the start or the end of the transcript
+
+This is now the required no-loss behavior for adapters.
+
+## Update Policy
+
+Status card:
+- edit on status transition
+- edit when progress changed meaningfully
+- edit when latest snippet changed materially
+- always force final edit on terminal state
+
+Transcript stream:
+- advance on assembled partial revision change
+- append only the newly assembled delta for that revision
+- coalesce bursty backend events into a bounded flush window
+
+## Snapshot vs Delta Rule
+
+- `/partial` snapshot text is acceptable for simple status refresh and debugging
+- `/partial-delta` is the preferred adapter feed for incremental transcript rendering
+
+Reason:
+- snapshot rendering alone can compromise continuity when multiple updates collapse together or when text approaches platform limits
+- delta-based rendering preserves exact appended text and supports continuation messages safely
+
+## Fallback Canonical Message Replacement
+
+If a platform edit fails repeatedly:
+- send one replacement status card
+- store the replacement as the canonical status message
+- continue editing only that replacement afterward
+
+The same rule applies to stream segments:
+- if a segment cannot be edited anymore for platform reasons, create the next canonical continuation segment
+- do not fork multiple parallel transcript threads for the same request
 
 ## Error UX Contract
 
 For every failure path:
-- Show short reason category (upload, processing, platform, rate limit).
-- Show at least one direct recovery action.
-- Keep copy non-technical for end users.
+- show a short reason category
+- keep copy non-technical
+- keep the existing status card as the canonical place where terminal failure is shown
 
-Example action mapping:
-- upload issue -> `تلاش دوباره برای بارگذاری`
-- processing issue -> `تلاش دوباره برای پردازش`
-- terminal failure -> `شروع درخواست جدید`
+Examples:
+- upload issue -> `بارگذاری کامل نشد`
+- processing issue -> `پردازش به مشکل خورد`
+- cancellation -> `درخواست لغو شد`
 
-## Accessibility and Usability Notes
+## History and Status Readability Contract
 
-- Keep button labels short and mobile-friendly.
-- Avoid dense multiline technical output by default.
-- Keep partial preview brief; full text lives in result view / mini app.
+History and status fallback views must not show raw internal values.
+
+Required:
+- localize status/stage labels
+- replace raw ids with short summaries or short ids where needed
+- always show a human-readable latest transcript snippet when available
 
 ## Adapter Compliance Requirements
 
 All adapters must:
-- implement the same command semantics,
-- preserve interaction states and transitions,
-- respect the same edit-throttle policy,
-- enforce per-platform text/button limits in formatter layer,
-- keep business logic outside adapter transport handlers.
+- implement the same command semantics
+- preserve request state transitions
+- keep status and transcript channels logically separate
+- respect platform text/button limits in the formatter or delivery layer
+- keep business logic outside transport handlers
+- avoid in-memory-only authoritative state

@@ -1,61 +1,52 @@
 # Sootak DB Schema v1 (Postgres)
 
-This schema is complete for transcription + AI run + user tracking + billing scaffolding.
-It stays simple enough for MVP and ready for later monetization.
+This document describes the current schema shape for transcription, upload, adapter-facing partial delivery, and billing scaffolding.
+
+It is intentionally product-oriented, but the table descriptions below match the current implementation more closely than the original Phase 3 design draft.
 
 ## 1) Conventions
 
-- IDs are text (`usr_...`, `trn_...`, `chk_...`, `air_...`) or UUID.
-- Timestamps are `timestamptz` UTC.
-- Status columns use check constraints.
-- JSON fields use `jsonb`.
+- IDs are text (`usr_...`, `upl_...`, `trn_...`, `chk_...`, `rev_...`)
+- Timestamps are `timestamptz` in UTC
+- Enum-like statuses are stored as validated SQLAlchemy string enums
+- JSON fields use `json` or `jsonb` depending on table
 
 ## 2) Tables
 
 ## 2.1 `users`
 
 - `id` pk
-- `created_at`
-- `updated_at`
 - `preferred_language` nullable
 - `output_style` nullable
 - `is_active` bool default true
+- `created_at`
+- `updated_at`
 
 Indexes:
 - `(created_at desc)`
 
 ## 2.2 `client_accounts`
 
-- `id` pk
-- `user_id` fk -> users(id)
-- `provider` text (`web|bale|telegram|rubika`)
-- `provider_user_id` text
-- `created_at`
+Design intent table for provider identity linking.
 
-Constraints:
-- unique `(provider, provider_user_id)`
-
-Indexes:
-- `(user_id)`
+Current runtime note:
+- this table may be documented for the wider product model even if a given adapter path does not actively use it yet
 
 ## 2.3 `transcriptions`
 
 - `id` pk
-- `user_id` fk -> users(id)
-- `source_channel` text
-- `status` text
-- `audio_object_key` text
-- `progress_percentage` int default 0
-- `audio_duration_sec` numeric nullable
-- `chunk_total` int default 0
-- `chunk_done` int default 0
-- `chunk_failed` int default 0
-- `assembled_until_chunk` int default -1
-- `partial_revision` int default 0
-- `partial_text` text default ''
+- `user_id` fk -> `users(id)`
+- `source_channel`
+- `status`
+- `audio_object_key`
+- `progress_percentage` int default `0`
+- `chunk_total` int default `0`
+- `chunk_done` int default `0`
+- `chunk_failed` int default `0`
+- `assembled_until_chunk` int default `-1`
+- `partial_revision` int default `0`
+- `partial_text` text default `''`
 - `raw_complete_text` text nullable
-- `error_code` text nullable
-- `error_message` text nullable
 - `created_at`
 - `updated_at`
 - `started_at` nullable
@@ -63,283 +54,229 @@ Indexes:
 - `canceled_at` nullable
 
 Constraints:
-- check `status in ('uploading','queued','processing','partial_available','completed','failed','canceled')`
+- `status in ('uploading','queued','processing','partial_available','completed','failed','canceled')`
 
 Indexes:
-- `(user_id, created_at desc)`
+- `(user_id, created_at)`
 - `(status, created_at)`
-- `(updated_at desc)`
+- `(updated_at)`
+
+Current behavior:
+- This is the aggregate root for the transcription lifecycle.
+- `partial_text` is the latest contiguous assembled text snapshot.
+- `partial_revision` increments when contiguous assembly advances.
+- Parent progress fields are recomputed under lock from child chunk rows rather than naively incremented, to avoid lost updates under parallel chunk completion.
 
 ## 2.4 `transcription_chunks`
 
 - `id` pk
-- `transcription_id` fk -> transcriptions(id)
+- `transcription_id` fk -> `transcriptions(id)`
 - `chunk_index` int
-- `status` text
+- `status`
 - `start_sec` numeric
 - `end_sec` numeric
 - `chunk_object_key` text
 - `transcript_raw` text nullable
-- `confidence` numeric nullable
-- `retry_count` int default 0
-- `last_error_code` text nullable
-- `last_error_message` text nullable
-- `started_at` nullable
-- `finished_at` nullable
+- `processing_started_at` nullable
 - `created_at`
 - `updated_at`
 
 Constraints:
 - unique `(transcription_id, chunk_index)`
-- check `status in ('pending','processing','done','failed','canceled')`
+- `status in ('pending','processing','done','failed','canceled')`
 
 Indexes:
 - `(transcription_id, chunk_index)`
 - `(transcription_id, status)`
-- `(status, updated_at)`
 
-## 2.5 `upload_sessions`
+Current behavior:
+- `processing_started_at` is the authoritative marker that a chunk left the pure queued state.
+- This field is used by orphan recovery to distinguish normal backlog from claimed-but-stuck work.
+- On transcription cancel, remaining non-terminal chunk rows are finalized as `canceled`.
+
+## 2.5 `transcription_partial_revisions`
 
 - `id` pk
-- `transcription_id` nullable fk -> transcriptions(id)
-- `user_id` fk -> users(id)
-- `source_channel` text
-- `object_key` text
-- `bucket_name` text
-- `content_type` text
-- `expected_size_bytes` int
-- `multipart_upload_id` text
-- `total_parts` int
-- `uploaded_parts` int default 0
-- `uploaded_bytes` int default 0
-- `progress_percentage` int default 0
-- `status` text
-- `error_message` text nullable
+- `transcription_id` fk -> `transcriptions(id)`
+- `revision` int
+- `assembled_until_chunk` int
+- `delta_text` text
+- `full_text` text
+- `created_at`
+
+Constraints:
+- unique `(transcription_id, revision)`
+
+Indexes:
+- `(transcription_id, revision)`
+
+Current behavior:
+- A row is inserted each time contiguous assembly advances.
+- `delta_text` stores newly assembled text since the previous revision.
+- `full_text` stores the assembled snapshot at that revision.
+- This table exists to support deterministic adapter-side streaming and no-loss continuation across message boundaries.
+- A revision can represent more than one chunk if several newly contiguous chunks become available in the same aggregate recompute pass.
+
+## 2.6 `upload_sessions`
+
+- `id` pk
+- `transcription_id` nullable fk -> `transcriptions(id)`
+- `user_id` fk -> `users(id)`
+- `source_channel`
+- `object_key`
+- `bucket_name`
+- `content_type`
+- `expected_size_bytes`
+- `multipart_upload_id`
+- `total_parts`
+- `uploaded_parts` int default `0`
+- `uploaded_bytes` int default `0`
+- `progress_percentage` int default `0`
+- `status`
+- `error_message` nullable
 - `created_at`
 - `updated_at`
 
 Constraints:
-- check `status in ('initiated','uploading','uploaded','failed','aborted','expired')`
-
-Behavior:
-- Upload sessions are created independently from transcription rows.
-- `transcription_id` is attached when `POST /v1/transcriptions` is called with a completed `upload_id`.
+- `status in ('initiated','uploading','uploaded','failed','aborted','expired')`
 
 Indexes:
 - `(status, created_at)`
 - `(transcription_id)`
 
-## 2.6 `outputs`
+Current behavior:
+- Upload sessions are created independently from transcription rows.
+- `transcription_id` is attached when `POST /v1/transcriptions` is called with a completed `upload_id`.
+- Upload progress is tracked separately and projected into transcription UX state by adapters.
+
+## 2.7 `outputs`
+
+Design intent table for derived outputs:
+- `raw_partial`
+- `raw_complete`
+- `summary`
+- `tasks`
+- `translation`
+
+Current runtime note:
+- final transcript persistence relies primarily on fields in `transcriptions`
+- higher-level output revisions remain available as the product expands
+
+## 2.8 `ai_runs`
+
+Scaffolding for summary/tasks/translation style follow-up runs.
+
+## 2.9 `transcription_events`
 
 - `id` pk
-- `transcription_id` fk -> transcriptions(id)
-- `output_type` text
-- `revision` int default 0
-- `text` text
-- `meta` jsonb default '{}'
-- `created_at`
-- `updated_at`
-
-Constraints:
-- unique `(transcription_id, output_type, revision)`
-- check `output_type in ('raw_partial','raw_complete','summary','tasks','translation')`
-
-Indexes:
-- `(transcription_id, output_type, revision desc)`
-
-## 2.7 `ai_runs`
-
-- `id` pk
-- `transcription_id` fk -> transcriptions(id)
-- `user_id` fk -> users(id)
-- `feature` text
-- `status` text
-- `options` jsonb default '{}'
-- `output_ref` text nullable
-- `error_code` text nullable
-- `error_message` text nullable
-- `created_at`
-- `updated_at`
-
-Constraints:
-- check `feature in ('summary','tasks','translation')`
-- check `status in ('queued','processing','completed','failed','canceled')`
-
-Indexes:
-- `(transcription_id, created_at)`
-- `(user_id, created_at)`
-- `(status, created_at)`
-
-## 2.8 `transcription_events`
-
-- `id` pk
-- `transcription_id` fk -> transcriptions(id)
-- `event_type` text
-- `event_version` int default 1
-- `payload` jsonb
-- `trace_id` text
+- `transcription_id` fk -> `transcriptions(id)`
+- `event_type`
+- `event_version`
+- `payload`
+- `trace_id`
 - `created_at`
 
 Indexes:
 - `(transcription_id, created_at)`
 - `(event_type, created_at)`
 
-## 2.9 `idempotency_records`
+Use:
+- append-only audit/event trail for lifecycle events
+
+## 2.10 `idempotency_records`
 
 - `id` pk
-- `scope` text (`external_request|internal_message`)
-- `scope_key` text
-- `result_ref` text nullable
-- `response_payload` jsonb nullable
+- `scope`
+- `scope_key`
+- `result_ref` nullable
 - `created_at`
-- `expires_at`
 
 Constraints:
 - unique `(scope, scope_key)`
 
-Indexes:
-- `(expires_at)`
+Current behavior:
+- used for external create idempotency and internal worker claim patterns
+- orphan recovery joins worker/chunk state against these claims instead of assuming every old `pending` row is broken
 
-## 2.10 `usage_counters`
+## 2.11 `usage_counters`
 
-- `id` pk
-- `transcription_id` fk -> transcriptions(id)
-- `user_id` fk -> users(id)
-- `audio_duration_sec` numeric default 0
-- `chunk_count` int default 0
-- `asr_request_count` int default 0
-- `asr_total_latency_ms` bigint default 0
+Billing-adjacent scaffolding for future usage accounting.
+
+Important current note:
+- current recovery and cancellation behavior is designed to preserve future billing correctness
+- terminal transcriptions are not mutated by orphan recovery
+- recovered-orphan chunks are explicitly identifiable as started-but-not-successfully-finished work
+
+## 2.12 `plans`
+
+Plan catalog scaffolding.
+
+## 2.13 `subscriptions`
+
+Subscription scaffolding.
+
+## 2.14 `wallet_ledger_entries`
+
+Ledger scaffolding for future billing integration.
+
+## 2.15 `asr_provider_limits`
+
+- `provider` pk
+- `requests_per_minute`
+- `tokens_per_minute`
+- `burst_requests`
+- `is_enabled`
 - `created_at`
 - `updated_at`
 
-Indexes:
-- `(user_id, created_at)`
-- `(transcription_id)`
+Use:
+- provider-level limiter configuration persisted in DB
 
-## 2.11 `plans`
+## 2.16 `operational_metrics`
 
-- `id` pk
-- `code` text unique
-- `name` text
-- `is_active` bool default true
-- `limits` jsonb default '{}'
-- `features` jsonb default '{}'
-- `created_at`
+- `metric_name` pk component
+- `bucket_start` pk component
+- `tags_hash` pk component
+- `tags`
+- `sample_count`
+- `sum_value`
+- `min_value`
+- `max_value`
 - `updated_at`
 
 Indexes:
-- `(code)`
+- `(metric_name, bucket_start)`
 
-## 2.12 `subscriptions`
+Use:
+- minute-bucketed operational metrics such as:
+  - queue lag
+  - time-to-first-text
+  - partial fetch latency
+  - cancel latency
+  - delivery error rate
+  - orphan recovery counts
 
-- `id` pk
-- `user_id` fk -> users(id)
-- `plan_id` fk -> plans(id)
-- `status` text
-- `starts_at` timestamptz
-- `ends_at` timestamptz nullable
-- `created_at`
-- `updated_at`
+## 3) Aggregate and Assembly Semantics
 
-Constraints:
-- check `status in ('active','expired','canceled','trialing')`
+Current transcription assembly rules:
+- chunk workers may run in parallel
+- chunk text becomes user-visible only when it is contiguous from chunk `0`
+- aggregate recompute under lock derives:
+  - `chunk_done`
+  - `chunk_failed`
+  - `assembled_until_chunk`
+  - `partial_text`
+  - `partial_revision`
+  - terminal transitions
 
-Indexes:
-- `(user_id, status)`
-- `(ends_at)`
+This design preserves final ordering even when chunk completion is out of order.
 
-## 2.13 `wallet_ledger_entries`
+## 4) Recovery Semantics
 
-- `id` pk
-- `user_id` fk -> users(id)
-- `entry_type` text (`credit|debit|adjustment`)
-- `amount` numeric
-- `currency` text default 'IRR'
-- `reason_code` text
-- `source_ref` text nullable
-- `created_at`
+Orphan recovery is intentionally conservative:
+- only non-terminal transcriptions are considered
+- only chunks still `pending` or stuck after claim are candidates
+- `processing_started_at` and idempotency claim age are both used
+- recovery invalidates relevant caches and emits dedicated logs/metrics
 
-Indexes:
-- `(user_id, created_at)`
-- `(source_ref)`
-
-## 2.14 `payment_intents`
-
-- `id` pk
-- `user_id` fk -> users(id)
-- `provider` text
-- `amount` numeric
-- `currency` text default 'IRR'
-- `status` text
-- `provider_intent_ref` text nullable
-- `redirect_url` text nullable
-- `metadata` jsonb default '{}'
-- `created_at`
-- `updated_at`
-
-Constraints:
-- check `status in ('pending','authorized','failed','canceled','expired')`
-
-Indexes:
-- `(user_id, created_at)`
-- `(provider, provider_intent_ref)`
-
-## 2.15 `payment_transactions`
-
-- `id` pk
-- `payment_intent_id` fk -> payment_intents(id)
-- `provider` text
-- `provider_txn_ref` text
-- `status` text
-- `amount` numeric
-- `raw_payload` jsonb default '{}'
-- `created_at`
-
-Constraints:
-- unique `(provider, provider_txn_ref)`
-- check `status in ('pending','success','failed','reversed')`
-
-Indexes:
-- `(payment_intent_id, created_at)`
-- `(status, created_at)`
-
-## 2.16 `audio_chunk_manifests`
-
-- `id` pk
-- `transcription_id` fk -> transcriptions(id)
-- `manifest_object_key` text
-- `chunk_config` jsonb
-- `source_duration_sec` numeric
-- `force_cut_ratio` numeric nullable
-- `analysis_runtime_ms` bigint nullable
-- `created_at`
-
-Constraints:
-- unique `(transcription_id)`
-
-Indexes:
-- `(created_at)`
-
-## 3) Transaction Rules
-
-- Chunk completion updates `transcription_chunks` and `transcriptions` aggregate counters in one transaction.
-- `assembled_until_chunk` is monotonic.
-- Final completion sets `transcriptions.status='completed'` and `completed_at` atomically.
-
-## 4) Migration Order
-
-1. `users`
-2. `client_accounts`
-3. `transcriptions`
-4. `transcription_chunks`
-5. `outputs`
-6. `ai_runs`
-7. `transcription_events`
-8. `idempotency_records`
-9. `usage_counters`
-10. `plans`
-11. `subscriptions`
-12. `wallet_ledger_entries`
-13. `payment_intents`
-14. `payment_transactions`
-15. `audio_chunk_manifests`
+This avoids turning normal backlog or canceled work into fake failures.

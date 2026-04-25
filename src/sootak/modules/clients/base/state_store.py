@@ -266,6 +266,164 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
             ttl_sec=self._ttl_sec,
         )
 
+    async def get_stream_segment_count(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+    ) -> int | None:
+        raw_value = await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="stream_segment_count",
+            )
+        )
+        if raw_value is None:
+            return None
+        try:
+            return int(raw_value)
+        except ValueError:
+            return None
+
+    async def set_stream_segment_count(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        count: int,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field="stream_segment_count",
+            ),
+            value=str(max(0, count)),
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_stream_segment_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+    ) -> str | None:
+        return await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field=f"stream_segment_message_id:{max(0, segment_index)}",
+            )
+        )
+
+    async def set_stream_segment_message_id(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+        message_id: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field=f"stream_segment_message_id:{max(0, segment_index)}",
+            ),
+            value=message_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_stream_segment_chars(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+    ) -> int | None:
+        raw_value = await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field=f"stream_segment_chars:{max(0, segment_index)}",
+            )
+        )
+        if raw_value is None:
+            return None
+        try:
+            return int(raw_value)
+        except ValueError:
+            return None
+
+    async def set_stream_segment_chars(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+        char_count: int,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field=f"stream_segment_chars:{max(0, segment_index)}",
+            ),
+            value=str(max(0, char_count)),
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_stream_segment_text(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+    ) -> str | None:
+        return await self._get_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field=f"stream_segment_text:{max(0, segment_index)}",
+            )
+        )
+
+    async def set_stream_segment_text(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        transcription_id: str,
+        segment_index: int,
+        text: str,
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform,
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                field=f"stream_segment_text:{max(0, segment_index)}",
+            ),
+            value=text,
+            ttl_sec=self._ttl_sec,
+        )
+
     async def is_completion_result_sent(
         self,
         *,

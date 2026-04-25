@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     worker_max_async_tasks: int = 25
     worker_max_prefetch: int = 100
     worker_prepare_io_fanout: int = 20
+    worker_prepare_export_workers: int = 4
     worker_chunk_order_enforced: bool = False
     worker_chunk_turn_wait_timeout_sec: float = 240.0
     worker_chunk_turn_poll_interval_sec: float = 0.25
@@ -106,6 +107,7 @@ class Settings(BaseSettings):
     bale_delivery_retry_base_delay_sec: float = 0.75
     bale_delivery_retry_max_delay_sec: float = 5.0
     bale_delivery_flush_interval_sec: float = 0.9
+    bale_delivery_flush_claim_ttl_sec: int = 2
     bale_miniapp_url: str = ""
     bale_media_download_timeout_sec: float = 600.0
     bale_media_download_retries: int = 4

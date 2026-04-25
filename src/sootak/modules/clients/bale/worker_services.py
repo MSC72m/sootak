@@ -3,8 +3,7 @@ from datetime import UTC, datetime
 import hashlib
 import io
 import logging
-import time
-from typing import ClassVar, cast
+from typing import cast
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -53,6 +52,11 @@ _TERMINAL_STAGES = {
     RequestStage.FAILED,
     RequestStage.CANCELED,
 }
+_STREAM_SEGMENT_MAX_CHARS = 3500
+_STREAM_PLACEHOLDERS = {
+    "متن در حال آماده‌سازی است...",
+    "هنوز متنی برای نمایش ثبت نشده است.",
+}
 logger = logging.getLogger(__name__)
 
 
@@ -92,10 +96,6 @@ class BaleOrchestrateWorkerService:
 
 
 class BaleDeliveryWorkerService:
-    _flush_locks: ClassVar[dict[str, asyncio.Lock]] = {}
-    _flush_guard = asyncio.Lock()
-    _last_flush_ts: ClassVar[dict[str, float]] = {}
-
     def __init__(self, *, adapter: BaleAdapterService | None = None) -> None:
         self._adapter = adapter or BaleAdapterService()
         self._settings = get_settings()
@@ -114,20 +114,30 @@ class BaleDeliveryWorkerService:
         updated_at_iso: str,
         force: bool = False,
     ) -> str:
-        lock = await self._get_flush_lock(transcription_id=transcription_id)
-        async with lock:
-            if stage in _RUNNING_STAGES and not force:
-                await self._pace_flush(transcription_id=transcription_id)
-                latest = await self._adapter.backend_api.get_transcription_status(
-                    transcription_id=transcription_id
-                )
-                stage = latest.stage
-                progress_percentage = latest.progress_percentage
-                chunk_total = latest.chunk_total
-                chunk_done = latest.chunk_done
-                chunk_failed = latest.chunk_failed
-                updated_at_iso = latest.updated_at_iso
         state_store = getattr(self._adapter, "state_store", None)
+        if state_store is not None and stage in _RUNNING_STAGES and not force:
+            claimed = await state_store.mark_processed_update(
+                platform="bale",
+                update_key=f"flush-window:{chat_id}:{transcription_id}",
+                ttl_sec=max(1, self._settings.bale_delivery_flush_claim_ttl_sec),
+            )
+            if not claimed:
+                existing = await state_store.get_status_message_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                )
+                return cast("str", existing or "")
+            await asyncio.sleep(max(0.05, self._settings.bale_delivery_flush_interval_sec))
+            latest = await self._adapter.backend_api.get_transcription_status(
+                transcription_id=transcription_id
+            )
+            stage = latest.stage
+            progress_percentage = latest.progress_percentage
+            chunk_total = latest.chunk_total
+            chunk_done = latest.chunk_done
+            chunk_failed = latest.chunk_failed
+            updated_at_iso = latest.updated_at_iso
         if state_store is not None:
             delivery_key = (
                 f"delivery:{chat_id}:{transcription_id}:{stage.value}:{progress_percentage}:"
@@ -236,26 +246,27 @@ class BaleDeliveryWorkerService:
             transcription_id=transcription_id,
         )
         since_revision = int(last_revision or 0)
-        revision, partial_text = await self._adapter.backend_api.get_transcription_partial_text(
+        revision, _assembled_until_chunk, delta_text, full_text = await self._adapter.backend_api.get_transcription_partial_delta(
             transcription_id=transcription_id,
             since_revision=since_revision,
         )
-        if partial_text is None:
+        if delta_text is None:
             if stage == RequestStage.UPLOADING:
                 stream_text = "متن در حال آماده‌سازی است..."
             elif stage in _RUNNING_STAGES:
                 stream_text = "هنوز متنی برای نمایش ثبت نشده است."
             else:
                 return
-        else:
-            stream_text = partial_text[:3500]
-        stream_hash = hashlib.sha256(stream_text.encode("utf-8")).hexdigest()
-        previous_hash = await state_store.get_last_stream_hash(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-        )
-        if previous_hash == stream_hash:
+            await self._upsert_placeholder_stream_message(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                stream_text=stream_text,
+                state_store=state_store,
+            )
+            return
+
+        normalized_delta = delta_text.strip()
+        if not normalized_delta:
             await state_store.set_last_stream_revision(
                 platform="bale",
                 chat_id=chat_id,
@@ -264,12 +275,54 @@ class BaleDeliveryWorkerService:
             )
             return
 
-        stream_message_id = await state_store.get_stream_message_id(
+        previous_hash = await state_store.get_last_stream_hash(
             platform="bale",
             chat_id=chat_id,
             transcription_id=transcription_id,
         )
-        if stream_message_id is None:
+        full_stream_hash = hashlib.sha256((full_text or normalized_delta).encode("utf-8")).hexdigest()
+        if previous_hash == full_stream_hash:
+            await state_store.set_last_stream_revision(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                revision=max(since_revision, revision),
+            )
+            return
+        await self._append_stream_delta(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            delta_text=normalized_delta,
+            state_store=state_store,
+        )
+        await state_store.set_last_stream_revision(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            revision=max(since_revision, revision),
+        )
+        await state_store.set_last_stream_hash(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            stream_hash=full_stream_hash,
+        )
+
+    async def _upsert_placeholder_stream_message(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        stream_text: str,
+        state_store: AdapterStateStorePort,
+    ) -> None:
+        segment_message_id = await state_store.get_stream_segment_message_id(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=0,
+        )
+        if segment_message_id is None:
             new_stream_id = await self._adapter.delivery.send_message(
                 chat_id=chat_id,
                 text=stream_text,
@@ -281,42 +334,223 @@ class BaleDeliveryWorkerService:
                 transcription_id=transcription_id,
                 message_id=new_stream_id,
             )
-        else:
-            await self._adapter.delivery.edit_message(
+            await state_store.set_stream_segment_message_id(
+                platform="bale",
                 chat_id=chat_id,
-                message_id=stream_message_id,
+                transcription_id=transcription_id,
+                segment_index=0,
+                message_id=new_stream_id,
+            )
+            await state_store.set_stream_segment_chars(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=0,
+                char_count=len(stream_text),
+            )
+            await state_store.set_stream_segment_text(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=0,
                 text=stream_text,
+            )
+            await state_store.set_stream_segment_count(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                count=1,
+            )
+            return
+        await self._adapter.delivery.edit_message(
+            chat_id=chat_id,
+            message_id=segment_message_id,
+            text=stream_text,
+            markup=None,
+        )
+        await state_store.set_stream_segment_chars(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=0,
+            char_count=len(stream_text),
+        )
+        await state_store.set_stream_segment_text(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=0,
+            text=stream_text,
+        )
+
+    async def _append_stream_delta(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        delta_text: str,
+        state_store: AdapterStateStorePort,
+    ) -> None:
+        remaining = delta_text.strip()
+        if not remaining:
+            return
+
+        segment_count = int(
+            await state_store.get_stream_segment_count(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+            )
+            or 0
+        )
+        if segment_count <= 0:
+            first_body = remaining[:_STREAM_SEGMENT_MAX_CHARS]
+            first_message_id = await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=first_body,
                 markup=None,
             )
-        await state_store.set_last_stream_revision(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-            revision=max(since_revision, revision),
-        )
-        await state_store.set_last_stream_hash(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-            stream_hash=stream_hash,
-        )
+            await state_store.set_stream_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                message_id=first_message_id,
+            )
+            await state_store.set_stream_segment_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=0,
+                message_id=first_message_id,
+            )
+            await state_store.set_stream_segment_chars(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=0,
+                char_count=len(first_body),
+            )
+            await state_store.set_stream_segment_text(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=0,
+                text=first_body,
+            )
+            await state_store.set_stream_segment_count(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                count=1,
+            )
+            remaining = remaining[len(first_body) :].strip()
+            segment_count = 1
 
-    async def _get_flush_lock(self, *, transcription_id: str) -> asyncio.Lock:
-        async with self._flush_guard:
-            lock = self._flush_locks.get(transcription_id)
-            if lock is None:
-                lock = asyncio.Lock()
-                self._flush_locks[transcription_id] = lock
-            return lock
+        while remaining:
+            current_index = max(0, segment_count - 1)
+            current_message_id = await state_store.get_stream_segment_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=current_index,
+            )
+            current_text = (
+                await state_store.get_stream_segment_text(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                    segment_index=current_index,
+                )
+                or ""
+            )
+            if current_message_id is not None and current_text:
+                if current_text in _STREAM_PLACEHOLDERS:
+                    replacement_text = remaining[:_STREAM_SEGMENT_MAX_CHARS]
+                    await self._adapter.delivery.edit_message(
+                        chat_id=chat_id,
+                        message_id=current_message_id,
+                        text=replacement_text,
+                        markup=None,
+                    )
+                    await state_store.set_stream_segment_text(
+                        platform="bale",
+                        chat_id=chat_id,
+                        transcription_id=transcription_id,
+                        segment_index=current_index,
+                        text=replacement_text,
+                    )
+                    await state_store.set_stream_segment_chars(
+                        platform="bale",
+                        chat_id=chat_id,
+                        transcription_id=transcription_id,
+                        segment_index=current_index,
+                        char_count=len(replacement_text),
+                    )
+                    remaining = remaining[len(replacement_text) :].strip()
+                    if not remaining:
+                        return
+                    continue
+                separator = " " if not current_text.endswith((" ", "\n")) and not remaining.startswith((" ", "\n")) else ""
+                appendable = separator + remaining
+                if len(current_text) + len(appendable) <= _STREAM_SEGMENT_MAX_CHARS:
+                    new_text = current_text + appendable
+                    await self._adapter.delivery.edit_message(
+                        chat_id=chat_id,
+                        message_id=current_message_id,
+                        text=new_text,
+                        markup=None,
+                    )
+                    await state_store.set_stream_segment_text(
+                        platform="bale",
+                        chat_id=chat_id,
+                        transcription_id=transcription_id,
+                        segment_index=current_index,
+                        text=new_text,
+                    )
+                    await state_store.set_stream_segment_chars(
+                        platform="bale",
+                        chat_id=chat_id,
+                        transcription_id=transcription_id,
+                        segment_index=current_index,
+                        char_count=len(new_text),
+                    )
+                    return
 
-    async def _pace_flush(self, *, transcription_id: str) -> None:
-        interval = max(0.05, self._settings.bale_delivery_flush_interval_sec)
-        now = time.monotonic()
-        last = self._last_flush_ts.get(transcription_id, 0.0)
-        wait = interval - (now - last)
-        if wait > 0:
-            await asyncio.sleep(wait)
-        self._last_flush_ts[transcription_id] = time.monotonic()
+            chunk_body = remaining[:_STREAM_SEGMENT_MAX_CHARS]
+            new_message_id = await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=chunk_body,
+                markup=None,
+            )
+            await state_store.set_stream_segment_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=segment_count,
+                message_id=new_message_id,
+            )
+            await state_store.set_stream_segment_chars(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=segment_count,
+                char_count=len(chunk_body),
+            )
+            await state_store.set_stream_segment_text(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                segment_index=segment_count,
+                text=chunk_body,
+            )
+            segment_count += 1
+            await state_store.set_stream_segment_count(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                count=segment_count,
+            )
+            remaining = remaining[len(chunk_body) :].strip()
 
     async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
         max_chunk = 3500
@@ -454,13 +688,12 @@ class BaleCommandService:
                 chat_id=chat_id,
             )
             if recovered:
-                resolved = cast("str", recovered)
                 await state_store.set_active_transcription_id(
                     platform="bale",
                     chat_id=chat_id,
-                    transcription_id=resolved,
+                    transcription_id=recovered,
                 )
-                return resolved
+                return recovered
 
         return None
 
@@ -533,7 +766,7 @@ class BaleCommandService:
     async def privacy(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text="داده‌ها طبق سیاست نگهداری سرویس مدیریت می‌شوند.",
+            text="داده‌ها طبق سیاست نگهداری سرویس مدیریت می‌شوند.",  # noqa: RUF001
             markup=None,
         )
 

@@ -81,6 +81,15 @@ class TranscriptionPartialPayload(BaseModel):
     text: str | None = None
 
 
+class TranscriptionPartialDeltaPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    revision: int = 0
+    assembled_until_chunk: int = -1
+    delta_text: str | None = None
+    full_text: str | None = None
+
+
 _STATUS_TO_STAGE: dict[str, RequestStage] = {
     "uploading": RequestStage.UPLOADING,
     "queued": RequestStage.QUEUED,
@@ -90,7 +99,7 @@ _STATUS_TO_STAGE: dict[str, RequestStage] = {
     "failed": RequestStage.FAILED,
     "canceled": RequestStage.CANCELED,
 }
-_PARTIAL_TEXT_TAIL_CHARS = 3200
+_PARTIAL_TEXT_MAX_CHARS = 12000
 
 
 def _display_progress(
@@ -256,7 +265,31 @@ class BaleBackendApiClient:
         text = body.text
         if not isinstance(text, str) or not text.strip():
             return body.revision, None
-        return body.revision, text[-_PARTIAL_TEXT_TAIL_CHARS:]
+        return body.revision, text[:_PARTIAL_TEXT_MAX_CHARS]
+
+    async def get_transcription_partial_delta(
+        self,
+        *,
+        transcription_id: str,
+        since_revision: int = 0,
+    ) -> tuple[int, int, str | None, str | None]:
+        started = time.monotonic()
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}/partial-delta",
+            params={"since_revision": max(0, since_revision)},
+        )
+        await metrics_store.record(
+            metric_name="adapter_partial_fetch_latency_ms",
+            value=max(0.0, (time.monotonic() - started) * 1000.0),
+            tags={"platform": "bale", "status": str(response.status_code), "mode": "delta"},
+        )
+        if response.status_code == 204:
+            return since_revision, -1, None, None
+        body = TranscriptionPartialDeltaPayload.model_validate(response.json())
+        delta_text = body.delta_text if isinstance(body.delta_text, str) and body.delta_text.strip() else None
+        full_text = body.full_text if isinstance(body.full_text, str) and body.full_text.strip() else None
+        return body.revision, body.assembled_until_chunk, delta_text, full_text
 
     async def _try_get_partial_preview(self, *, transcription_id: str) -> str | None:
         started = time.monotonic()
@@ -276,7 +309,7 @@ class BaleBackendApiClient:
         text = body.text
         if not isinstance(text, str) or not text.strip():
             return None
-        return text[-_PARTIAL_TEXT_TAIL_CHARS:]
+        return text[:_PARTIAL_TEXT_MAX_CHARS]
 
     async def _request(
         self,

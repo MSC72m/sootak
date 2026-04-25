@@ -27,6 +27,7 @@ from sootak.modules.transcription.infrastructure.models import (
     IdempotencyRecordModel,
     TranscriptionChunkModel,
     TranscriptionModel,
+    TranscriptionPartialRevisionModel,
     UploadSessionModel,
     UserModel,
 )
@@ -276,15 +277,14 @@ class SqlAlchemyTranscriptionRepository:
 
         if session.transcription_id:
             transcription = await self._session.get(TranscriptionModel, session.transcription_id)
-            if transcription is not None:
-                if status in {UploadStatus.INITIATED, UploadStatus.UPLOADING}:
-                    transcription.status = TranscriptionStatus.UPLOADING
-                    base = transcription_progress_for_status(TranscriptionStatus.UPLOADING)
-                    queued = transcription_progress_for_status(TranscriptionStatus.QUEUED)
-                    transcription.progress_percentage = min(
-                        queued,
-                        max(base, session.progress_percentage),
-                    )
+            if transcription is not None and status in {UploadStatus.INITIATED, UploadStatus.UPLOADING}:
+                transcription.status = TranscriptionStatus.UPLOADING
+                base = transcription_progress_for_status(TranscriptionStatus.UPLOADING)
+                queued = transcription_progress_for_status(TranscriptionStatus.QUEUED)
+                transcription.progress_percentage = min(
+                    queued,
+                    max(base, session.progress_percentage),
+                )
 
         await self._session.commit()
 
@@ -429,7 +429,7 @@ class SqlAlchemyTranscriptionRepository:
         chunk.processing_started_at = None
         chunk.transcript_raw = transcript_raw
 
-        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        transcription = await self._lock_transcription(transcription_id=transcription_id)
         if transcription is None:
             await self._session.commit()
             return
@@ -437,42 +437,7 @@ class SqlAlchemyTranscriptionRepository:
             await self._session.rollback()
             return
 
-        transcription.chunk_done = (transcription.chunk_done or 0) + 1
-        await self._session.flush()
-
-        next_index = (transcription.assembled_until_chunk or -1) + 1
-        assembled_parts: list[str] = []
-        while True:
-            stmt: Select[tuple[TranscriptionChunkModel]] = select(TranscriptionChunkModel).where(
-                TranscriptionChunkModel.transcription_id == transcription_id,
-                TranscriptionChunkModel.chunk_index == next_index,
-                TranscriptionChunkModel.status == ChunkStatus.DONE,
-            )
-            row = (await self._session.execute(stmt)).scalar_one_or_none()
-            if row is None:
-                break
-            assembled_parts.append(row.transcript_raw or "")
-            next_index += 1
-
-        if assembled_parts:
-            transcription.assembled_until_chunk = next_index - 1
-            transcription.partial_text = (transcription.partial_text + " " + " ".join(assembled_parts)).strip()
-            transcription.partial_revision = (transcription.partial_revision or 0) + 1
-            transcription.status = TranscriptionStatus.PARTIAL_AVAILABLE
-
-        transcription.progress_percentage = transcription_progress_for_processing(
-            chunk_done=transcription.chunk_done,
-            chunk_failed=transcription.chunk_failed,
-            chunk_total=transcription.chunk_total,
-        )
-
-        if transcription.chunk_total > 0 and transcription.chunk_done >= transcription.chunk_total:
-            transcription.status = TranscriptionStatus.COMPLETED
-            transcription.progress_percentage = transcription_progress_for_status(
-                TranscriptionStatus.COMPLETED
-            )
-            transcription.raw_complete_text = transcription.partial_text
-            transcription.completed_at = utcnow()
+        await self._recompute_transcription_aggregate(transcription=transcription)
 
         await self._session.commit()
 
@@ -496,29 +461,113 @@ class SqlAlchemyTranscriptionRepository:
             chunk.processing_started_at = None
             chunk.transcript_raw = error_message
 
-        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        transcription = await self._lock_transcription(transcription_id=transcription_id)
         if transcription is not None:
             if transcription.status == TranscriptionStatus.CANCELED:
                 await self._session.rollback()
                 return
-            if is_new_failure and (transcription.chunk_failed or 0) >= 0:
-                if transcription.chunk_done + transcription.chunk_failed < transcription.chunk_total:
-                    transcription.chunk_failed = (transcription.chunk_failed or 0) + 1
-            transcription.progress_percentage = transcription_progress_for_processing(
-                chunk_done=transcription.chunk_done,
-                chunk_failed=transcription.chunk_failed,
-                chunk_total=transcription.chunk_total,
-            )
-            if transcription.chunk_total > 0 and (
-                (transcription.chunk_done or 0) + (transcription.chunk_failed or 0)
-            ) >= transcription.chunk_total:
-                transcription.status = TranscriptionStatus.FAILED
-                transcription.progress_percentage = transcription_progress_for_status(
-                    TranscriptionStatus.FAILED
-                )
-                transcription.completed_at = utcnow()
+            await self._recompute_transcription_aggregate(transcription=transcription)
 
         await self._session.commit()
+
+    async def _lock_transcription(self, *, transcription_id: str) -> TranscriptionModel | None:
+        stmt: Select[tuple[TranscriptionModel]] = (
+            select(TranscriptionModel)
+            .where(TranscriptionModel.id == transcription_id)
+            .with_for_update()
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def _recompute_transcription_aggregate(
+        self,
+        *,
+        transcription: TranscriptionModel,
+    ) -> None:
+        stmt: Select[tuple[TranscriptionChunkModel]] = (
+            select(TranscriptionChunkModel)
+            .where(TranscriptionChunkModel.transcription_id == transcription.id)
+            .order_by(TranscriptionChunkModel.chunk_index.asc())
+        )
+        chunks = list((await self._session.execute(stmt)).scalars().all())
+
+        transcription.chunk_done = sum(1 for chunk in chunks if chunk.status == ChunkStatus.DONE)
+        transcription.chunk_failed = sum(1 for chunk in chunks if chunk.status == ChunkStatus.FAILED)
+
+        next_index = 0
+        assembled_parts: list[str] = []
+        while next_index < len(chunks):
+            chunk = chunks[next_index]
+            if chunk.chunk_index != next_index or chunk.status != ChunkStatus.DONE:
+                break
+            assembled_parts.append(chunk.transcript_raw or "")
+            next_index += 1
+
+        transcription.assembled_until_chunk = next_index - 1
+        assembled_text = " ".join(part for part in assembled_parts if part).strip()
+        previous_text = transcription.partial_text or ""
+        if assembled_text != previous_text:
+            delta_text = assembled_text[len(previous_text) :].strip() if assembled_text.startswith(previous_text) else assembled_text
+            transcription.partial_text = assembled_text
+            transcription.partial_revision = max(0, transcription.partial_revision or 0) + 1
+            self._session.add(
+                TranscriptionPartialRevisionModel(
+                    id=new_id("tpr"),
+                    transcription_id=transcription.id,
+                    revision=transcription.partial_revision,
+                    assembled_until_chunk=transcription.assembled_until_chunk,
+                    delta_text=delta_text,
+                    full_text=assembled_text,
+                )
+            )
+
+        total_finalized = transcription.chunk_done + transcription.chunk_failed
+        transcription.progress_percentage = transcription_progress_for_processing(
+            chunk_done=transcription.chunk_done,
+            chunk_failed=transcription.chunk_failed,
+            chunk_total=transcription.chunk_total,
+        )
+
+        if transcription.chunk_total > 0 and transcription.chunk_done >= transcription.chunk_total:
+            transcription.status = TranscriptionStatus.COMPLETED
+            transcription.progress_percentage = transcription_progress_for_status(
+                TranscriptionStatus.COMPLETED
+            )
+            transcription.raw_complete_text = transcription.partial_text
+            transcription.completed_at = utcnow()
+            return
+
+        if transcription.chunk_total > 0 and total_finalized >= transcription.chunk_total:
+            transcription.status = TranscriptionStatus.FAILED
+            transcription.progress_percentage = transcription_progress_for_status(
+                TranscriptionStatus.FAILED
+            )
+            transcription.completed_at = utcnow()
+            return
+
+        if transcription.assembled_until_chunk >= 0:
+            transcription.status = TranscriptionStatus.PARTIAL_AVAILABLE
+            transcription.completed_at = None
+            return
+
+        transcription.status = TranscriptionStatus.PROCESSING
+        transcription.completed_at = None
+
+    async def get_partial_revision_after(
+        self,
+        *,
+        transcription_id: str,
+        since_revision: int,
+    ) -> TranscriptionPartialRevisionModel | None:
+        stmt: Select[tuple[TranscriptionPartialRevisionModel]] = (
+            select(TranscriptionPartialRevisionModel)
+            .where(
+                TranscriptionPartialRevisionModel.transcription_id == transcription_id,
+                TranscriptionPartialRevisionModel.revision > max(0, since_revision),
+            )
+            .order_by(TranscriptionPartialRevisionModel.revision.asc())
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def mark_chunk_processing(
         self,

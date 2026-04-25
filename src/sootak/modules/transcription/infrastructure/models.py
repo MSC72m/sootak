@@ -213,6 +213,21 @@ class TranscriptionChunkModel(Base):
     )
 
 
+class TranscriptionPartialRevisionModel(Base):
+    __tablename__ = "transcription_partial_revisions"
+    __table_args__ = (
+        Index("ix_tpartial_revisions_tid_revision", "transcription_id", "revision", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    transcription_id: Mapped[str] = mapped_column(ForeignKey("transcriptions.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    assembled_until_chunk: Mapped[int] = mapped_column(Integer, nullable=False, default=-1)
+    delta_text: Mapped[str] = mapped_column(Text(), nullable=False, default="")
+    full_text: Mapped[str] = mapped_column(Text(), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class AsrProviderLimitModel(Base):
     __tablename__ = "asr_provider_limits"
 

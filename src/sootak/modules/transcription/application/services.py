@@ -6,6 +6,7 @@ from sootak.app.api.schemas import (
     CreateTranscriptionRequest,
     CreateTranscriptionResponse,
     GetTranscriptionResponse,
+    PartialDeltaResponse,
     PartialResponse,
     PollUrls,
     ResultResponse,
@@ -197,6 +198,38 @@ class TranscriptionService:
 
         return result
 
+    async def get_partial_delta(
+        self, *, transcription_id: str, since_revision: int
+    ) -> PartialDeltaResponse | None:
+        entity = await self._repository.get_by_id(transcription_id)
+        if entity is None:
+            raise NotFoundError("transcription not found")
+        revision = await self._repository.get_partial_revision_after(
+            transcription_id=transcription_id,
+            since_revision=since_revision,
+        )
+        if revision is None:
+            if since_revision < entity.partial_revision and entity.partial_text.strip():
+                return PartialDeltaResponse(
+                    transcription_id=transcription_id,
+                    status=entity.status,
+                    revision=entity.partial_revision,
+                    assembled_until_chunk=entity.assembled_until_chunk,
+                    delta_text=entity.partial_text,
+                    full_text=entity.partial_text,
+                    updated_at=entity.updated_at,
+                )
+            return None
+        return PartialDeltaResponse(
+            transcription_id=transcription_id,
+            status=entity.status,
+            revision=revision.revision,
+            assembled_until_chunk=revision.assembled_until_chunk,
+            delta_text=revision.delta_text,
+            full_text=revision.full_text,
+            updated_at=entity.updated_at,
+        )
+
     async def get_result(self, transcription_id: str) -> ResultResponse:
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
@@ -289,7 +322,7 @@ class TranscriptionService:
             older_than_seconds=settings.worker_chunk_orphan_recovery_age_sec,
             error_message=self._ORPHANED_CHUNK_ERROR,
         )
-        return recovered
+        return int(recovered)
 
 
 @dataclass(slots=True)

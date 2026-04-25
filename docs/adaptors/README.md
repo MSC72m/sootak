@@ -1,6 +1,6 @@
-# Adapter Docs (Phase 3 Lock)
+# Adapter Docs
 
-This section locks the shared bot adapter product/engineering design before implementation.
+This section documents the shared bot-adapter runtime and UX contract as it currently works after the Phase 3 hardening passes.
 
 Scope:
 - Bale-first adapter implementation.
@@ -14,13 +14,19 @@ Decision lock from product direction:
 - Language: Persian-first UX copy.
 - Internal/backend contracts, code identifiers, queue names, logs, and metrics stay English.
 - Canonical UI term: "درخواست رونویسی" (never show "job" in user-facing copy).
-- Progress UX: single editable status card with 2-3 second throttled updates.
+- Progress UX: one editable status card plus one or more transcript stream messages.
 - Action set while running: refresh + cancel only (no pause/resume).
 - Safir is out of scope for Phase 3 adapter runtime.
 
 Terminology note:
 - In this section, "adapter" means bot-platform connector (Bale/Telegram/Rubika/Eita).
 - Web client is not part of this adapter runtime surface and can keep its own API/UI concerns.
+
+Current runtime notes:
+- The status card and transcript stream are separate channels.
+- Adapters should prefer backend partial-delta revisions over snapshot polling when they need deterministic incremental transcript delivery.
+- The Bale implementation now preserves all streamed text across message-length limits by opening continuation messages instead of trimming the text body.
+- Update coalescing is distributed and Redis-backed; it is not an in-process only throttle anymore.
 
 Documents:
 - `docs/adaptors/adapter-ux-contract-v1.md`
