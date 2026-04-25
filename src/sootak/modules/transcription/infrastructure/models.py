@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -25,7 +26,7 @@ from sootak.modules.transcription.domain.events import TranscriptionEventType
 from sootak.platform.db.base import Base
 
 
-def _enum_values(enum_cls: type) -> list[str]:
+def _enum_values(enum_cls: Any) -> list[str]:
     return [str(member.value) for member in enum_cls]
 
 
@@ -200,6 +201,10 @@ class TranscriptionChunkModel(Base):
     end_sec: Mapped[float] = mapped_column()
     chunk_object_key: Mapped[str] = mapped_column(Text())
     transcript_raw: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    processing_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

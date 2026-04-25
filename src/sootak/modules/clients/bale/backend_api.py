@@ -93,6 +93,26 @@ _STATUS_TO_STAGE: dict[str, RequestStage] = {
 _PARTIAL_TEXT_TAIL_CHARS = 3200
 
 
+def _display_progress(
+    *,
+    stage: RequestStage,
+    raw_progress: int,
+    chunk_total: int,
+    chunk_done: int,
+    chunk_failed: int,
+) -> int:
+    if stage == RequestStage.UPLOADING:
+        return 0
+    if stage in {RequestStage.QUEUED, RequestStage.PROCESSING, RequestStage.PARTIAL_AVAILABLE}:
+        if chunk_total > 0:
+            processed = min(chunk_total, max(0, chunk_done + chunk_failed))
+            return min(99, 50 + int((processed / chunk_total) * 50))
+        return 50
+    if stage in {RequestStage.COMPLETED, RequestStage.FAILED, RequestStage.CANCELED}:
+        return 100
+    return max(0, min(100, raw_progress))
+
+
 class BaleBackendApiClient:
     def __init__(
         self,
@@ -125,7 +145,7 @@ class BaleBackendApiClient:
             "user_id": user_id,
         }
         response = await self._request("POST", "/v1/uploads/initiate", json=payload)
-        return cast(InitiateUploadResponse, InitiateUploadResponse.model_validate(response.json()))
+        return cast("InitiateUploadResponse", InitiateUploadResponse.model_validate(response.json()))
 
     async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[SignedPart]:
         response = await self._request(
@@ -134,7 +154,7 @@ class BaleBackendApiClient:
             json={"part_numbers": list(range(1, total_parts + 1))},
         )
         body = SignPartsResponse.model_validate(response.json())
-        return cast(list[SignedPart], body.parts)
+        return cast("list[SignedPart]", body.parts)
 
     async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None:
         await self._request(
@@ -166,7 +186,7 @@ class BaleBackendApiClient:
             },
         )
         return cast(
-            StartTranscriptionResponse,
+            "StartTranscriptionResponse",
             StartTranscriptionResponse.model_validate(response.json()),
         )
 
@@ -180,7 +200,13 @@ class BaleBackendApiClient:
         return RequestStatusView(
             transcription_id=transcription_id,
             stage=stage,
-            progress_percentage=int(payload.progress.progress_percentage),
+            progress_percentage=_display_progress(
+                stage=stage,
+                raw_progress=int(payload.progress.progress_percentage),
+                chunk_total=int(payload.progress.chunk_total),
+                chunk_done=int(payload.progress.chunk_done),
+                chunk_failed=int(payload.progress.chunk_failed),
+            ),
             chunk_total=int(payload.progress.chunk_total),
             chunk_done=int(payload.progress.chunk_done),
             chunk_failed=int(payload.progress.chunk_failed),

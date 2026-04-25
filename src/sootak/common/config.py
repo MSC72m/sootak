@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     worker_chunk_order_enforced: bool = False
     worker_chunk_turn_wait_timeout_sec: float = 240.0
     worker_chunk_turn_poll_interval_sec: float = 0.25
+    worker_chunk_orphan_recovery_enabled: bool = True
+    worker_chunk_orphan_recovery_age_sec: float = 180.0
 
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7
@@ -58,7 +60,7 @@ class Settings(BaseSettings):
     chunk_min_sec: float = 15.0
     chunk_target_sec: float = 25.0
     chunk_max_sec: float = 40.0
-    chunk_search_radius_sec: float = 6.0
+    chunk_search_radius_sec: float = 7.0
     chunk_silence_noise_db: float = -38.0
     chunk_silence_min_duration_sec: float = 0.25
 
@@ -92,7 +94,7 @@ class Settings(BaseSettings):
     bale_api_base_url: str = "https://tapi.bale.ai"
     bale_api_file_base_url: str | None = None
     bale_backend_api_base_url: str = "http://app:8000"
-    bale_backend_api_timeout_sec: float = 30.0
+    bale_backend_api_timeout_sec: float = 60.0
     bale_backend_retry_max_attempts: int = 3
     bale_backend_retry_base_delay_sec: float = 0.2
     bale_backend_retry_max_delay_sec: float = 2.0
@@ -105,7 +107,7 @@ class Settings(BaseSettings):
     bale_delivery_retry_max_delay_sec: float = 5.0
     bale_delivery_flush_interval_sec: float = 0.9
     bale_miniapp_url: str = ""
-    bale_media_download_timeout_sec: float = 300.0
+    bale_media_download_timeout_sec: float = 600.0
     bale_media_download_retries: int = 4
 
     metrics_db_enabled: bool = True

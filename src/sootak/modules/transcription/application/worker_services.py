@@ -6,7 +6,6 @@ from typing import Any, Awaitable, Callable
 
 from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
-from sootak.common.errors import ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.config import ChunkConfig
 from sootak.modules.transcription.application.contracts import (
@@ -88,7 +87,9 @@ async def _run_idempotent_worker_job(
             value=duration_ms,
             tags=tags,
         )
-    except (RuntimeError, ValueError, ValidationError) as exc:
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
         duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
         await metrics_store.record(
             metric_name=f"{metric_name_prefix}_duration_ms",
@@ -262,6 +263,10 @@ class PrepareTranscriptionWorkerService:
 
 
 class TranscribeChunkWorkerService:
+    _ORPHANED_CHUNK_ERROR = (
+        "chunk worker stalled after claim and was recovered by orphan sweep"
+    )
+
     def __init__(
         self,
         *,
@@ -282,8 +287,15 @@ class TranscribeChunkWorkerService:
 
     async def handle(self, envelope: MessageEnvelope, payload: ChunkPayload) -> None:
         async def core_work() -> tuple[str, dict[str, Any]]:
+            await self._recover_orphaned_chunks(transcription_id=payload.transcription_id)
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 return payload.chunk_id, {"transcript_chars": 0.0, "canceled": 1.0}
+            claimed_for_processing = await self._repository.mark_chunk_processing(
+                transcription_id=payload.transcription_id,
+                chunk_id=payload.chunk_id,
+            )
+            if not claimed_for_processing:
+                return payload.chunk_id, {"transcript_chars": 0.0, "skipped": 1.0}
             await self._wait_for_chunk_turn(
                 transcription_id=payload.transcription_id,
                 chunk_index=payload.chunk_index,
@@ -416,6 +428,18 @@ class TranscribeChunkWorkerService:
                     "message_id": envelope.message_id,
                 },
             )
+            entity = await self._repository.get_by_id(payload.transcription_id)
+            if (
+                entity is not None
+                and entity.source_channel == SourceChannel.BALE
+                and self._publisher is not None
+            ):
+                await self._publisher.publish_adapter_bale_orchestrate(
+                    transcription_id=payload.transcription_id,
+                    chat_id=entity.user_id,
+                    trace_id=envelope.trace_id,
+                    force=False,
+                )
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
 
         await _run_idempotent_worker_job(
@@ -489,3 +513,12 @@ class TranscribeChunkWorkerService:
                 f"(duration={chunk_duration_sec:.2f}s chars={len(normalized)})"
             )
         raise RuntimeError("failed to produce transcript")
+
+    async def _recover_orphaned_chunks(self, *, transcription_id: str) -> None:
+        if not self._settings.worker_chunk_orphan_recovery_enabled:
+            return
+        await self._repository.recover_orphaned_chunks(
+            transcription_id=transcription_id,
+            older_than_seconds=self._settings.worker_chunk_orphan_recovery_age_sec,
+            error_message=self._ORPHANED_CHUNK_ERROR,
+        )

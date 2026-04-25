@@ -107,6 +107,14 @@ class TranscriptionRepository(Protocol):
         transcription_id: str,
     ) -> str | None: ...
 
+    async def recover_orphaned_chunks(
+        self,
+        *,
+        transcription_id: str,
+        older_than_seconds: float,
+        error_message: str,
+    ) -> int: ...
+
 
 class QueuePublisherPort(Protocol):
     async def publish_prepare(
@@ -217,6 +225,13 @@ class WorkerTranscriptionRepository(Protocol):
         transcript_raw: str,
     ) -> None: ...
 
+    async def mark_chunk_processing(
+        self,
+        *,
+        transcription_id: str,
+        chunk_id: str,
+    ) -> bool: ...
+
     async def mark_chunk_failed(
         self,
         *,
@@ -241,3 +256,11 @@ class WorkerTranscriptionRepository(Protocol):
         transcription_id: str,
         chunk_index: int,
     ) -> bool: ...
+
+    async def recover_orphaned_chunks(
+        self,
+        *,
+        transcription_id: str,
+        older_than_seconds: float,
+        error_message: str,
+    ) -> int: ...

@@ -745,12 +745,27 @@ class BaleCommandService:
                 return
         assert transcription_id is not None
         if _is_pending_transcription_id(transcription_id):
-            await self._adapter.state_store.clear_active_transcription_id(platform="bale", chat_id=chat_id)
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text="درخواست در مرحله بارگذاری اولیه بود و لغو شد.",
-                markup=None,
+            canceled_view = RequestStatusView(
+                transcription_id=transcription_id,
+                stage=RequestStage.CANCELED,
+                progress_percentage=100,
+                chunk_total=0,
+                chunk_done=0,
+                chunk_failed=0,
+                partial_preview=None,
+                updated_at_iso=datetime.now(tz=UTC).isoformat(),
             )
+            await self._adapter.upsert_status_card(
+                chat_id=chat_id,
+                view=canceled_view,
+                force=True,
+            )
+            await self._adapter.state_store.set_recent_last_transcription_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+            )
+            await self._adapter.state_store.clear_active_transcription_id(platform="bale", chat_id=chat_id)
             return
         await self._adapter.backend_api.cancel_transcription(transcription_id=transcription_id)
         await self._adapter.delivery.send_message(
@@ -891,7 +906,8 @@ class BaleCommandService:
     @staticmethod
     def _download_timeout_sec(*, file_size_bytes: int) -> float:
         settings = get_settings()
-        baseline = max(30.0, settings.bale_media_download_timeout_sec)
+        configured_timeout = float(settings.bale_media_download_timeout_sec)
+        baseline = max(30.0, configured_timeout)
         if file_size_bytes <= 0:
             return baseline
         # Keep headroom for slower links without waiting forever.
@@ -933,7 +949,7 @@ class BaleMediaIngestWorkerService:
                     "transcription_id": "n/a",
                     "message_id": "n/a",
                     "file_id": file_id,
-                    "filename": filename,
+                    "media_filename": filename,
                     "file_size_bytes": file_size_bytes,
                     "error_type": type(exc).__name__,
                 },

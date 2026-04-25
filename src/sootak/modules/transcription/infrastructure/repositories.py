@@ -1,6 +1,8 @@
-from typing import cast
+from datetime import UTC, datetime, timedelta
+import logging
+from typing import TYPE_CHECKING, cast
 
-from sqlalchemy import Select, delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +30,14 @@ from sootak.modules.transcription.infrastructure.models import (
     UploadSessionModel,
     UserModel,
 )
+from sootak.platform.metrics.store import get_metrics_store
+
+
+if TYPE_CHECKING:
+    from sqlalchemy import Select
+
+logger = logging.getLogger(__name__)
+metrics_store = get_metrics_store()
 
 
 class SqlAlchemyTranscriptionRepository:
@@ -209,7 +219,7 @@ class SqlAlchemyTranscriptionRepository:
         session = await self._session.get(UploadSessionModel, existing.result_ref)
         if session is None:
             return None
-        return cast(str, session.id)
+        return cast("str", session.id)
 
     async def attach_upload_session_to_transcription(
         self,
@@ -221,10 +231,10 @@ class SqlAlchemyTranscriptionRepository:
         if session is None:
             return None
         if session.transcription_id and session.transcription_id != transcription_id:
-            return cast(str, session.transcription_id)
+            return cast("str", session.transcription_id)
         session.transcription_id = transcription_id
         await self._session.commit()
-        return cast(str, session.transcription_id)
+        return cast("str", session.transcription_id)
 
     async def get_upload_session(self, *, upload_id: str) -> UploadSession | None:
         session = await self._session.get(UploadSessionModel, upload_id)
@@ -372,7 +382,7 @@ class SqlAlchemyTranscriptionRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
-        return cast(str | None, row.result_ref)
+        return cast("str | None", row.result_ref)
 
     async def create_chunks(
         self,
@@ -416,6 +426,7 @@ class SqlAlchemyTranscriptionRepository:
             return
 
         chunk.status = ChunkStatus.DONE
+        chunk.processing_started_at = None
         chunk.transcript_raw = transcript_raw
 
         transcription = await self._session.get(TranscriptionModel, transcription_id)
@@ -482,6 +493,7 @@ class SqlAlchemyTranscriptionRepository:
         is_new_failure = chunk.status != ChunkStatus.FAILED
         if is_new_failure:
             chunk.status = ChunkStatus.FAILED
+            chunk.processing_started_at = None
             chunk.transcript_raw = error_message
 
         transcription = await self._session.get(TranscriptionModel, transcription_id)
@@ -492,6 +504,11 @@ class SqlAlchemyTranscriptionRepository:
             if is_new_failure and (transcription.chunk_failed or 0) >= 0:
                 if transcription.chunk_done + transcription.chunk_failed < transcription.chunk_total:
                     transcription.chunk_failed = (transcription.chunk_failed or 0) + 1
+            transcription.progress_percentage = transcription_progress_for_processing(
+                chunk_done=transcription.chunk_done,
+                chunk_failed=transcription.chunk_failed,
+                chunk_total=transcription.chunk_total,
+            )
             if transcription.chunk_total > 0 and (
                 (transcription.chunk_done or 0) + (transcription.chunk_failed or 0)
             ) >= transcription.chunk_total:
@@ -502,6 +519,37 @@ class SqlAlchemyTranscriptionRepository:
                 transcription.completed_at = utcnow()
 
         await self._session.commit()
+
+    async def mark_chunk_processing(
+        self,
+        *,
+        transcription_id: str,
+        chunk_id: str,
+    ) -> bool:
+        chunk = await self._session.get(TranscriptionChunkModel, chunk_id)
+        if chunk is None:
+            return False
+
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is None:
+            await self._session.rollback()
+            return False
+        if transcription.status in {
+            TranscriptionStatus.CANCELED,
+            TranscriptionStatus.FAILED,
+            TranscriptionStatus.COMPLETED,
+        }:
+            await self._session.rollback()
+            return False
+        if chunk.status in {ChunkStatus.DONE, ChunkStatus.FAILED, ChunkStatus.CANCELED}:
+            await self._session.rollback()
+            return False
+
+        chunk.status = ChunkStatus.PROCESSING
+        if chunk.processing_started_at is None:
+            chunk.processing_started_at = utcnow()
+        await self._session.commit()
+        return True
 
     async def is_canceled(self, *, transcription_id: str) -> bool:
         transcription = await self._session.get(TranscriptionModel, transcription_id)
@@ -525,6 +573,85 @@ class SqlAlchemyTranscriptionRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return row is None
 
+    async def recover_orphaned_chunks(
+        self,
+        *,
+        transcription_id: str,
+        older_than_seconds: float,
+        error_message: str,
+    ) -> int:
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is None:
+            return 0
+        if transcription.status in {
+            TranscriptionStatus.CANCELED,
+            TranscriptionStatus.FAILED,
+            TranscriptionStatus.COMPLETED,
+        }:
+            return 0
+
+        cutoff = datetime.now(tz=UTC) - timedelta(seconds=max(1.0, older_than_seconds))
+        stmt: Select[tuple[TranscriptionChunkModel]] = (
+            select(TranscriptionChunkModel)
+            .join(
+                IdempotencyRecordModel,
+                IdempotencyRecordModel.scope_key == ("transcription.chunk:" + TranscriptionChunkModel.id),
+            )
+            .where(
+                TranscriptionChunkModel.transcription_id == transcription_id,
+                TranscriptionChunkModel.status.in_([ChunkStatus.PENDING, ChunkStatus.PROCESSING]),
+                IdempotencyRecordModel.scope == "internal_message",
+                IdempotencyRecordModel.result_ref.is_(None),
+                IdempotencyRecordModel.created_at <= cutoff,
+                or_(
+                    TranscriptionChunkModel.processing_started_at.is_(None),
+                    TranscriptionChunkModel.processing_started_at <= cutoff,
+                ),
+            )
+        )
+        chunks = list((await self._session.execute(stmt)).scalars().all())
+        if not chunks:
+            return 0
+
+        recovered = 0
+        now = datetime.now(tz=UTC)
+        for chunk in chunks:
+            age_sec = max(
+                0.0,
+                (
+                    now - (
+                        chunk.processing_started_at
+                        or chunk.updated_at
+                        or chunk.created_at
+                    ).astimezone(UTC)
+                ).total_seconds(),
+            )
+            await self.mark_chunk_failed(
+                transcription_id=transcription_id,
+                chunk_id=chunk.id,
+                error_message=error_message,
+            )
+            await self.release_internal_message(idempotency_key=f"transcription.chunk:{chunk.id}")
+            logger.warning(
+                "recovered orphaned chunk",
+                extra={
+                    "trace_id": "n/a",
+                    "chat_id": "n/a",
+                    "transcription_id": transcription_id,
+                    "message_id": "n/a",
+                    "chunk_id": chunk.id,
+                    "chunk_index": chunk.chunk_index,
+                    "age_sec": round(age_sec, 3),
+                },
+            )
+            await metrics_store.record(
+                metric_name="worker_chunk_orphan_recovered",
+                value=1.0,
+                tags={"source": "repository_sweep"},
+            )
+            recovered += 1
+        return recovered
+
     async def cancel_transcription(
         self,
         *,
@@ -542,6 +669,15 @@ class SqlAlchemyTranscriptionRepository:
 
         if row.status == TranscriptionStatus.CANCELED:
             return _to_entity(row)
+
+        chunk_stmt: Select[tuple[TranscriptionChunkModel]] = select(TranscriptionChunkModel).where(
+            TranscriptionChunkModel.transcription_id == transcription_id,
+            TranscriptionChunkModel.status.in_([ChunkStatus.PENDING, ChunkStatus.PROCESSING]),
+        )
+        chunk_rows = (await self._session.execute(chunk_stmt)).scalars().all()
+        for chunk in chunk_rows:
+            chunk.status = ChunkStatus.CANCELED
+            chunk.processing_started_at = None
 
         row.status = TranscriptionStatus.CANCELED
         row.progress_percentage = 100

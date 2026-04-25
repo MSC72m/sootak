@@ -19,11 +19,19 @@ from sootak.modules.transcription.application.contracts import (
     QueuePublisherPort,
     TranscriptionRepository,
 )
-from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.enums import (
+    SourceChannel,
+    TranscriptionStatus,
+    UploadStatus,
+)
 from sootak.modules.transcription.domain.events import TranscriptionEvent
 
 
 class TranscriptionService:
+    _ORPHANED_CHUNK_ERROR = (
+        "chunk worker stalled after claim and was recovered by orphan sweep"
+    )
+
     def __init__(
         self,
         *,
@@ -123,6 +131,9 @@ class TranscriptionService:
 
     async def get_status(self, transcription_id: str) -> GetTranscriptionResponse:
         cache_key = f"transcription:status:{transcription_id}"
+        recovered = await self._recover_orphaned_chunks(transcription_id=transcription_id)
+        if recovered > 0 and self._cache:
+            await self._cache.delete(key=cache_key)
         if self._cache:
             cached = await self._cache.get(key=cache_key)
             if cached:
@@ -156,6 +167,11 @@ class TranscriptionService:
         self, *, transcription_id: str, since_revision: int
     ) -> PartialResponse | None:
         cache_key = f"transcription:partial:{transcription_id}:{since_revision}"
+        recovered = await self._recover_orphaned_chunks(
+            transcription_id=transcription_id,
+        )
+        if recovered > 0 and self._cache:
+            await self._cache.delete(key=cache_key)
         if self._cache:
             cached = await self._cache.get(key=cache_key)
             if cached:
@@ -261,6 +277,19 @@ class TranscriptionService:
                 result_url=f"/v1/transcriptions/{entity_id}/result",
             ),
         )
+
+    async def _recover_orphaned_chunks(self, *, transcription_id: str) -> int:
+        from sootak.common.config import get_settings
+
+        settings = get_settings()
+        if not settings.worker_chunk_orphan_recovery_enabled:
+            return 0
+        recovered = await self._repository.recover_orphaned_chunks(
+            transcription_id=transcription_id,
+            older_than_seconds=settings.worker_chunk_orphan_recovery_age_sec,
+            error_message=self._ORPHANED_CHUNK_ERROR,
+        )
+        return recovered
 
 
 @dataclass(slots=True)
