@@ -37,7 +37,7 @@ class AdapterStatusCardService:
         force: bool = False,
     ) -> str:
         text, markup = self._formatter.render_status_card(view=view)
-        render_hash = hashlib.sha256(f"{text}|{markup}".encode("utf-8")).hexdigest()
+        render_hash = hashlib.sha256(f"{text}|{markup}".encode()).hexdigest()
 
         existing_message_id = await self._state_store.get_status_message_id(
             platform=self._platform,

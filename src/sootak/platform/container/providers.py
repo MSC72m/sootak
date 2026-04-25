@@ -1,15 +1,13 @@
 from functools import lru_cache
+
 import httpx
 
 from sootak.modules.audio_chunking.service import AudioChunkingService
 from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
-from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.modules.transcription.application.services import TranscriptionService
-from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
+from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.platform.asr.call_limiter import AsrCallLimiter, AsrLimitConfigProvider
 from sootak.platform.asr.factory import build_asr_adapter
-from sootak.platform.db.session import get_db_session
-from sootak.platform.metrics.store import get_metrics_store
 from sootak.platform.queue.publisher import QueuePublisher
 from sootak.platform.storage.s3 import S3Storage
 

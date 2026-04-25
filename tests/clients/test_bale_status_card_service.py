@@ -1,6 +1,6 @@
+from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.base.contracts import DeliveryMarkup, RequestStage, RequestStatusView
 from sootak.modules.clients.base.state_store import BaseAdapterStateStore
-from sootak.modules.clients.bale.service import BaleAdapterService
 
 
 class _FakePersistentStateStore(BaseAdapterStateStore):

@@ -3,11 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import time
 from pathlib import Path
+import time
 from urllib import request
-from urllib.error import HTTPError
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+
 
 API_BASE_URL = os.getenv("SOOTAK_API_BASE", "http://127.0.0.1:8000")
 FIXTURE_PATH = Path(os.getenv("SOOTAK_TEST_FIXTURE", "tests/fixtures/harvard.wav"))

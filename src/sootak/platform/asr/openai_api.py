@@ -1,6 +1,7 @@
 import aiofiles
 from aiopathlib import AsyncPath
 from openai import AsyncOpenAI
+from openai._types import omit
 
 from sootak.common.config import get_settings
 from sootak.common.errors import ValidationError
@@ -25,7 +26,7 @@ class OpenAiAsrAdapter:
         response = await self._client.audio.transcriptions.create(
             model=self._settings.asr_model,
             file=(path.name, audio_bytes, "application/octet-stream"),
-            language=language_hint,
+            language=language_hint if language_hint is not None else omit,
         )
         text = getattr(response, "text", "") or ""
         return text.strip()

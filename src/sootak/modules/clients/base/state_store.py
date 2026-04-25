@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from typing import cast
 
 from sootak.modules.clients.base.contracts import AdapterStateStorePort
 from sootak.platform.redis.client import RedisClient
@@ -509,7 +508,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
             raise RuntimeError("redis must be enabled for adapter state store")
 
     async def _get_value(self, *, key: str) -> str | None:
-        return cast(str | None, await self._redis.get(key=key))
+        return await self._redis.get(key=key)
 
     async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None:
         persisted = await self._redis.set(key=key, value=value, ex=max(1, ttl_sec))

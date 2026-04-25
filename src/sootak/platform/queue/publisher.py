@@ -1,7 +1,9 @@
-from sootak.modules.clients.base.contracts import RequestStage
+from typing import Any
+
 from taskiq.kicker import AsyncKicker
 
 from sootak.common.config import get_settings
+from sootak.modules.clients.base.contracts import RequestStage
 from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import (
@@ -38,7 +40,7 @@ class QueuePublisher:
             trace_id=trace_id,
             chunk_config=default_chunk_config(),
         )
-        kicker = AsyncKicker(
+        kicker: Any = AsyncKicker(
             task_name=MessageType.TRANSCRIPTION_PREPARE_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_prepare},
@@ -67,7 +69,7 @@ class QueuePublisher:
             language_hint=language_hint,
             trace_id=trace_id,
         )
-        kicker = AsyncKicker(
+        kicker: Any = AsyncKicker(
             task_name=MessageType.TRANSCRIPTION_CHUNK_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_chunk},
@@ -88,7 +90,7 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        kicker = AsyncKicker(
+        kicker: Any = AsyncKicker(
             task_name=MessageType.ADAPTER_BALE_ORCHESTRATE_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_adapter_bale_orchestrate},
@@ -123,7 +125,7 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        kicker = AsyncKicker(
+        kicker: Any = AsyncKicker(
             task_name=MessageType.ADAPTER_BALE_DELIVERY_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_adapter_bale_delivery},
@@ -146,7 +148,7 @@ class QueuePublisher:
             file_size_bytes=file_size_bytes,
             trace_id=trace_id,
         )
-        kicker = AsyncKicker(
+        kicker: Any = AsyncKicker(
             task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_adapter_bale_orchestrate},

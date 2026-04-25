@@ -11,6 +11,7 @@ from sootak.app.api.schemas_uploads import (
     InitiateUploadResponse,
     SignUploadPartsRequest,
     SignUploadPartsResponse,
+    SignedPartUrl,
     UploadProgressRequest,
     UploadProgressResponse,
 )
@@ -19,8 +20,8 @@ from sootak.modules.transcription.application.upload_contracts import (
     InitiateUploadInput,
     UploadPartETag,
 )
-from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.modules.transcription.application.upload_service import UploadService
+from sootak.modules.transcription.domain.enums import SourceChannel
 
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
@@ -56,7 +57,7 @@ async def sign_upload_parts(
     result = await service.sign_parts(upload_id=upload_id, part_numbers=body.part_numbers)
     return SignUploadPartsResponse(
         upload_id=result.upload_id,
-        parts=[{"part_number": p.part_number, "url": p.url} for p in result.parts],
+        parts=[SignedPartUrl(part_number=p.part_number, url=p.url) for p in result.parts],
     )
 
 

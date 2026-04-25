@@ -1,8 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.ids import new_id
-from sootak.modules.transcription.domain.events import TranscriptionEvent
-from sootak.modules.transcription.domain.events import TranscriptionEventType
+from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
 from sootak.modules.transcription.infrastructure.models import TranscriptionEventModel
 
 

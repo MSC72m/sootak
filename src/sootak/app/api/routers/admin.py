@@ -2,8 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, status
 
-from sootak.app.api.dependencies import get_asr_limit_provider
-from sootak.app.api.dependencies import get_db_metrics_store
+from sootak.app.api.dependencies import get_asr_limit_provider, get_db_metrics_store
 from sootak.app.api.schemas_admin import (
     AsrLimitResponse,
     DeleteAsrLimitResponse,
@@ -18,6 +17,17 @@ from sootak.platform.metrics.store import DbMetricsStore
 
 router = APIRouter(prefix="/internal/admin", tags=["admin"])
 settings = get_settings()
+
+def _coerce_metric_count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        return 0
+    return int(value)
+
+
+def _coerce_metric_float(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return 0.0
+    return float(value)
 
 
 @router.put("/asr-limits", response_model=AsrLimitResponse, status_code=status.HTTP_200_OK)
@@ -77,4 +87,18 @@ async def list_metrics(
     limit: int = 200,
 ) -> MetricsListResponse:
     rows = await metrics_store.list_recent(metric_name=metric_name, limit=limit)
-    return MetricsListResponse(items=[MetricRowResponse(**row) for row in rows])
+    return MetricsListResponse(
+        items=[
+            MetricRowResponse(
+                metric_name=str(row["metric_name"]),
+                bucket_start=str(row["bucket_start"]),
+                tags=dict(row["tags"]) if isinstance(row["tags"], dict) else {},
+                sample_count=_coerce_metric_count(row["sample_count"]),
+                sum_value=_coerce_metric_float(row["sum_value"]),
+                avg_value=_coerce_metric_float(row["avg_value"]),
+                min_value=(_coerce_metric_float(row["min_value"]) if row["min_value"] is not None else None),
+                max_value=(_coerce_metric_float(row["max_value"]) if row["max_value"] is not None else None),
+            )
+            for row in rows
+        ]
+    )

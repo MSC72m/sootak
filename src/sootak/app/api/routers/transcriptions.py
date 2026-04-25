@@ -31,11 +31,10 @@ async def create_transcription(
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> CreateTranscriptionResponse:
-    response = await service.create_transcription(
+    return await service.create_transcription(
         data=body,
         idempotency_key=idempotency_key,
     )
-    return response
 
 
 @router.get("/{transcription_id}", response_model=GetTranscriptionResponse)

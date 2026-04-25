@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
 
+
 class InitiateUploadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

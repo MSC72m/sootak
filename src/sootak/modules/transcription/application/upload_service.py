@@ -2,11 +2,10 @@ from datetime import UTC, datetime, timedelta
 from math import ceil
 
 from sootak.common.async_runtime import gather_with_fanout_limit
-from sootak.common.errors import InternalError
-from sootak.common.errors import NotFoundError
-from sootak.common.errors import ValidationError
-from sootak.common.ids import new_id
 from sootak.common.config import get_settings
+from sootak.common.errors import InternalError, NotFoundError, ValidationError
+from sootak.common.ids import new_id
+from sootak.modules.transcription.application.contracts import TranscriptionRepository
 from sootak.modules.transcription.application.upload_contracts import (
     CompleteUploadInput,
     CompleteUploadOutput,
@@ -17,9 +16,9 @@ from sootak.modules.transcription.application.upload_contracts import (
     UploadProgressOutput,
     UploadStoragePort,
 )
-from sootak.modules.transcription.application.contracts import TranscriptionRepository
 from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
 from sootak.modules.transcription.domain.progress import transcription_progress_for_status
+from sootak.modules.transcription.domain.value_objects import UploadSession
 
 
 ALLOWED_SOURCE_CHANNELS = {channel.value for channel in SourceChannel}
@@ -36,13 +35,13 @@ class UploadService:
         self._storage = storage
         self._settings = get_settings()
 
-    async def _load_upload_session_or_404(self, *, upload_id: str) -> "UploadSessionModel":
+    async def _load_upload_session_or_404(self, *, upload_id: str) -> UploadSession:
         session = await self._repository.get_upload_session(upload_id=upload_id)
         if session is None:
             raise NotFoundError("upload session not found")
         return session
 
-    async def _assert_signable(self, *, session: "UploadSessionModel") -> None:
+    async def _assert_signable(self, *, session: UploadSession) -> None:
         upload_status = session.status
         match upload_status:
             case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED | UploadStatus.UPLOADED:
@@ -50,7 +49,7 @@ class UploadService:
             case _:
                 pass
 
-    async def _assert_completable(self, *, session: "UploadSessionModel") -> None:
+    async def _assert_completable(self, *, session: UploadSession) -> None:
         upload_status = session.status
         match upload_status:
             case UploadStatus.UPLOADED:

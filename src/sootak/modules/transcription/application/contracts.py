@@ -11,14 +11,6 @@ from sootak.modules.transcription.domain.events import TranscriptionEvent, Trans
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
 
 
-class PartialRevisionRecord(Protocol):
-    transcription_id: str
-    revision: int
-    assembled_until_chunk: int
-    delta_text: str
-    full_text: str
-
-
 class CachePort(Protocol):
     async def get(self, *, key: str) -> Any: ...
 
@@ -128,7 +120,7 @@ class TranscriptionRepository(Protocol):
         *,
         transcription_id: str,
         since_revision: int,
-    ) -> PartialRevisionRecord | None: ...
+    ) -> Any: ...
 
 
 class QueuePublisherPort(Protocol):

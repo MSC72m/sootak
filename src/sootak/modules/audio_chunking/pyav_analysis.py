@@ -1,6 +1,7 @@
 import math
 
 import av
+from av.audio.resampler import AudioResampler
 import numpy as np
 
 from sootak.modules.audio_chunking.config import ChunkConfig
@@ -11,7 +12,7 @@ def load_mono_pcm16(input_path: str, sample_rate: int) -> tuple[np.ndarray, int,
     container = av.open(input_path)
     try:
         stream = container.streams.audio[0]
-        resampler = av.audio.resampler.AudioResampler(
+        resampler = AudioResampler(
             format="s16",
             layout="mono",
             rate=sample_rate,

@@ -1,7 +1,7 @@
 from sootak.modules.clients.base.contracts import RequestStage
 from sootak.platform.queue.contracts import (
-    build_adapter_bale_media_ingest_message,
     build_adapter_bale_delivery_message,
+    build_adapter_bale_media_ingest_message,
     build_adapter_bale_orchestrate_message,
     build_chunk_message,
     build_prepare_message,

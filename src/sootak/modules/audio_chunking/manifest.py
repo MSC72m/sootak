@@ -1,5 +1,5 @@
-import json
 from dataclasses import asdict
+import json
 
 from sootak.modules.audio_chunking.config import ChunkConfig
 from sootak.modules.audio_chunking.planner import ChunkRecord

@@ -2,8 +2,11 @@ from datetime import UTC, datetime
 
 import pytest
 
+from sootak.modules.clients.bale.worker_services import (
+    BaleDeliveryWorkerService,
+    BaleOrchestrateWorkerService,
+)
 from sootak.modules.clients.base.contracts import RequestStage
-from sootak.modules.clients.bale.worker_services import BaleDeliveryWorkerService, BaleOrchestrateWorkerService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 

@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import dataclass
+import time
 
 from aiopathlib import AsyncPath
 
 from sootak.common.async_runtime import BaseLimiter
 from sootak.common.config import get_settings
-from sootak.platform.metrics.store import get_metrics_store
-from sootak.platform.asr.limit_repository import AsrLimitRepository
 from sootak.platform.asr.limit_cache_repository import AsrLimitCacheRepository
+from sootak.platform.asr.limit_repository import AsrLimitRepository
 from sootak.platform.asr.rate_budget_repository import AsrRateBudgetRepository
+from sootak.platform.metrics.store import get_metrics_store
 
 
 @dataclass(slots=True)
@@ -32,13 +32,26 @@ class AsrProviderLimits:
         }
 
     @classmethod
-    def from_cache_payload(cls, payload: dict[str, object]) -> "AsrProviderLimits" | None:
+    def from_cache_payload(cls, payload: dict[str, object]) -> AsrProviderLimits | None:
         try:
-            provider = str(payload["provider"])
-            rpm = int(payload["requests_per_minute"])
-            tpm = int(payload["tokens_per_minute"])
-            burst = int(payload["burst_requests"])
-            is_enabled = bool(payload["is_enabled"])
+            provider_value = payload["provider"]
+            rpm_value = payload["requests_per_minute"]
+            tpm_value = payload["tokens_per_minute"]
+            burst_value = payload["burst_requests"]
+            enabled_value = payload["is_enabled"]
+            if not isinstance(provider_value, str):
+                return None
+            if isinstance(rpm_value, bool) or not isinstance(rpm_value, (int, str)):
+                return None
+            if isinstance(tpm_value, bool) or not isinstance(tpm_value, (int, str)):
+                return None
+            if isinstance(burst_value, bool) or not isinstance(burst_value, (int, str)):
+                return None
+            provider = provider_value
+            rpm = int(rpm_value)
+            tpm = int(tpm_value)
+            burst = int(burst_value)
+            is_enabled = bool(enabled_value)
             return cls(
                 provider=provider,
                 requests_per_minute=rpm,
@@ -142,7 +155,7 @@ class AsrLimitConfigProvider:
     async def _get_limits_two_level_cache(self, *, provider: str) -> AsrProviderLimits:
         redis_limits = await self._limit_cache.get_limits(provider=provider)
         if redis_limits is not None:
-            limits = AsrProviderLimits.from_cache_payload(redis_limits)
+            limits = AsrProviderLimits.from_cache_payload(dict(redis_limits))
             if limits is not None:
                 return limits
 

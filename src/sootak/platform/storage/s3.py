@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, datetime
 import json
+from typing import Any, cast
 
 import aioboto3
 import aiofiles
@@ -24,6 +25,19 @@ class S3Storage:
             s3={"addressing_style": self._settings.s3_addressing_style},
         )
 
+    def _client_cm(self) -> Any:
+        return cast(
+            Any,
+            self._session.client(
+                "s3",
+                endpoint_url=self._settings.s3_endpoint_url,
+                region_name=self._settings.s3_region,
+                aws_access_key_id=self._settings.s3_access_key_id,
+                aws_secret_access_key=self._settings.s3_secret_access_key,
+                config=self._client_config,
+            ),
+        )
+
     def build_raw_audio_key(self, *, upload_id: str, filename: str | None) -> str:
         timestamp = datetime.now(tz=UTC)
         suffix = AsyncPath(filename or "audio.bin").suffix.lstrip(".") or "bin"
@@ -37,14 +51,7 @@ class S3Storage:
         metadata: dict[str, str],
     ) -> str:
         try:
-            async with self._session.client(
-                "s3",
-                endpoint_url=self._settings.s3_endpoint_url,
-                region_name=self._settings.s3_region,
-                aws_access_key_id=self._settings.s3_access_key_id,
-                aws_secret_access_key=self._settings.s3_secret_access_key,
-                config=self._client_config,
-            ) as client:
+            async with self._client_cm() as client:
                 response = await client.create_multipart_upload(
                     Bucket=self._settings.s3_bucket_name,
                     Key=key,
@@ -66,14 +73,7 @@ class S3Storage:
         expires_in_sec: int,
     ) -> str:
         try:
-            async with self._session.client(
-                "s3",
-                endpoint_url=self._settings.s3_endpoint_url,
-                region_name=self._settings.s3_region,
-                aws_access_key_id=self._settings.s3_access_key_id,
-                aws_secret_access_key=self._settings.s3_secret_access_key,
-                config=self._client_config,
-            ) as client:
+            async with self._client_cm() as client:
                 signed_url = await client.generate_presigned_url(
                     ClientMethod="upload_part",
                     Params={
@@ -102,14 +102,7 @@ class S3Storage:
                 for part in sorted_parts
             ]
         }
-        async with self._session.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        ) as client:
+        async with self._client_cm() as client:
             try:
                 await client.complete_multipart_upload(
                     Bucket=self._settings.s3_bucket_name,
@@ -134,14 +127,7 @@ class S3Storage:
         multipart_upload_id: str,
     ) -> None:
         try:
-            async with self._session.client(
-                "s3",
-                endpoint_url=self._settings.s3_endpoint_url,
-                region_name=self._settings.s3_region,
-                aws_access_key_id=self._settings.s3_access_key_id,
-                aws_secret_access_key=self._settings.s3_secret_access_key,
-                config=self._client_config,
-            ) as client:
+            async with self._client_cm() as client:
                 await client.abort_multipart_upload(
                     Bucket=self._settings.s3_bucket_name,
                     Key=key,
@@ -152,14 +138,7 @@ class S3Storage:
 
     async def download_to_tempfile(self, *, key: str) -> str:
         suffix = AsyncPath(key).suffix or ".bin"
-        async with self._session.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        ) as client:
+        async with self._client_cm() as client:
             response = await client.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
             body = await response["Body"].read()
         temp_dir = AsyncPath(self._settings.download_temp_dir)
@@ -174,14 +153,7 @@ class S3Storage:
     async def upload_file(self, *, key: str, path: str, metadata: dict[str, str]) -> str:
         async with aiofiles.open(path, "rb") as file_obj:
             data = await file_obj.read()
-        async with self._session.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        ) as client:
+        async with self._client_cm() as client:
             await client.put_object(
                 Bucket=self._settings.s3_bucket_name,
                 Key=key,
@@ -202,14 +174,7 @@ class S3Storage:
 
         semaphore = asyncio.Semaphore(max(1, max_concurrency))
 
-        async with self._session.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        ) as client:
+        async with self._client_cm() as client:
             async def _upload_one(item: tuple[str, str, dict[str, str]]) -> str:
                 key, path, metadata = item
                 async with semaphore:
@@ -228,14 +193,7 @@ class S3Storage:
 
     async def upload_json(self, *, key: str, payload: dict[str, object], metadata: dict[str, str]) -> str:
         data = json.dumps(payload, ensure_ascii=True).encode("utf-8")
-        async with self._session.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            region_name=self._settings.s3_region,
-            aws_access_key_id=self._settings.s3_access_key_id,
-            aws_secret_access_key=self._settings.s3_secret_access_key,
-            config=self._client_config,
-        ) as client:
+        async with self._client_cm() as client:
             await client.put_object(
                 Bucket=self._settings.s3_bucket_name,
                 Key=key,

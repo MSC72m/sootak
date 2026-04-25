@@ -8,15 +8,23 @@ from sootak.modules.transcription.application.upload_service import UploadServic
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
-from sootak.platform.container.providers import get_asr_limit_provider, get_publisher, get_storage
+from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
+from sootak.platform.container.providers import (
+    get_asr_limit_provider as get_cached_asr_limit_provider,
+    get_publisher,
+    get_storage,
+)
 from sootak.platform.db.session import get_db_session
-from sootak.platform.metrics.store import DbMetricsStore
-from sootak.platform.metrics.store import get_metrics_store
+from sootak.platform.metrics.store import DbMetricsStore, get_metrics_store
 
 
 @lru_cache(maxsize=1)
 def get_db_metrics_store() -> DbMetricsStore:
     return get_metrics_store()
+
+
+def get_asr_limit_provider() -> AsrLimitConfigProvider:
+    return get_cached_asr_limit_provider()
 
 
 def get_transcription_service(

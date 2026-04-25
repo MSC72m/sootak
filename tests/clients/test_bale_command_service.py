@@ -1,27 +1,28 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-import httpx
-import pytest
-from aiohttp import web
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.types import Update
+from aiohttp import web
+import httpx
+import pytest
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import RequestStage
-from sootak.modules.clients.base.state_store import BaseAdapterStateStore
 from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
 from sootak.modules.clients.bale.delivery import BaleDelivery
 from sootak.modules.clients.bale.ingress import _dispatcher
 from sootak.modules.clients.bale.service import BaleAdapterService
-from sootak.modules.clients.bale.worker_services import BaleCommandService, BaleMediaIngestWorkerService
+from sootak.modules.clients.bale.worker_services import (
+    BaleCommandService,
+    BaleMediaIngestWorkerService,
+)
+from sootak.modules.clients.base.state_store import BaseAdapterStateStore
 
 
 TOKEN = "2077700068:test-token"

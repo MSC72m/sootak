@@ -210,7 +210,7 @@ class BaleDeliveryWorkerService:
                 stage=stage,
                 state_store=state_store,
             )
-        return cast("str", message_id)
+        return message_id
 
     @staticmethod
     def _display_progress(
@@ -661,22 +661,16 @@ class BaleCommandService:
         )
 
     async def _resolve_active_transcription_id(self, *, chat_id: str) -> str | None:
-        active_transcription_id = cast(
-            "str | None",
-            await self._adapter.state_store.get_active_transcription_id(
+        active_transcription_id = await self._adapter.state_store.get_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
-            ),
         )
         if active_transcription_id:
             return active_transcription_id
 
-        recent_last = cast(
-            "str | None",
-            await self._adapter.state_store.get_recent_last_transcription_id(
+        recent_last = await self._adapter.state_store.get_recent_last_transcription_id(
             platform="bale",
             chat_id=chat_id,
-            ),
         )
         if recent_last:
             return recent_last
@@ -699,9 +693,8 @@ class BaleCommandService:
 
     async def _recent_transcription_ids(self, *, chat_id: str, limit: int = 5) -> list[str]:
         ids: list[str] = []
-        active = cast(
-            "str | None",
-            await self._adapter.state_store.get_active_transcription_id(platform="bale", chat_id=chat_id),
+        active = await self._adapter.state_store.get_active_transcription_id(
+            platform="bale", chat_id=chat_id
         )
         if active and not _is_pending_transcription_id(active):
             ids.append(active)
@@ -766,7 +759,7 @@ class BaleCommandService:
     async def privacy(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text="داده‌ها طبق سیاست نگهداری سرویس مدیریت می‌شوند.",  # noqa: RUF001
+            text="داده‌ها طبق سیاست نگهداری سرویس مدیریت می‌شوند.",
             markup=None,
         )
 
@@ -1029,15 +1022,14 @@ class BaleCommandService:
             platform="bale",
             chat_id=chat_id,
         )
-        transcription_id = cast(
-            "str",
-            await self._ingest_service.create_transcription_from_audio_bytes(
+        transcription_id = await self._ingest_service.create_transcription_from_audio_bytes(
             chat_id=chat_id,
             filename=filename,
             audio_bytes=audio_bytes,
-            ),
         )
+        assert transcription_id is not None
         if _is_pending_transcription_id(pending_id):
+            assert pending_id is not None
             pending_status_message = await self._adapter.state_store.get_status_message_id(
                 platform="bale",
                 chat_id=chat_id,
@@ -1098,7 +1090,7 @@ class BaleCommandService:
                     await bot.download(
                         file_id,
                         destination=buffer,
-                        timeout=timeout_sec,
+                        timeout=int(timeout_sec),
                     )
                 except TelegramBadRequest:
                     file = await bot.get_file(file_id)
@@ -1107,7 +1099,7 @@ class BaleCommandService:
                     await bot.download(
                         file.file_path,
                         destination=buffer,
-                        timeout=timeout_sec,
+                        timeout=int(timeout_sec),
                     )
                 return buffer.getvalue()
             except (TelegramNetworkError, OSError, TimeoutError) as exc:
@@ -1193,6 +1185,7 @@ class BaleMediaIngestWorkerService:
             )
             notified_via_status_card = False
             if _is_pending_transcription_id(active):
+                assert active is not None
                 failed_view = RequestStatusView(
                     transcription_id=active,
                     stage=RequestStage.FAILED,

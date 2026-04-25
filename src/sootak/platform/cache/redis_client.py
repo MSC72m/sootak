@@ -1,31 +1,27 @@
 import json
-from typing import Any
+from typing import Any, cast
 
 from sootak.common.config import get_settings
-
-try:
-    from redis.asyncio import Redis
-    from redis.exceptions import RedisError
-except ImportError:  # pragma: no cover - optional dependency fallback
-    Redis = None  # type: ignore[assignment]
-
-    class RedisError(Exception):
-        pass
 
 
 class RedisCacheClient:
     def __init__(self) -> None:
         settings = get_settings()
         self._enabled = settings.redis_enabled
-        self._client: Redis | None = None
-        if self._enabled and Redis is not None:
-            self._client = Redis(
-                host=settings.redis_host,
-                port=settings.redis_port,
-                db=settings.redis_db,
-                password=(settings.redis_password or None),
-                decode_responses=True,
-            )
+        self._client: Any | None = None
+        if self._enabled:
+            try:
+                from redis.asyncio import Redis
+            except ImportError:  # pragma: no cover - optional dependency fallback
+                self._client = None
+            else:
+                self._client = Redis(
+                    host=settings.redis_host,
+                    port=settings.redis_port,
+                    db=settings.redis_db,
+                    password=(settings.redis_password or None),
+                    decode_responses=True,
+                )
 
     @property
     def enabled(self) -> bool:
@@ -36,14 +32,14 @@ class RedisCacheClient:
             return None
         assert self._client is not None
         try:
-            raw = await self._client.get(key)
+            raw = cast(str | None, await self._client.get(key))
             if raw is None:
                 return None
             decoded = json.loads(raw)
             if not isinstance(decoded, dict):
                 return None
             return decoded
-        except (RedisError, json.JSONDecodeError):
+        except (Exception, json.JSONDecodeError):
             return None
 
     async def set_json(self, *, key: str, payload: dict[str, Any], ttl_sec: int) -> None:
@@ -52,7 +48,7 @@ class RedisCacheClient:
         assert self._client is not None
         try:
             await self._client.set(key, json.dumps(payload, ensure_ascii=True), ex=max(1, ttl_sec))
-        except RedisError:
+        except Exception:
             return
 
     async def delete(self, *, key: str) -> None:
@@ -61,7 +57,7 @@ class RedisCacheClient:
         assert self._client is not None
         try:
             await self._client.delete(key)
-        except RedisError:
+        except Exception:
             return
 
     async def reserve_rate_budget(
@@ -113,5 +109,5 @@ return 1
                 max(1, ttl_sec),
             )
             return bool(int(result))
-        except (RedisError, ValueError, TypeError):
+        except (Exception, ValueError, TypeError):
             return None

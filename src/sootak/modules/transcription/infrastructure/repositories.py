@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -220,7 +220,7 @@ class SqlAlchemyTranscriptionRepository:
         session = await self._session.get(UploadSessionModel, existing.result_ref)
         if session is None:
             return None
-        return cast("str", session.id)
+        return session.id
 
     async def attach_upload_session_to_transcription(
         self,
@@ -232,10 +232,10 @@ class SqlAlchemyTranscriptionRepository:
         if session is None:
             return None
         if session.transcription_id and session.transcription_id != transcription_id:
-            return cast("str", session.transcription_id)
+            return session.transcription_id
         session.transcription_id = transcription_id
         await self._session.commit()
-        return cast("str", session.transcription_id)
+        return session.transcription_id
 
     async def get_upload_session(self, *, upload_id: str) -> UploadSession | None:
         session = await self._session.get(UploadSessionModel, upload_id)
@@ -402,7 +402,7 @@ class SqlAlchemyTranscriptionRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
-        return cast("str | None", row.result_ref)
+        return row.result_ref
 
     async def create_chunks(
         self,

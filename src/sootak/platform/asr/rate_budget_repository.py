@@ -1,4 +1,3 @@
-from typing import Any
 
 from sootak.platform.redis.client import RedisClient
 

@@ -4,13 +4,16 @@ from datetime import UTC, datetime
 import logging
 import random
 import time
-from typing import cast
 
 import httpx
 from pydantic import BaseModel, ConfigDict
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
+from sootak.modules.clients.base.contracts import (
+    AdapterSignedPartPort,
+    RequestStage,
+    RequestStatusView,
+)
 from sootak.platform.metrics.store import get_metrics_store
 
 
@@ -144,7 +147,7 @@ class BaleBackendApiClient:
         return
 
     async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadResponse:
-        payload = {
+        payload: dict[str, object] = {
             "source_channel": "bale",
             "filename": filename,
             "content_type": "audio/ogg",
@@ -154,16 +157,18 @@ class BaleBackendApiClient:
             "user_id": user_id,
         }
         response = await self._request("POST", "/v1/uploads/initiate", json=payload)
-        return cast("InitiateUploadResponse", InitiateUploadResponse.model_validate(response.json()))
+        return InitiateUploadResponse.model_validate(response.json())
 
-    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[SignedPart]:
+    async def sign_upload_parts(
+        self, *, upload_id: str, total_parts: int
+    ) -> list[AdapterSignedPartPort]:
         response = await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/parts/sign",
             json={"part_numbers": list(range(1, total_parts + 1))},
         )
         body = SignPartsResponse.model_validate(response.json())
-        return cast("list[SignedPart]", body.parts)
+        return list(body.parts)
 
     async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None:
         await self._request(
@@ -194,10 +199,7 @@ class BaleBackendApiClient:
                 "single_speaker_mode": False,
             },
         )
-        return cast(
-            "StartTranscriptionResponse",
-            StartTranscriptionResponse.model_validate(response.json()),
-        )
+        return StartTranscriptionResponse.model_validate(response.json())
 
     async def get_transcription_status(self, *, transcription_id: str) -> RequestStatusView:
         response = await self._request("GET", f"/v1/transcriptions/{transcription_id}")

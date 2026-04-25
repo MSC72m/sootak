@@ -7,7 +7,7 @@ ARG PYTHON_IMAGE=python:3.13-slim-bookworm
 ############################
 FROM ${PYTHON_IMAGE} AS builder-base
 
-ARG USE_MIRROR=true
+ARG USE_MIRROR=false
 ARG APT_MIRROR=https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/
 ARG APT_SECURITY_MIRROR=https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/
 ARG PYPI_MIRROR=https://package-mirror.liara.ir/repository/pypi/
@@ -43,10 +43,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 # Install uv (from selected mirror strategy)
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
-    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_EXTRA_MIRROR" ]; then \
+    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_MIRROR" ] && [ -n "$PYPI_EXTRA_MIRROR" ]; then \
       pip install --no-compile -i "$PYPI_MIRROR" --extra-index-url "$PYPI_EXTRA_MIRROR" uv \
       || pip install --no-compile -i "$PYPI_MIRROR" uv; \
-    elif [ "$USE_MIRROR" = "true" ]; then \
+    elif [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_MIRROR" ]; then \
       pip install --no-compile -i "$PYPI_MIRROR" uv; \
     else \
       pip install --no-compile uv; \
@@ -57,7 +57,7 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
 ############################
 FROM builder-base AS builder
 
-ARG USE_MIRROR=true
+ARG USE_MIRROR=false
 ARG PYPI_MIRROR=https://package-mirror.liara.ir/repository/pypi/
 ARG PYPI_EXTRA_MIRROR=https://pypi.org/simple
 
@@ -76,7 +76,7 @@ COPY pyproject.toml uv.lock README.md ./
 
 # Install locked third-party dependencies only
 RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
-    if [ "$USE_MIRROR" = "true" ]; then \
+    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_MIRROR" ]; then \
       export UV_DEFAULT_INDEX="$PYPI_MIRROR"; \
       if [ -n "$PYPI_EXTRA_MIRROR" ]; then \
         export UV_INDEX="$PYPI_EXTRA_MIRROR"; \
@@ -89,7 +89,7 @@ COPY . .
 
 # Install project from lockfile (non-editable)
 RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
-    if [ "$USE_MIRROR" = "true" ]; then \
+    if [ "$USE_MIRROR" = "true" ] && [ -n "$PYPI_MIRROR" ]; then \
       export UV_DEFAULT_INDEX="$PYPI_MIRROR"; \
       if [ -n "$PYPI_EXTRA_MIRROR" ]; then \
         export UV_INDEX="$PYPI_EXTRA_MIRROR"; \
@@ -103,7 +103,7 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
 ############################
 FROM ${PYTHON_IMAGE} AS runtime-base
 
-ARG USE_MIRROR=true
+ARG USE_MIRROR=false
 ARG APT_MIRROR=https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/
 ARG APT_SECURITY_MIRROR=https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/
 

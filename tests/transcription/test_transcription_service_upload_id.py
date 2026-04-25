@@ -5,7 +5,11 @@ import pytest
 from sootak.app.api.schemas import CreateTranscriptionRequest
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
-from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus, UploadStatus
+from sootak.modules.transcription.domain.enums import (
+    SourceChannel,
+    TranscriptionStatus,
+    UploadStatus,
+)
 from sootak.modules.transcription.domain.value_objects import UploadSession
 
 

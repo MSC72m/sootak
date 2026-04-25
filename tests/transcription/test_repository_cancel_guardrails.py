@@ -2,10 +2,20 @@ from datetime import UTC, datetime
 
 import pytest
 
-from sootak.modules.transcription.domain.enums import ChunkStatus, SourceChannel, TranscriptionStatus
+from sootak.modules.transcription.domain.enums import (
+    ChunkStatus,
+    SourceChannel,
+    TranscriptionStatus,
+)
 from sootak.modules.transcription.domain.events import TranscriptionEventType
-from sootak.modules.transcription.infrastructure.models import TranscriptionChunkModel, TranscriptionModel, UserModel
-from sootak.modules.transcription.infrastructure.repositories import SqlAlchemyTranscriptionRepository
+from sootak.modules.transcription.infrastructure.models import (
+    TranscriptionChunkModel,
+    TranscriptionModel,
+    UserModel,
+)
+from sootak.modules.transcription.infrastructure.repositories import (
+    SqlAlchemyTranscriptionRepository,
+)
 
 
 class _FakeSession:
@@ -56,9 +66,13 @@ class _FakeSession:
         return None
 
     async def execute(self, stmt: object) -> object:
+        del stmt
+        transcription = self.transcription
+
         class _R:
-            def scalar_one_or_none(self_inner) -> None:
-                return None
+            def scalar_one_or_none(self) -> TranscriptionModel:
+                del self
+                return transcription
 
         return _R()
 

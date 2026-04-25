@@ -1,4 +1,5 @@
-from typing import Any, AsyncGenerator
+from collections.abc import AsyncGenerator
+from typing import Any
 
 from sootak.platform.redis.client import RedisClient
 
@@ -31,15 +32,17 @@ class StreamRepository:
         block_ms: int = 5000,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Read events from stream (consumer group or direct)."""
+        if False:
+            yield {}
         if not self._redis.enabled:
             return
         if group and consumer:
             # Use XREADGROUP
             # This is simplified; full impl would handle pending/ack
-            pass  # For now, placeholder
+            return
         else:
             # Use XREAD
-            pass  # Placeholder
+            return
 
     async def ack_event(self, *, stream: str, group: str, event_id: str) -> None:
         """Acknowledge event in consumer group."""
