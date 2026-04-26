@@ -1,9 +1,14 @@
+import logging
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from sootak.common.errors import SootakError
 from sootak.common.ids import new_id
+
+
+logger = logging.getLogger(__name__)
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -71,8 +76,8 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        del exc
         trace_id = request.headers.get("X-Trace-Id") or new_id("trc")
+        logger.exception("unhandled request error", extra={"trace_id": trace_id}, exc_info=exc)
         return JSONResponse(
             status_code=500,
             content={

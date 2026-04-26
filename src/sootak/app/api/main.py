@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
 
@@ -15,10 +16,13 @@ from sootak.common.config import get_settings
 from sootak.platform.container.providers import get_bale_backend_http_client
 from sootak.platform.db.session import engine
 from sootak.platform.queue.broker import broker
+from sootak.platform.storage.bootstrap import ensure_bucket_exists
+from sootak.platform.storage.s3 import S3Storage
 
 
 settings = get_settings()
 metrics_store = get_db_metrics_store()
+logger = logging.getLogger(__name__)
 
 
 async def _startup_broker_with_retry(*, attempts: int = 12, base_delay_sec: float = 1.0) -> None:
@@ -40,6 +44,9 @@ async def _startup_broker_with_retry(*, attempts: int = 12, base_delay_sec: floa
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_database(engine)
+    if settings.s3_bootstrap_bucket_on_startup:
+        logger.info("ensuring storage bucket exists", extra={"bucket": settings.s3_bucket_name})
+        await ensure_bucket_exists(storage=S3Storage())
     await metrics_store.start()
     await _startup_broker_with_retry()
     try:

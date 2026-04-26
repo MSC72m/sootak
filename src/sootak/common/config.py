@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     s3_upload_max_concurrency: int = 10
     s3_max_upload_parts: int = 10000
     s3_presign_expire_sec: int = 3600
+    s3_bootstrap_bucket_on_startup: bool = False
 
     chunk_min_sec: float = 15.0
     chunk_target_sec: float = 25.0

@@ -118,7 +118,7 @@ class UploadSessionModel(Base):
     bucket_name: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
     expected_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
-    multipart_upload_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    multipart_upload_id: Mapped[str] = mapped_column(String(1024), nullable=False)
     total_parts: Mapped[int] = mapped_column(Integer, nullable=False)
     uploaded_parts: Mapped[int] = mapped_column(Integer, default=0)
     uploaded_bytes: Mapped[int] = mapped_column(Integer, default=0)

@@ -33,6 +33,7 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `S3_SECRET_ACCESS_KEY` (default `minioadmin`)
 - `S3_ENDPOINT_URL` (default `http://minio:9000`)
 - `S3_ADDRESSING_STYLE` (default `path`)
+- `S3_BOOTSTRAP_BUCKET_ON_STARTUP` (default `false` in code, enabled in compose)
 - `CHUNK_MIN_SEC`, `CHUNK_TARGET_SEC`, `CHUNK_MAX_SEC`
 - `CHUNK_SEARCH_RADIUS_SEC`, `CHUNK_SILENCE_NOISE_DB`, `CHUNK_SILENCE_MIN_DURATION_SEC`
 - `ASR_RATE_LIMIT_ENABLED` (default `true`)
