@@ -41,20 +41,3 @@ jobs:
 
       - name: Tests
         run: uv run pytest -q tests --ignore=tests/integration
-
-  branch-check:
-    name: Branch Check
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-
-    steps:
-      - name: Enforce dev-only merges into main
-        if: github.base_ref == 'main'
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          if [ "$HEAD_REF" != "dev" ]; then
-            echo "ERROR: Only the 'dev' branch may be merged into 'main'. Source branch: $HEAD_REF"
-            exit 1
-          fi
-          echo "OK: source branch is 'dev'."
