@@ -141,6 +141,6 @@ WORKDIR /app
 
 # Copy prepared virtualenv only
 COPY --from=builder /opt/venv /opt/venv
-COPY --from=builder /ap/ /app
+COPY --from=builder /app /app
 
 CMD ["uvicorn", "sootak.app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
