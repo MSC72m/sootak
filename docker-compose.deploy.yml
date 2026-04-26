@@ -1,0 +1,203 @@
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sootak
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3-management}
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+
+  app:
+    image: ${SOOTAK_IMAGE:-ghcr.io/msc72m/sootak:latest}
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - rabbitmq
+      - redis
+    environment:
+      APP_ENV: dev
+      APP_DEBUG: "true"
+      API_V1_PREFIX: /v1
+      POSTGRES_DSN: postgresql+asyncpg://postgres:postgres@postgres:5432/sootak
+      RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
+      QUEUE_NAME_PREPARE: q.transcription.prepare
+      QUEUE_NAME_CHUNK: q.transcription.chunk
+      QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE: q.adapter.bale.orchestrate
+      QUEUE_NAME_ADAPTER_BALE_DELIVERY: q.adapter.bale.delivery
+      QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
+      CHUNK_MIN_SEC: ${CHUNK_MIN_SEC:-15}
+      CHUNK_TARGET_SEC: ${CHUNK_TARGET_SEC:-25}
+      CHUNK_MAX_SEC: ${CHUNK_MAX_SEC:-40}
+      CHUNK_SEARCH_RADIUS_SEC: ${CHUNK_SEARCH_RADIUS_SEC:-6}
+      CHUNK_SILENCE_NOISE_DB: ${CHUNK_SILENCE_NOISE_DB:-38}
+      CHUNK_SILENCE_MIN_DURATION_SEC: ${CHUNK_SILENCE_MIN_DURATION_SEC:-0.25}
+      ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://api.openai.com/v1}
+      ASR_API_KEY: ${ASR_API_KEY:-}
+      ASR_MODEL: ${ASR_MODEL:-whisper-1}
+      ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      METRICS_DB_ENABLED: ${METRICS_DB_ENABLED:-true}
+      METRICS_FLUSH_INTERVAL_SEC: ${METRICS_FLUSH_INTERVAL_SEC:-10}
+      METRICS_QUEUE_MAXSIZE: ${METRICS_QUEUE_MAXSIZE:-10000}
+      BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
+      BALE_API_BASE_URL: ${BALE_API_BASE_URL:-https://tapi.bale.ai}
+      BALE_API_FILE_BASE_URL: ${BALE_API_FILE_BASE_URL:-https://tapi.bale.ai}
+      BALE_BACKEND_API_BASE_URL: http://app:8000
+      BALE_BACKEND_API_TIMEOUT_SEC: ${BALE_BACKEND_API_TIMEOUT_SEC:-30}
+      BALE_INGRESS_POLL_TIMEOUT_SEC: ${BALE_INGRESS_POLL_TIMEOUT_SEC:-30}
+      BALE_INGRESS_UPDATE_BATCH_LIMIT: ${BALE_INGRESS_UPDATE_BATCH_LIMIT:-100}
+      BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
+      BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
+      BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-http://app:8000/miniapp}
+      PYTHONPATH: /app/src
+    command: sh -c "alembic upgrade head && uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    image: ${SOOTAK_IMAGE:-ghcr.io/msc72m/sootak:latest}
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - rabbitmq
+      - redis
+      - app
+    environment:
+      APP_ENV: dev
+      APP_DEBUG: "true"
+      API_V1_PREFIX: /v1
+      POSTGRES_DSN: postgresql+asyncpg://postgres:postgres@postgres:5432/sootak
+      RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
+      QUEUE_NAME_PREPARE: q.transcription.prepare
+      QUEUE_NAME_CHUNK: q.transcription.chunk
+      QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE: q.adapter.bale.orchestrate
+      QUEUE_NAME_ADAPTER_BALE_DELIVERY: q.adapter.bale.delivery
+      QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
+      WORKER_PROCESSES: ${WORKER_PROCESSES:-4}
+      WORKER_MAX_ASYNC_TASKS: ${WORKER_MAX_ASYNC_TASKS:-25}
+      WORKER_MAX_PREFETCH: ${WORKER_MAX_PREFETCH:-100}
+      WORKER_PREPARE_IO_FANOUT: ${WORKER_PREPARE_IO_FANOUT:-20}
+      ASR_RATE_LIMIT_ENABLED: ${ASR_RATE_LIMIT_ENABLED:-true}
+      ASR_RATE_LIMIT_REFRESH_SEC: ${ASR_RATE_LIMIT_REFRESH_SEC:-3}
+      ASR_DEFAULT_REQUESTS_PER_MINUTE: ${ASR_DEFAULT_REQUESTS_PER_MINUTE:-500}
+      ASR_DEFAULT_TOKENS_PER_MINUTE: ${ASR_DEFAULT_TOKENS_PER_MINUTE:-500000}
+      ASR_DEFAULT_BURST_REQUESTS: ${ASR_DEFAULT_BURST_REQUESTS:-20}
+      ASR_RATE_LIMIT_SAFETY_FACTOR: ${ASR_RATE_LIMIT_SAFETY_FACTOR:-1.0}
+      ASR_ESTIMATED_TOKENS_PER_MB: ${ASR_ESTIMATED_TOKENS_PER_MB:-25000}
+      ASR_MIN_TOKENS_PER_REQUEST: ${ASR_MIN_TOKENS_PER_REQUEST:-200}
+      ASR_GLOBAL_RATE_LIMIT_ENABLED: ${ASR_GLOBAL_RATE_LIMIT_ENABLED:-true}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
+      CHUNK_MIN_SEC: ${CHUNK_MIN_SEC:-15}
+      CHUNK_TARGET_SEC: ${CHUNK_TARGET_SEC:-25}
+      CHUNK_MAX_SEC: ${CHUNK_MAX_SEC:-40}
+      CHUNK_SEARCH_RADIUS_SEC: ${CHUNK_SEARCH_RADIUS_SEC:-6}
+      CHUNK_SILENCE_NOISE_DB: ${CHUNK_SILENCE_NOISE_DB:-38}
+      CHUNK_SILENCE_MIN_DURATION_SEC: ${CHUNK_SILENCE_MIN_DURATION_SEC:-0.25}
+      ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://api.openai.com/v1}
+      ASR_API_KEY: ${ASR_API_KEY:-}
+      ASR_MODEL: ${ASR_MODEL:-whisper-1}
+      ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      METRICS_DB_ENABLED: ${METRICS_DB_ENABLED:-true}
+      METRICS_FLUSH_INTERVAL_SEC: ${METRICS_FLUSH_INTERVAL_SEC:-10}
+      METRICS_QUEUE_MAXSIZE: ${METRICS_QUEUE_MAXSIZE:-10000}
+      BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
+      BALE_API_BASE_URL: ${BALE_API_BASE_URL:-https://tapi.bale.ai}
+      BALE_API_FILE_BASE_URL: ${BALE_API_FILE_BASE_URL:-https://tapi.bale.ai}
+      BALE_BACKEND_API_BASE_URL: http://app:8000
+      BALE_BACKEND_API_TIMEOUT_SEC: ${BALE_BACKEND_API_TIMEOUT_SEC:-30}
+      BALE_INGRESS_POLL_TIMEOUT_SEC: ${BALE_INGRESS_POLL_TIMEOUT_SEC:-30}
+      BALE_INGRESS_UPDATE_BATCH_LIMIT: ${BALE_INGRESS_UPDATE_BATCH_LIMIT:-100}
+      BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
+      BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
+      BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-http://app:8000/miniapp}
+      PYTHONPATH: /app/src
+    command: taskiq worker sootak.platform.queue.broker:broker sootak.platform.queue.worker --workers ${WORKER_PROCESSES:-4} --max-async-tasks ${WORKER_MAX_ASYNC_TASKS:-25} --max-prefetch ${WORKER_MAX_PREFETCH:-100}
+
+  bale-ingress:
+    image: ${SOOTAK_IMAGE:-ghcr.io/msc72m/sootak:latest}
+    restart: unless-stopped
+    depends_on:
+      - app
+      - worker
+      - rabbitmq
+      - redis
+    environment:
+      APP_ENV: dev
+      APP_DEBUG: "true"
+      API_V1_PREFIX: /v1
+      POSTGRES_DSN: postgresql+asyncpg://postgres:postgres@postgres:5432/sootak
+      RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672/
+      QUEUE_NAME_PREPARE: q.transcription.prepare
+      QUEUE_NAME_CHUNK: q.transcription.chunk
+      QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE: q.adapter.bale.orchestrate
+      QUEUE_NAME_ADAPTER_BALE_DELIVERY: q.adapter.bale.delivery
+      QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
+      BALE_API_BASE_URL: ${BALE_API_BASE_URL:-https://tapi.bale.ai}
+      BALE_API_FILE_BASE_URL: ${BALE_API_FILE_BASE_URL:-https://tapi.bale.ai}
+      BALE_BACKEND_API_BASE_URL: http://app:8000
+      BALE_BACKEND_API_TIMEOUT_SEC: ${BALE_BACKEND_API_TIMEOUT_SEC:-30}
+      BALE_INGRESS_POLL_TIMEOUT_SEC: ${BALE_INGRESS_POLL_TIMEOUT_SEC:-30}
+      BALE_INGRESS_UPDATE_BATCH_LIMIT: ${BALE_INGRESS_UPDATE_BATCH_LIMIT:-100}
+      BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
+      BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
+      BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-http://app:8000/miniapp}
+      PYTHONPATH: /app/src
+    command: python -m sootak.modules.clients.bale.ingress
+
+volumes:
+  postgres-data:
+  redis-data:
