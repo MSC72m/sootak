@@ -48,6 +48,7 @@ services:
       QUEUE_NAME_CHUNK: q.transcription.chunk
       QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE: q.adapter.bale.orchestrate
       QUEUE_NAME_ADAPTER_BALE_DELIVERY: q.adapter.bale.delivery
+      QUEUE_NAME_ADAPTER_BALE_MEDIA_INGEST: q.adapter.bale.media.ingest
       QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
       S3_REGION: ${S3_REGION:-us-east-1}
@@ -105,6 +106,7 @@ services:
       QUEUE_NAME_CHUNK: q.transcription.chunk
       QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE: q.adapter.bale.orchestrate
       QUEUE_NAME_ADAPTER_BALE_DELIVERY: q.adapter.bale.delivery
+      QUEUE_NAME_ADAPTER_BALE_MEDIA_INGEST: q.adapter.bale.media.ingest
       QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
       WORKER_PROCESSES: ${WORKER_PROCESSES:-4}
       WORKER_MAX_ASYNC_TASKS: ${WORKER_MAX_ASYNC_TASKS:-25}
@@ -175,6 +177,7 @@ services:
       QUEUE_NAME_CHUNK: q.transcription.chunk
       QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE: q.adapter.bale.orchestrate
       QUEUE_NAME_ADAPTER_BALE_DELIVERY: q.adapter.bale.delivery
+      QUEUE_NAME_ADAPTER_BALE_MEDIA_INGEST: q.adapter.bale.media.ingest
       QUEUE_BROKER_QOS: ${QUEUE_BROKER_QOS:-100}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-voice-messages}
       S3_REGION: ${S3_REGION:-us-east-1}

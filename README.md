@@ -25,6 +25,7 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `QUEUE_NAME_CHUNK` (default `q.transcription.chunk`)
 - `QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE` (default `q.adapter.bale.orchestrate`)
 - `QUEUE_NAME_ADAPTER_BALE_DELIVERY` (default `q.adapter.bale.delivery`)
+- `QUEUE_NAME_ADAPTER_BALE_MEDIA_INGEST` (default `q.adapter.bale.media.ingest`)
 - `QUEUE_BROKER_QOS` (default `100`)
 - `WORKER_PROCESSES`, `WORKER_MAX_ASYNC_TASKS`, `WORKER_MAX_PREFETCH`, `WORKER_PREPARE_IO_FANOUT`
 - `S3_BUCKET_NAME` (default `voice-messages`)

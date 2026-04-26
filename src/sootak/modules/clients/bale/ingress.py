@@ -5,7 +5,7 @@ import logging
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
@@ -238,20 +238,38 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
 
 async def run_ingress() -> None:
     logging.basicConfig(level=logging.INFO)
-    bot = _build_bot()
-    command_service = BaleCommandService()
-    dp = _dispatcher(command_service)
-    logger.info("starting bale long-polling ingress")
+    settings = get_settings()
+    delay_sec = 1.0
+    await broker.startup()
     try:
-        await broker.startup()
-        await dp.start_polling(
-            bot,
-            polling_timeout=get_settings().bale_ingress_poll_timeout_sec,
-            allowed_updates=["message", "callback_query"],
-        )
+        while True:
+            bot = _build_bot()
+            command_service = BaleCommandService()
+            dp = _dispatcher(command_service)
+            logger.info("starting bale long-polling ingress")
+            try:
+                await dp.start_polling(
+                    bot,
+                    polling_timeout=settings.bale_ingress_poll_timeout_sec,
+                    allowed_updates=["message", "callback_query"],
+                )
+                return
+            except asyncio.CancelledError:
+                raise
+            except (TelegramNetworkError, TimeoutError, OSError) as exc:
+                logger.warning(
+                    "bale ingress polling failed; retrying",
+                    extra={
+                        "error_type": type(exc).__name__,
+                        "retry_delay_sec": round(delay_sec, 3),
+                    },
+                )
+                await asyncio.sleep(delay_sec)
+                delay_sec = min(30.0, delay_sec * 2)
+            finally:
+                await bot.session.close()
     finally:
         await broker.shutdown()
-        await bot.session.close()
 
 
 def main() -> None:

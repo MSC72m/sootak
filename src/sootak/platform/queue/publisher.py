@@ -151,6 +151,6 @@ class QueuePublisher:
         kicker: Any = AsyncKicker(
             task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
             broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_bale_orchestrate},
+            labels={"queue_name": self._settings.queue_name_adapter_bale_media_ingest},
         )
         await kicker.kiq(message.model_dump(mode="json"))

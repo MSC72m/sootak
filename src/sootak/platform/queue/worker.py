@@ -136,7 +136,7 @@ async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
 async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = AdapterBaleMediaIngestPayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_orchestrate)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_media_ingest)
     service = BaleMediaIngestWorkerService(adapter=_get_bale_adapter())
     await service.handle(
         chat_id=payload.chat_id,

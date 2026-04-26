@@ -20,3 +20,9 @@ broker.with_queue(
         routing_key=settings.queue_name_adapter_bale_delivery,
     )
 )
+broker.with_queue(
+    Queue(
+        name=settings.queue_name_adapter_bale_media_ingest,
+        routing_key=settings.queue_name_adapter_bale_media_ingest,
+    )
+)

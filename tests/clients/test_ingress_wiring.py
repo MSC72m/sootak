@@ -1,5 +1,9 @@
 from types import SimpleNamespace
 
+from aiogram.exceptions import TelegramNetworkError
+import pytest
+
+from sootak.modules.clients.bale import ingress as bale_ingress
 from sootak.modules.clients.bale.ingress import _dispatcher, _resolve_filename
 
 
@@ -54,3 +58,55 @@ def test_resolve_filename_prefers_voice_then_audio_document() -> None:
     assert _resolve_filename(voice_msg) == "voice_v1.ogg"
     assert _resolve_filename(audio_msg) == "a.ogg"
     assert _resolve_filename(doc_msg) == "d.bin"
+
+
+@pytest.mark.asyncio
+async def test_run_ingress_retries_after_transient_network_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+
+    class _FakeBotSession:
+        async def close(self) -> None:
+            events.append("session_close")
+
+    class _FakeBot:
+        def __init__(self) -> None:
+            self.session = _FakeBotSession()
+
+    class _FakeDispatcher:
+        calls = 0
+
+        async def start_polling(self, bot, **kwargs) -> None:
+            del bot, kwargs
+            self.__class__.calls += 1
+            if self.__class__.calls == 1:
+                raise TelegramNetworkError(method="getMe", message="boom")
+            events.append("polling_success")
+
+    class _FakeBroker:
+        async def startup(self) -> None:
+            events.append("broker_startup")
+
+        async def shutdown(self) -> None:
+            events.append("broker_shutdown")
+
+    async def _fake_sleep(delay: float) -> None:
+        events.append(f"sleep:{delay}")
+
+    monkeypatch.setattr(bale_ingress, "_build_bot", lambda: _FakeBot())
+    monkeypatch.setattr(bale_ingress, "_dispatcher", lambda command_service: _FakeDispatcher())
+    monkeypatch.setattr(bale_ingress, "broker", _FakeBroker())
+    monkeypatch.setattr(bale_ingress, "BaleCommandService", lambda: object())
+    monkeypatch.setattr(bale_ingress.asyncio, "sleep", _fake_sleep)
+
+    await bale_ingress.run_ingress()
+
+    assert events == [
+        "broker_startup",
+        "sleep:1.0",
+        "session_close",
+        "polling_success",
+        "session_close",
+        "broker_shutdown",
+    ]

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     queue_name_chunk: str = "q.transcription.chunk"
     queue_name_adapter_bale_orchestrate: str = "q.adapter.bale.orchestrate"
     queue_name_adapter_bale_delivery: str = "q.adapter.bale.delivery"
+    queue_name_adapter_bale_media_ingest: str = "q.adapter.bale.media.ingest"
     queue_broker_qos: int = 100
 
     worker_processes: int = 4
