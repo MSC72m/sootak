@@ -1,7 +1,12 @@
 import json
+import logging
+import time
 from typing import Any, cast
 
 from sootak.common.config import get_settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class RedisCacheClient:
@@ -9,6 +14,7 @@ class RedisCacheClient:
         settings = get_settings()
         self._enabled = settings.redis_enabled
         self._client: Any | None = None
+        self._last_warning_at: dict[str, float] = {}
         if self._enabled:
             try:
                 from redis.asyncio import Redis
@@ -27,6 +33,17 @@ class RedisCacheClient:
     def enabled(self) -> bool:
         return self._enabled and self._client is not None
 
+    def _warn(self, operation: str, exc: Exception) -> None:
+        now = time.monotonic()
+        last = self._last_warning_at.get(operation, 0.0)
+        if now - last < 60.0:
+            return
+        self._last_warning_at[operation] = now
+        logger.warning(
+            "redis cache operation failed",
+            extra={"operation": operation, "error_type": type(exc).__name__},
+        )
+
     async def get_json(self, *, key: str) -> dict[str, Any] | None:
         if not self.enabled:
             return None
@@ -39,7 +56,9 @@ class RedisCacheClient:
             if not isinstance(decoded, dict):
                 return None
             return decoded
-        except (Exception, json.JSONDecodeError):
+        except (Exception, json.JSONDecodeError) as exc:
+            if isinstance(exc, Exception):
+                self._warn("get_json", exc)
             return None
 
     async def set_json(self, *, key: str, payload: dict[str, Any], ttl_sec: int) -> None:
@@ -48,7 +67,8 @@ class RedisCacheClient:
         assert self._client is not None
         try:
             await self._client.set(key, json.dumps(payload, ensure_ascii=True), ex=max(1, ttl_sec))
-        except Exception:
+        except Exception as exc:
+            self._warn("set_json", exc)
             return
 
     async def delete(self, *, key: str) -> None:
@@ -57,7 +77,8 @@ class RedisCacheClient:
         assert self._client is not None
         try:
             await self._client.delete(key)
-        except Exception:
+        except Exception as exc:
+            self._warn("delete", exc)
             return
 
     async def reserve_rate_budget(
@@ -109,5 +130,7 @@ return 1
                 max(1, ttl_sec),
             )
             return bool(int(result))
-        except (Exception, ValueError, TypeError):
+        except (Exception, ValueError, TypeError) as exc:
+            if isinstance(exc, Exception):
+                self._warn("reserve_rate_budget", exc)
             return None

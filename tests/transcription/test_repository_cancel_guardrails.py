@@ -8,6 +8,7 @@ from sootak.modules.transcription.domain.enums import (
     TranscriptionStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEventType
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.infrastructure.models import (
     TranscriptionChunkModel,
     TranscriptionModel,
@@ -115,6 +116,7 @@ async def test_mark_chunk_failed_is_noop_when_canceled() -> None:
         transcription_id="trn_1",
         chunk_id="chk_1",
         error_message="boom",
+        failure_cause=FailureCause.CHUNK_PROCESSING_FAILED,
     )
     assert fake_session.rollbacks == 1
 

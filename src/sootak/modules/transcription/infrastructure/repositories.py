@@ -17,6 +17,7 @@ from sootak.modules.transcription.domain.enums import (
     UploadStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.progress import (
     transcription_progress_for_processing,
     transcription_progress_for_status,
@@ -107,6 +108,20 @@ class SqlAlchemyTranscriptionRepository:
             return None
         return _to_entity(row)
 
+    async def record_failure_info(
+        self,
+        *,
+        transcription_id: str,
+        failure_cause: FailureCause,
+        failure_message: str,
+    ) -> None:
+        row = await self._session.get(TranscriptionModel, transcription_id)
+        if row is None:
+            return
+        row.failure_cause = failure_cause
+        row.failure_message = failure_message[:1000]
+        await self._session.commit()
+
     async def mark_processing(
         self,
         *,
@@ -123,6 +138,8 @@ class SqlAlchemyTranscriptionRepository:
 
         row.status = TranscriptionStatus.PROCESSING
         row.progress_percentage = transcription_progress_for_status(TranscriptionStatus.PROCESSING)
+        row.failure_cause = None
+        row.failure_message = None
         if row.started_at is None:
             row.started_at = utcnow()
 
@@ -325,7 +342,13 @@ class SqlAlchemyTranscriptionRepository:
 
         await self._session.commit()
 
-    async def fail_upload_session(self, *, upload_id: str, message: str) -> None:
+    async def fail_upload_session(
+        self,
+        *,
+        upload_id: str,
+        message: str,
+        failure_cause: FailureCause = FailureCause.UPLOAD_FAILED,
+    ) -> None:
         session = await self._session.get(UploadSessionModel, upload_id)
         if session is None:
             return
@@ -340,6 +363,8 @@ class SqlAlchemyTranscriptionRepository:
                     TranscriptionStatus.FAILED
                 )
                 transcription.completed_at = utcnow()
+                transcription.failure_cause = failure_cause
+                transcription.failure_message = message[:1000]
 
         await self._session.commit()
 
@@ -471,6 +496,7 @@ class SqlAlchemyTranscriptionRepository:
         transcription_id: str,
         chunk_id: str,
         error_message: str,
+        failure_cause: FailureCause,
     ) -> None:
         chunk = await self._session.get(TranscriptionChunkModel, chunk_id)
         if chunk is None:
@@ -490,6 +516,8 @@ class SqlAlchemyTranscriptionRepository:
             if transcription.status == TranscriptionStatus.CANCELED:
                 await self._session.rollback()
                 return
+            transcription.failure_cause = failure_cause
+            transcription.failure_message = error_message[:1000]
             await self._recompute_transcription_aggregate(transcription=transcription)
 
         await self._session.commit()
@@ -702,6 +730,7 @@ class SqlAlchemyTranscriptionRepository:
                 transcription_id=transcription_id,
                 chunk_id=chunk.id,
                 error_message=error_message,
+                failure_cause=FailureCause.ORPHAN_RECOVERED,
             )
             await self.release_internal_message(idempotency_key=f"transcription.chunk:{chunk.id}")
             logger.warning(
@@ -720,6 +749,14 @@ class SqlAlchemyTranscriptionRepository:
                 metric_name="worker_chunk_orphan_recovered",
                 value=1.0,
                 tags={"source": "repository_sweep"},
+            )
+            await metrics_store.record(
+                metric_name="operational_alert_total",
+                value=1.0,
+                tags={
+                    "alert_type": "transcription_stuck_detected",
+                    "transcription_id": transcription_id,
+                },
             )
             recovered += 1
         return recovered
@@ -775,8 +812,20 @@ class SqlAlchemyTranscriptionRepository:
                     chunk_object_key=chunk.chunk_object_key,
                 )
             )
+        transcription.failure_cause = FailureCause.ORPHAN_RECOVERED
+        transcription.failure_message = (
+            f"requeued {len(recovered)} stale chunks after queue drift was detected"
+        )
 
         await self._session.commit()
+        await metrics_store.record(
+            metric_name="operational_alert_total",
+            value=1.0,
+            tags={
+                "alert_type": "chunk_queue_empty_stale_rows_detected",
+                "transcription_id": transcription_id,
+            },
+        )
         return recovered
 
     async def cancel_transcription(
@@ -844,4 +893,6 @@ def _to_entity(row: TranscriptionModel) -> Transcription:
         updated_at=row.updated_at,
         canceled_at=row.canceled_at,
         completed_at=row.completed_at,
+        failure_cause=row.failure_cause,
+        failure_message=row.failure_message,
     )

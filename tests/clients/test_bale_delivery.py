@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
 from sootak.modules.clients.bale.delivery import BaleDelivery, BaleRetryPolicy
 
 
@@ -86,3 +87,40 @@ async def test_bale_delivery_handles_message_not_modified() -> None:
     )
 
     assert bot.edit_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_bale_delivery_send_raises_permanent_error() -> None:
+    TelegramForbiddenError = type("TelegramForbiddenError", (Exception,), {})
+
+    class _PermanentBot(_FakeBot):
+        async def send_message(self, *, chat_id: str, text: str, reply_markup: object | None = None) -> object:
+            del chat_id, text, reply_markup
+            raise TelegramForbiddenError("bot was blocked")
+
+    delivery = BaleDelivery(bot=_PermanentBot())
+
+    with pytest.raises(AdapterDeliveryPermanentError):
+        await delivery.send_message(chat_id="100", text="hello")
+
+
+@pytest.mark.asyncio
+async def test_bale_delivery_edit_raises_permanent_error() -> None:
+    TelegramBadRequest = type("TelegramBadRequest", (RuntimeError,), {})
+
+    class _PermanentEditBot(_FakeBot):
+        async def edit_message_text(
+            self,
+            *,
+            chat_id: str,
+            message_id: int,
+            text: str,
+            reply_markup: object | None = None,
+        ) -> object:
+            del chat_id, message_id, text, reply_markup
+            raise TelegramBadRequest("message to edit not found")
+
+    delivery = BaleDelivery(bot=_PermanentEditBot())
+
+    with pytest.raises(AdapterDeliveryPermanentError):
+        await delivery.edit_message(chat_id="100", message_id="7", text="updated")

@@ -167,6 +167,8 @@ class TranscriptionService:
                 percent=percent,
             ),
             updated_at=entity.updated_at,
+            failure_cause=entity.failure_cause,
+            failure_message=entity.failure_message,
         )
 
         if recovered_chunks:

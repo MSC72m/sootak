@@ -8,6 +8,7 @@ from sootak.modules.transcription.domain.enums import (
     UploadStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.value_objects import (
     ChunkCreateInput,
     RecoverableChunk,
@@ -36,6 +37,14 @@ class TranscriptionRepository(Protocol):
     ) -> Transcription: ...
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
+
+    async def record_failure_info(
+        self,
+        *,
+        transcription_id: str,
+        failure_cause: FailureCause,
+        failure_message: str,
+    ) -> None: ...
 
     async def mark_processing(
         self,
@@ -102,7 +111,13 @@ class TranscriptionRepository(Protocol):
         status: UploadStatus,
     ) -> None: ...
 
-    async def fail_upload_session(self, *, upload_id: str, message: str) -> None: ...
+    async def fail_upload_session(
+        self,
+        *,
+        upload_id: str,
+        message: str,
+        failure_cause: FailureCause = FailureCause.UPLOAD_FAILED,
+    ) -> None: ...
 
     async def attach_upload_session_to_transcription(
         self,
@@ -270,6 +285,7 @@ class WorkerTranscriptionRepository(Protocol):
         transcription_id: str,
         chunk_id: str,
         error_message: str,
+        failure_cause: FailureCause,
     ) -> None: ...
 
     async def append_event(
@@ -281,6 +297,14 @@ class WorkerTranscriptionRepository(Protocol):
     async def is_canceled(self, *, transcription_id: str) -> bool: ...
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
+
+    async def record_failure_info(
+        self,
+        *,
+        transcription_id: str,
+        failure_cause: FailureCause,
+        failure_message: str,
+    ) -> None: ...
 
     async def are_prior_chunks_finalized(
         self,

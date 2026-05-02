@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from sootak.modules.transcription.domain.enums import TranscriptionStatus
+from sootak.modules.transcription.domain.failures import FailureCause
 
 
 class PollUrls(BaseModel):
@@ -40,6 +41,8 @@ class GetTranscriptionResponse(BaseModel):
     status: TranscriptionStatus
     progress: TranscriptionProgress
     updated_at: datetime
+    failure_cause: FailureCause | None = None
+    failure_message: str | None = None
 
 
 class PartialResponse(BaseModel):

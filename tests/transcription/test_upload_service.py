@@ -130,8 +130,8 @@ class _FakeRepository:
     ) -> None:
         del upload_id, uploaded_parts, status
 
-    async def fail_upload_session(self, *, upload_id: str, message: str) -> None:
-        del upload_id, message
+    async def fail_upload_session(self, *, upload_id: str, message: str, **kwargs: object) -> None:
+        del upload_id, message, kwargs
 
 
 class _FakeStorage:

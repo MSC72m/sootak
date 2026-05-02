@@ -15,6 +15,7 @@ from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
 )
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
@@ -135,6 +136,13 @@ async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
             force=payload.force,
         )
     except AdapterDeliveryPermanentError as exc:
+        async with SessionFactory() as session:
+            repository = SqlAlchemyTranscriptionRepository(session)
+            await repository.record_failure_info(
+                transcription_id=payload.transcription_id,
+                failure_cause=FailureCause.BALE_PERMANENT_REJECTION,
+                failure_message=str(exc) or "bale delivery permanently rejected",
+            )
         logger.info(
             "bale delivery skipped due to permanent remote rejection",
             extra={

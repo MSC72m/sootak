@@ -140,6 +140,15 @@ class BaleDelivery(AdapterDeliveryPort):
                             "error_type": exc.__class__.__name__,
                         },
                     )
+                    await metrics_store.record(
+                        metric_name="operational_alert_total",
+                        value=1.0,
+                        tags={
+                            "alert_type": "bale_delivery_permanent_rejection",
+                            "chat_id": chat_id,
+                            "operation": operation,
+                        },
+                    )
                     raise AdapterDeliveryPermanentError(str(exc)) from exc
                 last_error = exc
             except Exception as exc:
@@ -158,6 +167,15 @@ class BaleDelivery(AdapterDeliveryPort):
                             "message_id": message_id or "n/a",
                             "operation": operation,
                             "error_type": exc.__class__.__name__,
+                        },
+                    )
+                    await metrics_store.record(
+                        metric_name="operational_alert_total",
+                        value=1.0,
+                        tags={
+                            "alert_type": "bale_delivery_permanent_rejection",
+                            "chat_id": chat_id,
+                            "operation": operation,
                         },
                     )
                     raise AdapterDeliveryPermanentError(str(exc)) from exc

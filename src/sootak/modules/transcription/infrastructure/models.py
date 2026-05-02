@@ -22,6 +22,7 @@ from sootak.modules.transcription.domain.enums import (
     TranscriptionStatus,
     UploadStatus,
 )
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.events import TranscriptionEventType
 from sootak.platform.db.base import Base
 
@@ -83,6 +84,17 @@ class TranscriptionModel(Base):
     partial_revision: Mapped[int] = mapped_column(Integer, default=0)
     partial_text: Mapped[str] = mapped_column(Text(), default="")
     raw_complete_text: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    failure_cause: Mapped[FailureCause | None] = mapped_column(
+        Enum(
+            FailureCause,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=_enum_values,
+            length=64,
+        ),
+        nullable=True,
+    )
+    failure_message: Mapped[str | None] = mapped_column(Text(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

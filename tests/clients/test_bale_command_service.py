@@ -41,6 +41,29 @@ class InMemoryAdapterStateStore(BaseAdapterStateStore):
         self._values[key] = value
 
 
+class RecordingDelivery:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, str]] = []
+        self.edits: list[dict[str, str]] = []
+
+    async def send_message(self, *, chat_id: str, text: str, markup: object | None = None) -> str:
+        del markup
+        message_id = str(len(self.sent) + 1)
+        self.sent.append({"chat_id": chat_id, "text": text, "message_id": message_id})
+        return message_id
+
+    async def edit_message(
+        self,
+        *,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        markup: object | None = None,
+    ) -> None:
+        del markup
+        self.edits.append({"chat_id": chat_id, "text": text, "message_id": message_id})
+
+
 @dataclass
 class FakeBaleRuntime:
     base_url: str
@@ -268,3 +291,111 @@ async def test_media_ingest_worker_runs_download_upload_create_flow(monkeypatch:
 
         await backend_api.aclose()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ingest_voice_migrates_pending_delivery_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    state_store = InMemoryAdapterStateStore()
+    delivery = RecordingDelivery()
+    adapter = BaleAdapterService(
+        state_store=state_store,
+        delivery=delivery,
+        backend_api=object(),  # type: ignore[arg-type]
+    )
+    service = BaleCommandService(adapter=adapter)
+
+    pending_id = "pending:ing_1"
+    await state_store.set_active_transcription_id(platform="bale", chat_id="555111", transcription_id=pending_id)
+    await state_store.set_status_message_id(
+        platform="bale", chat_id="555111", transcription_id=pending_id, message_id="card-1"
+    )
+    await state_store.set_stream_message_id(
+        platform="bale", chat_id="555111", transcription_id=pending_id, message_id="stream-1"
+    )
+    await state_store.set_stream_segment_count(
+        platform="bale", chat_id="555111", transcription_id=pending_id, count=1
+    )
+    await state_store.set_stream_segment_message_id(
+        platform="bale", chat_id="555111", transcription_id=pending_id, segment_index=0, message_id="stream-1"
+    )
+    await state_store.set_stream_segment_text(
+        platform="bale", chat_id="555111", transcription_id=pending_id, segment_index=0, text="placeholder"
+    )
+    await state_store.set_stream_segment_chars(
+        platform="bale", chat_id="555111", transcription_id=pending_id, segment_index=0, char_count=11
+    )
+
+    async def _fake_download(**kwargs: object) -> bytes:
+        del kwargs
+        return b"audio"
+
+    async def _fake_create(**kwargs: object) -> str:
+        del kwargs
+        return "trn_1"
+
+    async def _fake_publish(**kwargs: object) -> None:
+        del kwargs
+
+    monkeypatch.setattr(service, "_download_file_bytes", _fake_download)
+    monkeypatch.setattr(service._ingest_service, "create_transcription_from_audio_bytes", _fake_create)
+    monkeypatch.setattr(service, "_publish_current_status", _fake_publish)
+
+    transcription_id = await service.ingest_voice(
+        chat_id="555111",
+        file_id="voice-file-1",
+        filename="voice.ogg",
+        file_size_bytes=123,
+    )
+
+    assert transcription_id == "trn_1"
+    assert await state_store.get_status_message_id(
+        platform="bale", chat_id="555111", transcription_id="trn_1"
+    ) == "card-1"
+    assert await state_store.get_stream_message_id(
+        platform="bale", chat_id="555111", transcription_id="trn_1"
+    ) == "stream-1"
+    assert await state_store.get_stream_segment_text(
+        platform="bale", chat_id="555111", transcription_id="trn_1", segment_index=0
+    ) == "placeholder"
+
+
+@pytest.mark.asyncio
+async def test_media_ingest_failure_updates_existing_placeholder(monkeypatch: pytest.MonkeyPatch) -> None:
+    state_store = InMemoryAdapterStateStore()
+    delivery = RecordingDelivery()
+    adapter = BaleAdapterService(
+        state_store=state_store,
+        delivery=delivery,
+        backend_api=object(),  # type: ignore[arg-type]
+    )
+    worker = BaleMediaIngestWorkerService(adapter=adapter)
+
+    pending_id = "pending:ing_2"
+    await state_store.set_active_transcription_id(platform="bale", chat_id="555111", transcription_id=pending_id)
+    await state_store.set_stream_message_id(
+        platform="bale", chat_id="555111", transcription_id=pending_id, message_id="stream-2"
+    )
+
+    async def _boom(**kwargs: object) -> str:
+        del kwargs
+        raise RuntimeError("download failed")
+
+    monkeypatch.setattr(worker._command_service, "ingest_voice", _boom)
+    monkeypatch.setattr(worker._adapter, "upsert_status_card", _fake_publish_status)
+
+    result = await worker.handle(
+        chat_id="555111",
+        file_id="voice-file-1",
+        filename="voice.ogg",
+        file_size_bytes=123,
+    )
+
+    assert result == pending_id
+    assert await state_store.get_active_transcription_id(platform="bale", chat_id="555111") == ""
+    assert await state_store.get_recent_last_transcription_id(platform="bale", chat_id="555111") == pending_id
+    assert delivery.edits[-1]["text"] == "بارگذاری فایل ناموفق شد. لطفا دوباره تلاش کنید."
+
+
+async def _fake_publish_status(**kwargs: object) -> str:
+    del kwargs
+    return "status-1"

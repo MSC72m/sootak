@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
+from sootak.modules.transcription.domain.failures import FailureCause
 
 
 @dataclass(slots=True)
@@ -23,3 +24,5 @@ class Transcription:
     updated_at: datetime
     canceled_at: datetime | None
     completed_at: datetime | None
+    failure_cause: FailureCause | None = None
+    failure_message: str | None = None

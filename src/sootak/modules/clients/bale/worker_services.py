@@ -27,6 +27,8 @@ from sootak.modules.transcription.application.contracts import (
     TranscriptionRepository,
 )
 from sootak.modules.transcription.domain.enums import TranscriptionStatus
+from sootak.modules.transcription.domain.failures import FailureCause
+from sootak.platform.metrics.store import get_metrics_store
 from sootak.platform.container.providers import get_publisher
 
 
@@ -58,6 +60,7 @@ _STREAM_PLACEHOLDERS = {
     "هنوز متنی برای نمایش ثبت نشده است.",
 }
 logger = logging.getLogger(__name__)
+metrics_store = get_metrics_store()
 
 
 def _is_pending_transcription_id(value: str | None) -> bool:
@@ -1310,6 +1313,15 @@ class BaleMediaIngestWorkerService:
                     "media_filename": filename,
                     "file_size_bytes": file_size_bytes,
                     "error_type": type(exc).__name__,
+                },
+            )
+            await metrics_store.record(
+                metric_name="operational_alert_total",
+                value=1.0,
+                tags={
+                    "alert_type": "bale_media_ingest_failure",
+                    "chat_id": chat_id,
+                    "failure_cause": FailureCause.BALE_MEDIA_INGEST_FAILED.value,
                 },
             )
             active = await self._adapter.state_store.get_active_transcription_id(

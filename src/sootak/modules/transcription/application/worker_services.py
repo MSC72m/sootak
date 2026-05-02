@@ -9,6 +9,7 @@ from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.config import ChunkConfig
+from sootak.modules.transcription.application.errors import RetryableWorkerError, TerminalWorkerError
 from sootak.modules.transcription.application.contracts import (
     AudioChunkingPort,
     QueuePublisherPort,
@@ -17,6 +18,7 @@ from sootak.modules.transcription.application.contracts import (
 )
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.events import TranscriptionEvent
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput
 from sootak.platform.asr.contracts import AsrAdapter
 from sootak.platform.metrics.store import get_metrics_store
@@ -58,7 +60,7 @@ async def _run_idempotent_worker_job(
     envelope: MessageEnvelope,
     payload: PreparePayload | ChunkPayload,
     core_work: Callable[[], Awaitable[tuple[str, dict[str, Any]]]],
-    error_handler: Callable[[Exception], Awaitable[None]],
+    error_handler: Callable[[Exception], Awaitable[bool]],
     metric_name_prefix: str,
 ) -> None:
     """
@@ -87,6 +89,14 @@ async def _run_idempotent_worker_job(
                     "transcription_id": getattr(payload, "transcription_id", "n/a"),
                     "message_id": envelope.message_id,
                     "idempotency_key": envelope.idempotency_key,
+                },
+            )
+            await metrics_store.record(
+                metric_name="operational_alert_total",
+                value=1.0,
+                tags={
+                    "alert_type": "worker_internal_message_reclaimed",
+                    "transcription_id": getattr(payload, "transcription_id", "n/a"),
                 },
             )
             claimed = await repository.claim_internal_message(
@@ -125,8 +135,9 @@ async def _run_idempotent_worker_job(
             value=duration_ms,
             tags={"result": "error"},
         )
-        await error_handler(exc)
-        raise
+        should_reraise = await error_handler(exc)
+        if should_reraise:
+            raise
 
 
 class PrepareTranscriptionWorkerService:
@@ -324,7 +335,7 @@ class PrepareTranscriptionWorkerService:
 
             return payload.transcription_id, {"chunk_count": float(len(chunks))}
 
-        async def error_handler(exc: Exception) -> None:
+        async def error_handler(exc: Exception) -> bool:
             logger.exception(
                 "prepare worker failed",
                 extra={
@@ -335,6 +346,7 @@ class PrepareTranscriptionWorkerService:
                 },
             )
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
+            return True
 
         await _run_idempotent_worker_job(
             repository=self._repository,
@@ -485,12 +497,29 @@ class TranscribeChunkWorkerService:
                 )
             return payload.chunk_id, {"transcript_chars": float(len(transcript_raw))}
 
-        async def error_handler(exc: Exception) -> None:
+        async def error_handler(exc: Exception) -> bool:
+            if isinstance(exc, RetryableWorkerError):
+                await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
+                logger.warning(
+                    "chunk worker hit retryable error",
+                    extra={
+                        "trace_id": envelope.trace_id,
+                        "chat_id": "n/a",
+                        "transcription_id": payload.transcription_id,
+                        "chunk_id": payload.chunk_id,
+                        "message_id": envelope.message_id,
+                        "failure_cause": exc.cause.value,
+                    },
+                )
+                return True
+
+            cause = exc.cause if isinstance(exc, TerminalWorkerError) else FailureCause.CHUNK_PROCESSING_FAILED
             message = str(exc).strip()
             await self._repository.mark_chunk_failed(
                 transcription_id=payload.transcription_id,
                 chunk_id=payload.chunk_id,
                 error_message=(message[:1000] or "chunk transcription failed"),
+                failure_cause=cause,
             )
             await self._repository.append_event(
                 event=TranscriptionEvent.chunk_transcription_failed(
@@ -525,6 +554,7 @@ class TranscribeChunkWorkerService:
                     force=False,
                 )
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
+            return False
 
         await _run_idempotent_worker_job(
             repository=self._repository,
@@ -556,9 +586,12 @@ class TranscribeChunkWorkerService:
             if ready:
                 return
             await asyncio.sleep(poll_sec)
-        raise RuntimeError(
-            f"timed out waiting for prior chunks to finalize "
-            f"(transcription_id={transcription_id} chunk_index={chunk_index})"
+        raise RetryableWorkerError(
+            cause=FailureCause.ASR_TRANSIENT,
+            detail=(
+                "timed out waiting for prior chunks to finalize "
+                f"(transcription_id={transcription_id} chunk_index={chunk_index})"
+            ),
         )
 
     async def _transcribe_with_quality_guard(
@@ -570,17 +603,28 @@ class TranscribeChunkWorkerService:
     ) -> str:
         attempts = max(1, self._settings.asr_low_text_retry_attempts + 1)
         for attempt in range(1, attempts + 1):
-            if self._asr_call_limiter is None:
-                transcript_raw = await self._asr_adapter.transcribe_file(
-                    file_path=file_path,
-                    language_hint=language_hint,
-                )
-            else:
-                async with self._asr_call_limiter.permit(file_path=file_path):
+            try:
+                if self._asr_call_limiter is None:
                     transcript_raw = await self._asr_adapter.transcribe_file(
                         file_path=file_path,
                         language_hint=language_hint,
                     )
+                else:
+                    async with self._asr_call_limiter.permit(file_path=file_path):
+                        transcript_raw = await self._asr_adapter.transcribe_file(
+                            file_path=file_path,
+                            language_hint=language_hint,
+                        )
+            except TimeoutError as exc:
+                raise RetryableWorkerError(
+                    cause=FailureCause.ASR_TIMEOUT,
+                    detail=str(exc) or "asr request timed out",
+                ) from exc
+            except OSError as exc:
+                raise RetryableWorkerError(
+                    cause=FailureCause.ASR_TRANSIENT,
+                    detail=str(exc) or "asr transport error",
+                ) from exc
             normalized = str(transcript_raw).strip()
             is_low_quality = (
                 self._settings.asr_low_text_retry_enabled
@@ -592,11 +636,17 @@ class TranscribeChunkWorkerService:
             if attempt < attempts:
                 await asyncio.sleep(0.35 * attempt)
                 continue
-            raise RuntimeError(
-                "asr low-quality transcript for long chunk "
-                f"(duration={chunk_duration_sec:.2f}s chars={len(normalized)})"
+            raise TerminalWorkerError(
+                cause=FailureCause.ASR_LOW_QUALITY,
+                detail=(
+                    "asr low-quality transcript for long chunk "
+                    f"(duration={chunk_duration_sec:.2f}s chars={len(normalized)})"
+                ),
             )
-        raise RuntimeError("failed to produce transcript")
+        raise TerminalWorkerError(
+            cause=FailureCause.CHUNK_PROCESSING_FAILED,
+            detail="failed to produce transcript",
+        )
 
     async def _recover_orphaned_chunks(self, *, transcription_id: str) -> None:
         if not self._settings.worker_chunk_orphan_recovery_enabled:

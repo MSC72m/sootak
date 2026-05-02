@@ -1,7 +1,12 @@
 import json
+import logging
+import time
 from typing import Any, cast
 
 from sootak.common.config import get_settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class RedisClient:
@@ -11,6 +16,7 @@ class RedisClient:
         settings = get_settings()
         self._enabled = settings.redis_enabled
         self._client: Any | None = None
+        self._last_warning_at: dict[str, float] = {}
         if self._enabled:
             try:
                 from redis.asyncio import Redis
@@ -29,13 +35,25 @@ class RedisClient:
     def enabled(self) -> bool:
         return self._enabled and self._client is not None
 
+    def _warn(self, operation: str, exc: Exception) -> None:
+        now = time.monotonic()
+        last = self._last_warning_at.get(operation, 0.0)
+        if now - last < 60.0:
+            return
+        self._last_warning_at[operation] = now
+        logger.warning(
+            "redis operation failed",
+            extra={"operation": operation, "error_type": type(exc).__name__},
+        )
+
     async def get(self, *, key: str) -> str | None:
         if not self.enabled:
             return None
         assert self._client is not None
         try:
             return cast(str | None, await self._client.get(key))
-        except Exception:
+        except Exception as exc:
+            self._warn("get", exc)
             return None
 
     async def set(
@@ -52,7 +70,8 @@ class RedisClient:
         assert self._client is not None
         try:
             return bool(await self._client.set(key, value, ex=ex, nx=nx, xx=xx))
-        except Exception:
+        except Exception as exc:
+            self._warn("set", exc)
             return None
 
     async def delete(self, *, key: str) -> int | None:
@@ -61,7 +80,8 @@ class RedisClient:
         assert self._client is not None
         try:
             return cast(int | None, await self._client.delete(key))
-        except Exception:
+        except Exception as exc:
+            self._warn("delete", exc)
             return None
 
     async def incrby(self, *, key: str, amount: int = 1) -> int | None:
@@ -70,7 +90,8 @@ class RedisClient:
         assert self._client is not None
         try:
             return cast(int | None, await self._client.incrby(key, amount))
-        except Exception:
+        except Exception as exc:
+            self._warn("incrby", exc)
             return None
 
     async def expire(self, *, key: str, ttl_sec: int) -> bool | None:
@@ -79,7 +100,8 @@ class RedisClient:
         assert self._client is not None
         try:
             return bool(await self._client.expire(key, ttl_sec))
-        except Exception:
+        except Exception as exc:
+            self._warn("expire", exc)
             return None
 
     async def eval(
@@ -94,7 +116,8 @@ class RedisClient:
         assert self._client is not None
         try:
             return await self._client.eval(script, len(keys), *(keys + args))
-        except Exception:
+        except Exception as exc:
+            self._warn("eval", exc)
             return None
 
     # Optional: add json helpers if generic serialization is needed elsewhere
