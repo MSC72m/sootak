@@ -21,7 +21,11 @@ from sootak.modules.transcription.domain.progress import (
     transcription_progress_for_processing,
     transcription_progress_for_status,
 )
-from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
+from sootak.modules.transcription.domain.value_objects import (
+    ChunkCreateInput,
+    RecoverableChunk,
+    UploadSession,
+)
 from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEventStore
 from sootak.modules.transcription.infrastructure.models import (
     IdempotencyRecordModel,
@@ -615,8 +619,7 @@ class SqlAlchemyTranscriptionRepository:
             return False
 
         chunk.status = ChunkStatus.PROCESSING
-        if chunk.processing_started_at is None:
-            chunk.processing_started_at = utcnow()
+        chunk.processing_started_at = utcnow()
         await self._session.commit()
         return True
 
@@ -719,6 +722,61 @@ class SqlAlchemyTranscriptionRepository:
                 tags={"source": "repository_sweep"},
             )
             recovered += 1
+        return recovered
+
+    async def requeue_stale_chunks(
+        self,
+        *,
+        transcription_id: str,
+        older_than_seconds: float,
+    ) -> list[RecoverableChunk]:
+        transcription = await self._session.get(TranscriptionModel, transcription_id)
+        if transcription is None:
+            return []
+        if transcription.status in {
+            TranscriptionStatus.CANCELED,
+            TranscriptionStatus.FAILED,
+            TranscriptionStatus.COMPLETED,
+        }:
+            return []
+
+        cutoff = datetime.now(tz=UTC) - timedelta(seconds=max(1.0, older_than_seconds))
+        stmt: Select[tuple[TranscriptionChunkModel]] = (
+            select(TranscriptionChunkModel)
+            .where(
+                TranscriptionChunkModel.transcription_id == transcription_id,
+                TranscriptionChunkModel.status.in_([ChunkStatus.PENDING, ChunkStatus.PROCESSING]),
+                or_(
+                    TranscriptionChunkModel.processing_started_at <= cutoff,
+                    (
+                        (TranscriptionChunkModel.status == ChunkStatus.PENDING)
+                        & TranscriptionChunkModel.processing_started_at.is_(None)
+                        & (TranscriptionChunkModel.updated_at <= cutoff)
+                    ),
+                ),
+            )
+            .order_by(TranscriptionChunkModel.chunk_index.asc())
+        )
+        rows = list((await self._session.execute(stmt)).scalars().all())
+        if not rows:
+            return []
+
+        requeued_at = utcnow()
+        recovered: list[RecoverableChunk] = []
+        for chunk in rows:
+            chunk.status = ChunkStatus.PENDING
+            chunk.processing_started_at = requeued_at
+            recovered.append(
+                RecoverableChunk(
+                    chunk_id=chunk.id,
+                    chunk_index=chunk.chunk_index,
+                    start_sec=chunk.start_sec,
+                    end_sec=chunk.end_sec,
+                    chunk_object_key=chunk.chunk_object_key,
+                )
+            )
+
+        await self._session.commit()
         return recovered
 
     async def cancel_transcription(

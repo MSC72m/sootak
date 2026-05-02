@@ -11,12 +11,21 @@ from aiogram.exceptions import TelegramNetworkError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import AdapterDeliveryPort, DeliveryMarkup
+from sootak.modules.clients.base.contracts import (
+    AdapterDeliveryPermanentError,
+    AdapterDeliveryPort,
+    DeliveryMarkup,
+)
 from sootak.platform.metrics.store import get_metrics_store
 
 
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
+_PERMANENT_TELEGRAM_ERROR_NAMES = {
+    "TelegramBadRequest",
+    "TelegramForbiddenError",
+    "TelegramNotFound",
+}
 
 
 @dataclass(slots=True, frozen=True)
@@ -77,6 +86,10 @@ class BaleDelivery(AdapterDeliveryPort):
         ]
         return InlineKeyboardMarkup(inline_keyboard=rows)
 
+    @staticmethod
+    def _is_permanent_error(exc: Exception) -> bool:
+        return exc.__class__.__name__ in _PERMANENT_TELEGRAM_ERROR_NAMES
+
     async def _run_with_retry(
         self,
         *,
@@ -105,6 +118,44 @@ class BaleDelivery(AdapterDeliveryPort):
             except RuntimeError as exc:
                 if operation == "edit_message" and "not modified" in str(exc).lower():
                     return None
+                if self._is_permanent_error(exc):
+                    await metrics_store.record(
+                        metric_name="adapter_delivery_error_rate",
+                        value=1.0,
+                        tags={"platform": "bale", "operation": operation, "result": "permanent_error"},
+                    )
+                    logger.info(
+                        "bale delivery permanently rejected",
+                        extra={
+                            "trace_id": "n/a",
+                            "chat_id": chat_id,
+                            "transcription_id": "n/a",
+                            "message_id": message_id or "n/a",
+                            "operation": operation,
+                            "error_type": exc.__class__.__name__,
+                        },
+                    )
+                    raise AdapterDeliveryPermanentError(str(exc)) from exc
+                last_error = exc
+            except Exception as exc:
+                if self._is_permanent_error(exc):
+                    await metrics_store.record(
+                        metric_name="adapter_delivery_error_rate",
+                        value=1.0,
+                        tags={"platform": "bale", "operation": operation, "result": "permanent_error"},
+                    )
+                    logger.info(
+                        "bale delivery permanently rejected",
+                        extra={
+                            "trace_id": "n/a",
+                            "chat_id": chat_id,
+                            "transcription_id": "n/a",
+                            "message_id": message_id or "n/a",
+                            "operation": operation,
+                            "error_type": exc.__class__.__name__,
+                        },
+                    )
+                    raise AdapterDeliveryPermanentError(str(exc)) from exc
                 last_error = exc
 
             if attempt < self._retry_policy.max_attempts:

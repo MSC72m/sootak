@@ -2,6 +2,7 @@ import hashlib
 import time
 
 from sootak.modules.clients.base.contracts import (
+    AdapterDeliveryPermanentError,
     AdapterDeliveryPort,
     AdapterFormatterPort,
     AdapterStateStorePort,
@@ -101,6 +102,8 @@ class AdapterStatusCardService:
                 value=1.0,
                 tags={"platform": self._platform, "operation": "edit"},
             )
+        except AdapterDeliveryPermanentError:
+            raise
         except Exception:
             # Canonical fallback: if edit target is stale/uneditable, replace with a new canonical card.
             replacement_message_id = await self._delivery.send_message(

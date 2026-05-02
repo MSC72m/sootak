@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+import logging
 
 from sootak.app.api.schemas import (
     CancelTranscriptionResponse,
@@ -13,6 +14,7 @@ from sootak.app.api.schemas import (
     TranscriptionProgress,
 )
 from sootak.common.contracts import utcnow
+from sootak.common.config import get_settings
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import (
@@ -26,6 +28,8 @@ from sootak.modules.transcription.domain.enums import (
     UploadStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEvent
+
+logger = logging.getLogger(__name__)
 
 
 class TranscriptionService:
@@ -135,7 +139,16 @@ class TranscriptionService:
         if self._cache:
             cached = await self._cache.get(key=cache_key)
             if cached:
-                return GetTranscriptionResponse.model_validate(cached)
+                cached_response = GetTranscriptionResponse.model_validate(cached)
+                if cached_response.status not in {
+                    TranscriptionStatus.PROCESSING,
+                    TranscriptionStatus.PARTIAL_AVAILABLE,
+                }:
+                    return cached_response
+
+        recovered_chunks = await self._recover_and_requeue_stale_chunks(
+            transcription_id=transcription_id
+        )
 
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
@@ -155,6 +168,18 @@ class TranscriptionService:
             ),
             updated_at=entity.updated_at,
         )
+
+        if recovered_chunks:
+            logger.warning(
+                "requeued stale transcription chunks during status poll",
+                extra={
+                    "trace_id": "n/a",
+                    "chat_id": entity.user_id,
+                    "transcription_id": transcription_id,
+                    "message_id": "n/a",
+                    "chunk_count": recovered_chunks,
+                },
+            )
 
         if self._cache:
             await self._cache.set(key=cache_key, value=response.model_dump(), ttl_sec=30)
@@ -304,8 +329,6 @@ class TranscriptionService:
         )
 
     async def _recover_orphaned_chunks(self, *, transcription_id: str) -> int:
-        from sootak.common.config import get_settings
-
         settings = get_settings()
         if not settings.worker_chunk_orphan_recovery_enabled:
             return 0
@@ -315,6 +338,32 @@ class TranscriptionService:
             error_message=self._ORPHANED_CHUNK_ERROR,
         )
         return int(recovered)
+
+    async def _recover_and_requeue_stale_chunks(self, *, transcription_id: str) -> int:
+        settings = get_settings()
+        if not settings.worker_chunk_orphan_recovery_enabled:
+            return 0
+
+        chunks = await self._repository.requeue_stale_chunks(
+            transcription_id=transcription_id,
+            older_than_seconds=settings.worker_chunk_orphan_recovery_age_sec,
+        )
+        if not chunks:
+            return 0
+
+        trace_id = new_id("trc")
+        for chunk in chunks:
+            await self._queue_publisher.publish_chunk(
+                transcription_id=transcription_id,
+                chunk_id=chunk.chunk_id,
+                chunk_index=chunk.chunk_index,
+                chunk_object_key=chunk.chunk_object_key,
+                start_sec=chunk.start_sec,
+                end_sec=chunk.end_sec,
+                language_hint=None,
+                trace_id=trace_id,
+            )
+        return len(chunks)
 
 
 @dataclass(slots=True)

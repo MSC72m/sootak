@@ -8,7 +8,11 @@ from sootak.modules.transcription.domain.enums import (
     UploadStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEvent, TranscriptionEventType
-from sootak.modules.transcription.domain.value_objects import ChunkCreateInput, UploadSession
+from sootak.modules.transcription.domain.value_objects import (
+    ChunkCreateInput,
+    RecoverableChunk,
+    UploadSession,
+)
 
 
 class CachePort(Protocol):
@@ -114,6 +118,13 @@ class TranscriptionRepository(Protocol):
         older_than_seconds: float,
         error_message: str,
     ) -> int: ...
+
+    async def requeue_stale_chunks(
+        self,
+        *,
+        transcription_id: str,
+        older_than_seconds: float,
+    ) -> list[RecoverableChunk]: ...
 
     async def get_partial_revision_after(
         self,

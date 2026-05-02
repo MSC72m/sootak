@@ -3,6 +3,10 @@ from enum import StrEnum
 from typing import Protocol
 
 
+class AdapterDeliveryPermanentError(RuntimeError):
+    pass
+
+
 class AdapterCommandType(StrEnum):
     START = "start"
     NEW = "new"

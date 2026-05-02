@@ -1,8 +1,10 @@
 from datetime import UTC, datetime
 from functools import lru_cache
+import logging
 from typing import Any
 
 from sootak.common.config import get_settings
+from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
@@ -39,6 +41,7 @@ from sootak.platform.queue.contracts import (
 
 settings = get_settings()
 metrics_store = get_metrics_store()
+logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -118,18 +121,29 @@ async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
     payload = AdapterBaleDeliveryPayload.model_validate(envelope.payload)
     await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_delivery)
     service = BaleDeliveryWorkerService(adapter=_get_bale_adapter())
-    await service.handle(
-        chat_id=payload.chat_id,
-        transcription_id=payload.transcription_id,
-        stage=payload.stage,
-        progress_percentage=payload.progress_percentage,
-        chunk_total=payload.chunk_total,
-        chunk_done=payload.chunk_done,
-        chunk_failed=payload.chunk_failed,
-        partial_preview=payload.partial_preview,
-        updated_at_iso=payload.updated_at_iso,
-        force=payload.force,
-    )
+    try:
+        await service.handle(
+            chat_id=payload.chat_id,
+            transcription_id=payload.transcription_id,
+            stage=payload.stage,
+            progress_percentage=payload.progress_percentage,
+            chunk_total=payload.chunk_total,
+            chunk_done=payload.chunk_done,
+            chunk_failed=payload.chunk_failed,
+            partial_preview=payload.partial_preview,
+            updated_at_iso=payload.updated_at_iso,
+            force=payload.force,
+        )
+    except AdapterDeliveryPermanentError as exc:
+        logger.info(
+            "bale delivery skipped due to permanent remote rejection",
+            extra={
+                "chat_id": payload.chat_id,
+                "transcription_id": payload.transcription_id,
+                "stage": payload.stage.value,
+                "error": str(exc),
+            },
+        )
 
 
 @broker.task(task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1)

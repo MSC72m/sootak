@@ -28,3 +28,12 @@ class ChunkCreateInput:
     start_sec: float
     end_sec: float
     chunk_object_key: str
+
+
+@dataclass(slots=True, frozen=True)
+class RecoverableChunk:
+    chunk_id: str
+    chunk_index: int
+    start_sec: float
+    end_sec: float
+    chunk_object_key: str
