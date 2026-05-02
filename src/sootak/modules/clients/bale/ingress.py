@@ -10,6 +10,8 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from sootak.common.config import get_settings
+from sootak.modules.clients.bale.delivery import BaleDelivery
+from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import BaleCommandService
 from sootak.modules.clients.base.contracts import AdapterCommandType
 from sootak.platform.queue.broker import broker
@@ -244,7 +246,8 @@ async def run_ingress() -> None:
     try:
         while True:
             bot = _build_bot()
-            command_service = BaleCommandService()
+            adapter = BaleAdapterService(delivery=BaleDelivery(bot=bot))
+            command_service = BaleCommandService(adapter=adapter)
             dp = _dispatcher(command_service)
             logger.info("starting bale long-polling ingress")
             try:

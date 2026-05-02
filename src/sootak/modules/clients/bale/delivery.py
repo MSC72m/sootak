@@ -52,11 +52,16 @@ class BaleDelivery(AdapterDeliveryPort):
             base_delay_sec=max(0.1, settings.bale_delivery_retry_base_delay_sec),
             max_delay_sec=max(0.1, settings.bale_delivery_retry_max_delay_sec),
         )
+        self._owns_bot = bot is None
         self._bot = bot or self._build_bot()
 
     @property
     def bot(self) -> Bot:
         return self._bot
+
+    async def close(self) -> None:
+        if self._owns_bot:
+            await self._bot.session.close()
 
     def _build_bot(self) -> Bot:
         settings = get_settings()

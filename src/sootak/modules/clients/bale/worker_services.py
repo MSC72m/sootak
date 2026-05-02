@@ -255,6 +255,10 @@ class BaleDeliveryWorkerService:
                 stream_text = "متن در حال آماده‌سازی است..."
             elif stage in _RUNNING_STAGES:
                 stream_text = "هنوز متنی برای نمایش ثبت نشده است."
+            elif stage == RequestStage.FAILED:
+                stream_text = "پردازش این فایل ناموفق شد."
+            elif stage == RequestStage.CANCELED:
+                stream_text = "این درخواست لغو شد."
             else:
                 return
             await self._upsert_placeholder_stream_message(
@@ -1030,36 +1034,164 @@ class BaleCommandService:
         assert transcription_id is not None
         if _is_pending_transcription_id(pending_id):
             assert pending_id is not None
-            pending_status_message = await self._adapter.state_store.get_status_message_id(
-                platform="bale",
+            await self._migrate_pending_delivery_state(
                 chat_id=chat_id,
-                transcription_id=pending_id,
+                pending_transcription_id=pending_id,
+                transcription_id=transcription_id,
             )
-            if pending_status_message:
-                await self._adapter.state_store.set_status_message_id(
-                    platform="bale",
-                    chat_id=chat_id,
-                    transcription_id=transcription_id,
-                    message_id=pending_status_message,
-                )
-            pending_stream_message = await self._adapter.state_store.get_stream_message_id(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=pending_id,
-            )
-            if pending_stream_message:
-                await self._adapter.state_store.set_stream_message_id(
-                    platform="bale",
-                    chat_id=chat_id,
-                    transcription_id=transcription_id,
-                    message_id=pending_stream_message,
-                )
         await self._publish_current_status(
             chat_id=chat_id,
             transcription_id=transcription_id,
             force=True,
         )
         return transcription_id
+
+    async def _migrate_pending_delivery_state(
+        self,
+        *,
+        chat_id: str,
+        pending_transcription_id: str,
+        transcription_id: str,
+    ) -> None:
+        state_store = self._adapter.state_store
+        pending_status_message = await state_store.get_status_message_id(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_transcription_id,
+        )
+        if pending_status_message:
+            await state_store.set_status_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                message_id=pending_status_message,
+            )
+
+        pending_render_hash = await state_store.get_last_render_hash(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_transcription_id,
+        )
+        if pending_render_hash:
+            await state_store.set_last_render_hash(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                render_hash=pending_render_hash,
+            )
+
+        pending_last_edit_ts = await state_store.get_last_edit_ts(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_transcription_id,
+        )
+        if pending_last_edit_ts is not None:
+            await state_store.set_last_edit_ts(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                timestamp_sec=pending_last_edit_ts,
+            )
+
+        pending_stream_message = await state_store.get_stream_message_id(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_transcription_id,
+        )
+        if pending_stream_message:
+            await state_store.set_stream_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                message_id=pending_stream_message,
+            )
+
+        pending_last_stream_revision = await state_store.get_last_stream_revision(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_transcription_id,
+        )
+        if pending_last_stream_revision is not None:
+            await state_store.set_last_stream_revision(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                revision=pending_last_stream_revision,
+            )
+
+        pending_last_stream_hash = await state_store.get_last_stream_hash(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=pending_transcription_id,
+        )
+        if pending_last_stream_hash:
+            await state_store.set_last_stream_hash(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                stream_hash=pending_last_stream_hash,
+            )
+
+        segment_count = int(
+            await state_store.get_stream_segment_count(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=pending_transcription_id,
+            )
+            or 0
+        )
+        if segment_count <= 0:
+            return
+
+        await state_store.set_stream_segment_count(
+            platform="bale",
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            count=segment_count,
+        )
+        for segment_index in range(segment_count):
+            segment_message_id = await state_store.get_stream_segment_message_id(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=pending_transcription_id,
+                segment_index=segment_index,
+            )
+            if segment_message_id:
+                await state_store.set_stream_segment_message_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                    segment_index=segment_index,
+                    message_id=segment_message_id,
+                )
+            segment_chars = await state_store.get_stream_segment_chars(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=pending_transcription_id,
+                segment_index=segment_index,
+            )
+            if segment_chars is not None:
+                await state_store.set_stream_segment_chars(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                    segment_index=segment_index,
+                    char_count=segment_chars,
+                )
+            segment_text = await state_store.get_stream_segment_text(
+                platform="bale",
+                chat_id=chat_id,
+                transcription_id=pending_transcription_id,
+                segment_index=segment_index,
+            )
+            if segment_text is not None:
+                await state_store.set_stream_segment_text(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=transcription_id,
+                    segment_index=segment_index,
+                    text=segment_text,
+                )
 
     async def _publish_current_status(
         self,
@@ -1158,6 +1290,7 @@ class BaleMediaIngestWorkerService:
         filename: str,
         file_size_bytes: int,
     ) -> str:
+        notified_user = False
         try:
             return await self._command_service.ingest_voice(
                 chat_id=chat_id,
@@ -1229,6 +1362,11 @@ class BaleMediaIngestWorkerService:
                     chat_id=chat_id,
                 )
                 notified_via_status_card = True
+                await self._adapter.state_store.set_recent_last_transcription_id(
+                    platform="bale",
+                    chat_id=chat_id,
+                    transcription_id=active,
+                )
             if not notified_via_status_card:
                 try:
                     await self._adapter.delivery.send_message(
@@ -1246,4 +1384,9 @@ class BaleMediaIngestWorkerService:
                             "message_id": "n/a",
                         },
                     )
+                else:
+                    notified_via_status_card = True
+            notified_user = notified_via_status_card
+            if notified_user:
+                return active or ""
             raise RuntimeError("bale media ingest failed") from exc
