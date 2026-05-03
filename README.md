@@ -14,10 +14,11 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `postgres`: source of truth for jobs/events.
 - `rabbitmq`: Taskiq broker.
 - `redis`: distributed cache for ASR rate-limit config.
-- `app`: FastAPI service.
+- `app`: FastAPI service (serves built frontend at `/miniapp`).
 - `worker`: Taskiq worker for transcription queues.
 - `bale-ingress`: Bale bot ingress service for handling updates.
-- `frontend`: React development server for mini app (local development only).
+
+**Note**: Frontend is built into the Docker image. For frontend development with hot-reload, use `docker-compose.dev.yml`.
 
 ### Environment Variables
 
@@ -74,14 +75,40 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 Start all services with Docker Compose:
 
 ```bash
-docker-compose up
+# Build and start (frontend is built into the image)
+docker-compose up --build
+
+# Or run in background
+docker-compose up -d
+
+# View logs
+docker-compose logs -f app
 ```
 
 This will start:
 - Backend API at `http://localhost:8000`
-- Frontend dev server at `http://localhost:3000`
-- Mini app at `http://localhost:8000/miniapp` (served from backend)
+- Mini app at `http://localhost:8000/miniapp` (built frontend served by backend)
 - PostgreSQL, RabbitMQ, Redis, and worker services
+
+**For frontend development with hot-reload:**
+
+```bash
+# Start with dev override
+docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+# Frontend dev server: http://localhost:3000
+# Backend + miniapp: http://localhost:8000/miniapp
+```
+
+**To test in Bale messenger:**
+
+See [Testing Miniapp in Bale](docs/testing-miniapp-in-bale.md) for complete guide.
+
+Quick steps:
+1. Start services: `docker-compose up`
+2. Expose via tunnel: `ngrok http 8000`
+3. Configure bot: `/setminiapp` in @botfather with ngrok URL
+4. Open bot in Bale and test
 
 For production builds:
 
@@ -129,6 +156,19 @@ The project includes a React-based mini app for Bale messenger. For detailed req
 2. Set `BALE_MINIAPP_URL` environment variable
 3. Ensure CSP headers allow Bale domains (automatically configured)
 4. Test locally with `docker-compose up`
+
+**Test in Bale with one command:**
+```bash
+./scripts/test_in_bale.sh
+```
+
+This script will:
+- Start Docker Compose services
+- Verify backend and miniapp are running
+- Start ngrok tunnel
+- Display the URL to configure in @botfather
+
+**Manual testing**: See [Testing Miniapp in Bale](docs/testing-miniapp-in-bale.md) for complete guide.
 
 ### ASR Limiting Docs
 

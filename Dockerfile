@@ -1,6 +1,26 @@
 # syntax=docker/dockerfile:1.7
 
 ARG PYTHON_IMAGE=python:3.13-slim-bookworm
+ARG NODE_IMAGE=node:20-alpine
+
+############################
+# Frontend builder
+############################
+FROM ${NODE_IMAGE} AS frontend-builder
+
+WORKDIR /frontend
+
+# Copy frontend package files
+COPY src/sootak/modules/miniapp/frontend/package*.json ./
+
+# Install dependencies
+RUN npm ci --prefer-offline --no-audit
+
+# Copy frontend source
+COPY src/sootak/modules/miniapp/frontend/ ./
+
+# Build frontend
+RUN npm run build
 
 ############################
 # Builder base (stable apt + uv)
@@ -143,7 +163,7 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app /app
 
-# Copy frontend build artifacts to static directory
-COPY src/sootak/app/static /app/src/sootak/app/static
+# Copy frontend build artifacts from frontend-builder stage
+COPY --from=frontend-builder /frontend/dist /app/src/sootak/app/static
 
 CMD ["uvicorn", "sootak.app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

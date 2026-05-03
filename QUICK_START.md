@@ -5,6 +5,7 @@
 ### Prerequisites
 - Docker and Docker Compose
 - Git
+- ngrok (for testing in Bale) - [Download](https://ngrok.com/download)
 
 ### 1. Clone and Setup
 ```bash
@@ -26,15 +27,14 @@ BALE_MINIAPP_URL=http://localhost:8000/miniapp
 
 ### 3. Start Services
 ```bash
-# Start all services (backend, frontend, databases, workers)
-docker-compose up
+# Build and start all services (frontend is built into image)
+docker-compose up --build
 
 # Or run in background
 docker-compose up -d
 
 # View logs
 docker-compose logs -f app
-docker-compose logs -f frontend
 ```
 
 ### 4. Access Services
@@ -43,41 +43,54 @@ docker-compose logs -f frontend
 |---------|-----|-------------|
 | Backend API | http://localhost:8000 | FastAPI backend |
 | API Docs | http://localhost:8000/docs | Swagger UI |
-| Frontend Dev | http://localhost:3000 | Vite dev server with hot-reload |
-| Miniapp | http://localhost:8000/miniapp | Production miniapp (served by backend) |
+| Miniapp | http://localhost:8000/miniapp | Built miniapp (production-like) |
 | RabbitMQ | http://localhost:15672 | Management UI (admin/admin) |
 | PostgreSQL | localhost:5432 | Database (postgres/postgres) |
 
 ### 5. Test the Miniapp
 
-#### Option A: Browser Testing
-1. Open http://localhost:3000 (dev server with hot-reload)
-2. Or http://localhost:8000/miniapp (production build)
+#### Option A: Browser Testing (Quick)
+1. Open http://localhost:8000/miniapp
+2. Test basic functionality
 
-#### Option B: Test in Bale (requires ngrok or similar)
+#### Option B: Test in Bale (Recommended)
+
+**Complete guide**: [Testing Miniapp in Bale](docs/testing-miniapp-in-bale.md)
+
+**Quick steps**:
+
 ```bash
-# Expose local server
+# 1. Start services
+docker-compose up -d
+
+# 2. Expose to internet with ngrok
 ngrok http 8000
+# Copy the HTTPS URL (e.g., https://abc123.ngrok.io)
 
-# Update bot via @botfather
-/setminiapp
-# Use ngrok URL: https://xxxxx.ngrok.io/miniapp
+# 3. Configure bot in Bale
+# Open @botfather in Bale
+# Send: /setminiapp
+# Select your bot
+# Enter: https://abc123.ngrok.io/miniapp
 
-# Open bot in Bale and test
+# 4. Open bot in Bale and test!
 ```
 
 ## Development Workflow
 
-### Frontend Development
-```bash
-# Frontend runs automatically with docker-compose up
-# Changes auto-reload at http://localhost:3000
+### Frontend Development (with hot-reload)
 
-# Or run frontend standalone
-cd src/sootak/modules/miniapp/frontend
-npm install
-npm run dev
+If you're actively developing the frontend:
+
+```bash
+# Start with dev override for hot-reload
+docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+# Frontend dev server: http://localhost:3000 (hot-reload)
+# Backend + miniapp: http://localhost:8000/miniapp (production build)
 ```
+
+Changes to frontend code will auto-reload at port 3000.
 
 ### Backend Development
 ```bash
@@ -161,16 +174,15 @@ docker-compose down -v
 
 ### Frontend not loading
 ```bash
-# Check frontend logs
-docker-compose logs frontend
+# Check if frontend was built into image
+docker-compose exec app ls -la /app/src/sootak/app/static/
 
-# Restart frontend
-docker-compose restart frontend
+# If empty, rebuild image
+docker-compose build app
+docker-compose up -d app
 
-# Rebuild frontend
-cd src/sootak/modules/miniapp/frontend
-npm install
-npm run build
+# For dev mode with hot-reload
+docker-compose -f docker-compose.yml -f docker-compose.dev.yml up frontend-dev
 ```
 
 ### Backend errors
@@ -211,6 +223,8 @@ docker-compose restart rabbitmq
 ```
 
 ## Testing in Bale
+
+**See complete guide**: [Testing Miniapp in Bale](docs/testing-miniapp-in-bale.md)
 
 ### 1. Setup ngrok (for local testing)
 ```bash
