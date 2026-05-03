@@ -29,7 +29,7 @@ async def handle_balance_command(
 ) -> None:
     """
     Handle /balance command.
-    
+
     Displays:
     - Current credit balance
     - Equivalent minutes

@@ -84,14 +84,14 @@ class EntitlementService:
     ) -> dict[str, Any]:
         """
         Check if user can create a transcription.
-        
+
         Args:
             user_id: User ID
             estimated_duration_sec: Estimated audio duration in seconds
-        
+
         Returns:
             dict with entitlement details
-        
+
         Raises:
             InsufficientCreditsError: If user has insufficient credits
         """
@@ -129,14 +129,14 @@ class EntitlementService:
     ) -> dict[str, Any]:
         """
         Check if user can use an AI feature.
-        
+
         Args:
             user_id: User ID
             feature_type: Type of AI feature
-        
+
         Returns:
             dict with entitlement details
-        
+
         Raises:
             FeatureNotAvailableError: If feature not available in plan
             InsufficientCreditsError: If user has insufficient credits
@@ -187,14 +187,14 @@ class EntitlementService:
     ) -> dict[str, Any]:
         """
         Check if user is within rate limits.
-        
+
         Args:
             user_id: User ID
             operation: Operation type (e.g., 'transcription', 'ai_feature')
-        
+
         Returns:
             dict with rate limit details
-        
+
         Raises:
             RateLimitExceededError: If rate limit exceeded
         """
@@ -248,8 +248,7 @@ class EntitlementService:
         if subscription is None:
             return None
 
-        plan = await self._plan_repo.get_plan(subscription.plan_id)
-        return plan
+        return await self._plan_repo.get_plan(subscription.plan_id)
 
     def _get_feature_name_fa(self, feature_type: AIFeatureType) -> str:
         """Get Persian name for feature type."""

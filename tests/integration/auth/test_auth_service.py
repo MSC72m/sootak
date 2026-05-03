@@ -16,8 +16,7 @@ from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.billing.infrastructure.models import AuthTokenModel
 from sootak.modules.transcription.infrastructure.models import UserModel
-
-from ...factories.auth_factories import create_valid_bale_init_data
+from tests.factories.auth_factories import create_valid_bale_init_data
 
 
 # Test configuration

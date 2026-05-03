@@ -25,16 +25,16 @@ async def zarinpal_callback(
 ) -> RedirectResponse:
     """
     Handle Zarinpal payment callback.
-    
+
     This endpoint receives the callback from Zarinpal after user completes
     or cancels the payment. It verifies the payment and redirects to the
     mini app with the transaction status.
-    
+
     Args:
         session: Database session
         Authority: Zarinpal authority code
         Status: Payment status from Zarinpal
-    
+
     Returns:
         Redirect to mini app with transaction status
     """

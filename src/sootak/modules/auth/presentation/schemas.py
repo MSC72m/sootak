@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 class AuthExchangeRequest(BaseModel):
     """Request to exchange InitData for session token.
-    
+
     Attributes:
         init_data: Platform-specific initialization data string
     """
@@ -23,7 +23,7 @@ class AuthExchangeRequest(BaseModel):
 
 class AuthExchangeResponse(BaseModel):
     """Response containing session token and user info.
-    
+
     Attributes:
         token: JWT session token
         user_id: Internal user ID
@@ -43,7 +43,7 @@ class AuthExchangeResponse(BaseModel):
 
 class TokenValidationRequest(BaseModel):
     """Request to validate a session token.
-    
+
     Attributes:
         token: JWT session token to validate
     """
@@ -53,7 +53,7 @@ class TokenValidationRequest(BaseModel):
 
 class TokenValidationResponse(BaseModel):
     """Response for token validation.
-    
+
     Attributes:
         valid: Whether the token is valid
         user_id: User ID if token is valid (optional)
@@ -67,7 +67,7 @@ class TokenValidationResponse(BaseModel):
 
 class TokenRevokeRequest(BaseModel):
     """Request to revoke a session token.
-    
+
     Attributes:
         token: JWT session token to revoke
     """
@@ -77,7 +77,7 @@ class TokenRevokeRequest(BaseModel):
 
 class TokenRevokeResponse(BaseModel):
     """Response for token revocation.
-    
+
     Attributes:
         success: Whether the revocation was successful
         message: Success or error message

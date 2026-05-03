@@ -43,14 +43,14 @@ async def process_low_balance_notification(
 ) -> dict[str, Any]:
     """
     Process low balance notification.
-    
+
     Args:
         notification_data: Notification data containing:
             - user_id: User ID
             - current_balance: Current credit balance
             - threshold: Low balance threshold
             - minutes_remaining: Estimated minutes remaining
-    
+
     Returns:
         dict with processing result
     """
@@ -124,14 +124,14 @@ async def process_expiration_warning_notification(
 ) -> dict[str, Any]:
     """
     Process credit expiration warning notification.
-    
+
     Args:
         notification_data: Notification data containing:
             - user_id: User ID
             - expiring_credits: Amount of credits expiring
             - expires_at: Expiration date
             - days_until_expiry: Days until expiration
-    
+
     Returns:
         dict with processing result
     """
@@ -227,7 +227,7 @@ async def process_expiration_warning_notification(
 async def handle_notification_message(message: dict[str, Any]) -> dict[str, Any]:
     """
     Handle notification message from queue.
-    
+
     This is the entry point for the Taskiq worker.
     """
     notification_type = message.get("type")
@@ -249,4 +249,5 @@ async def handle_notification_message(message: dict[str, Any]) -> dict[str, Any]
             "reason": "unknown_notification_type",
             "type": notification_type,
         }
+    return None
 

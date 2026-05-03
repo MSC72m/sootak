@@ -56,7 +56,7 @@ class PaymentVerificationResult:
 class PaymentGatewayPort(ABC):
     """
     Abstract payment gateway interface.
-    
+
     All payment gateway implementations must implement this interface.
     This allows easy addition of new payment providers without changing
     the payment service logic.
@@ -66,13 +66,13 @@ class PaymentGatewayPort(ABC):
     async def initiate_payment(self, request: PaymentRequest) -> PaymentInitiationResult:
         """
         Initiate a payment with the gateway.
-        
+
         Args:
             request: Payment request data
-        
+
         Returns:
             PaymentInitiationResult with gateway transaction ID and payment URL
-        
+
         Raises:
             PaymentGatewayError: If initiation fails
         """
@@ -84,13 +84,13 @@ class PaymentGatewayPort(ABC):
     ) -> PaymentVerificationResult:
         """
         Verify a payment with the gateway.
-        
+
         Args:
             request: Verification request data
-        
+
         Returns:
             PaymentVerificationResult with verification status
-        
+
         Raises:
             PaymentGatewayError: If verification fails
         """

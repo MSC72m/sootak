@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 class AuthService:
     """Centralized authentication service.
-    
+
     Coordinates authentication operations using provider-specific adapters,
     manages JWT token generation and validation, and integrates with user management.
     """
@@ -39,7 +39,7 @@ class AuthService:
         jwt_expiration_hours: int,
     ):
         """Initialize auth service.
-        
+
         Args:
             adapter: Authentication adapter for provider-specific operations
             jwt_secret: Secret key for JWT signing
@@ -53,18 +53,18 @@ class AuthService:
         self, credentials: str, session: AsyncSession
     ) -> TokenExchangeResult:
         """Exchange platform credentials for session token.
-        
+
         Process:
         1. Validate credentials using adapter
         2. Get or create user record
         3. Generate JWT session token
         4. Store token hash in repository
         5. Return token and user info
-        
+
         Args:
             credentials: Platform-specific credential string
             session: Database session
-        
+
         Returns:
             Token exchange result with token and user info
         """
@@ -140,17 +140,17 @@ class AuthService:
         self, token: str, session: AsyncSession
     ) -> dict[str, Any] | None:
         """Validate JWT session token.
-        
+
         Process:
         1. Decode JWT and verify signature
         2. Check expiration
         3. Verify token hash exists in repository
         4. Return token payload
-        
+
         Args:
             token: JWT token string
             session: Database session
-        
+
         Returns:
             Decoded token payload if valid, None otherwise
         """
@@ -181,7 +181,7 @@ class AuthService:
 
     async def revoke_token(self, token: str, session: AsyncSession) -> None:
         """Revoke a session token.
-        
+
         Args:
             token: JWT token string
             session: Database session
@@ -196,12 +196,12 @@ class AuthService:
         self, user_id: str, provider_user_id: str, provider_name: str
     ) -> str:
         """Generate JWT token with claims.
-        
+
         Args:
             user_id: Internal user ID
             provider_user_id: Provider's user ID
             provider_name: Provider name
-        
+
         Returns:
             JWT token string
         """
@@ -216,26 +216,25 @@ class AuthService:
             "jti": secrets.token_urlsafe(16),
         }
 
-        token = jwt.encode(
+        return jwt.encode(
             payload,
             self._jwt_secret,
             algorithm="HS256",
         )
 
-        return token
 
     async def _get_or_create_user(
         self, provider_user_id: str, user_data: dict[str, Any], session: AsyncSession
     ) -> str:
         """Get or create user from provider data.
-        
+
         Uses provider-prefixed user IDs (e.g., "bale:12345") for provider-specific users.
-        
+
         Args:
             provider_user_id: Provider's user ID
             user_data: User data from provider
             session: Database session
-        
+
         Returns:
             Internal user ID
         """

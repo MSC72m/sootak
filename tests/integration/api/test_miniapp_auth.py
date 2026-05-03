@@ -9,8 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.main import app
 from sootak.modules.transcription.infrastructure.models import UserModel
-
-from ...factories.auth_factories import create_valid_bale_init_data
+from tests.factories.auth_factories import create_valid_bale_init_data
 
 
 # Test configuration
@@ -230,7 +229,7 @@ class TestTokenRevokeEndpoint:
 
         # Should still return success (idempotent)
         assert response.status_code == 200
-        data = response.json()
+        response.json()
         # May be success or failure depending on implementation
 
 

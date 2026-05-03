@@ -52,7 +52,7 @@ def get_upload_service(
 @lru_cache(maxsize=1)
 def get_bale_auth_adapter() -> BaleAuthAdapter:
     """Get Bale authentication adapter instance.
-    
+
     Returns:
         Singleton BaleAuthAdapter instance
     """
@@ -67,10 +67,10 @@ def get_auth_service(
     adapter: BaleAuthAdapter = Depends(get_bale_auth_adapter),
 ) -> AuthService:
     """Get authentication service instance.
-    
+
     Args:
         adapter: Bale auth adapter
-    
+
     Returns:
         AuthService instance
     """

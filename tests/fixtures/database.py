@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 @pytest_asyncio.fixture
 async def clean_database(db_session: AsyncSession):
     """Clean database before and after test.
-    
+
     This fixture ensures the database is clean before each test
     and cleans up after the test completes.
     """
@@ -28,14 +28,14 @@ async def clean_database(db_session: AsyncSession):
 
 async def _clean_all_tables(session: AsyncSession):
     """Clean all tables in the database.
-    
+
     This function truncates all tables to ensure a clean state.
     Note: In practice, transaction rollback is preferred for performance.
     """
     # Get all table names
     result = await session.execute(
         text("""
-            SELECT tablename FROM pg_tables 
+            SELECT tablename FROM pg_tables
             WHERE schemaname = 'public'
             AND tablename NOT LIKE 'alembic%'
         """)
@@ -53,7 +53,7 @@ async def _clean_all_tables(session: AsyncSession):
 @pytest.fixture
 def db_transaction_rollback():
     """Marker fixture for tests that need transaction rollback.
-    
+
     Tests using this fixture will have their database changes
     rolled back automatically.
     """

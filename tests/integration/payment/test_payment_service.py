@@ -33,11 +33,7 @@ from sootak.modules.billing.infrastructure.repositories import (
     TransactionRepository,
 )
 from sootak.modules.transcription.infrastructure.models import UserModel
-
-from ...factories.billing_factories import (
-    create_basic_plan,
-    create_pro_plan,
-)
+from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
 @pytest.fixture
@@ -125,7 +121,7 @@ class TestCreditAdditionAfterPayment:
         db_session: AsyncSession,
     ) -> None:
         """Test credit addition after successful Zarinpal payment.
-        
+
         Verifies that:
         - Credits are added to user account after payment completion
         - Credit ledger entry is created with correct source
@@ -140,7 +136,7 @@ class TestCreditAdditionAfterPayment:
                 "payment_url": "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000123456",
             }
 
-            init_result = await payment_service.initiate_zarinpal_payment(
+            await payment_service.initiate_zarinpal_payment(
                 user_id=test_user.id,
                 plan_id=basic_plan.id,
             )
@@ -185,7 +181,7 @@ class TestCreditAdditionAfterPayment:
         db_session: AsyncSession,
     ) -> None:
         """Test credit addition after successful Bale Wallet payment.
-        
+
         Verifies that:
         - Credits are added to user account after Bale payment completion
         - Credit ledger entry is created with correct source
@@ -239,7 +235,7 @@ class TestSubscriptionCreationAfterPayment:
         db_session: AsyncSession,
     ) -> None:
         """Test subscription creation after Zarinpal payment.
-        
+
         Verifies that:
         - Subscription is created after payment completion
         - Subscription has correct user and plan IDs
@@ -255,7 +251,7 @@ class TestSubscriptionCreationAfterPayment:
                 "payment_url": "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000123456",
             }
 
-            init_result = await payment_service.initiate_zarinpal_payment(
+            await payment_service.initiate_zarinpal_payment(
                 user_id=test_user.id,
                 plan_id=basic_plan.id,
             )
@@ -293,7 +289,7 @@ class TestSubscriptionCreationAfterPayment:
         db_session: AsyncSession,
     ) -> None:
         """Test subscription creation after Bale Wallet payment.
-        
+
         Verifies that:
         - Subscription is created after Bale payment completion
         - Subscription has correct user and plan IDs
@@ -336,7 +332,7 @@ class TestTransactionStatusUpdates:
         db_session: AsyncSession,
     ) -> None:
         """Test transaction status updates through Zarinpal flow.
-        
+
         Verifies that:
         - Transaction starts with INITIATED status
         - Transaction moves to PENDING after payment initiation
@@ -391,7 +387,7 @@ class TestTransactionStatusUpdates:
         db_session: AsyncSession,
     ) -> None:
         """Test transaction status updates through Bale Wallet flow.
-        
+
         Verifies that:
         - Transaction starts with INITIATED status
         - Transaction moves to PENDING after invoice sending
@@ -436,7 +432,7 @@ class TestPaymentFailureHandling:
         db_session: AsyncSession,
     ) -> None:
         """Test payment failure handling for Zarinpal callback.
-        
+
         Verifies that:
         - Transaction is marked as FAILED when callback status is NOK
         - No credits are added on payment failure
@@ -490,7 +486,7 @@ class TestPaymentFailureHandling:
         db_session: AsyncSession,
     ) -> None:
         """Test payment failure handling for Bale Wallet invoice error.
-        
+
         Verifies that:
         - Transaction is marked as FAILED when invoice sending fails
         - No credits are added on invoice failure
@@ -512,7 +508,7 @@ class TestPaymentFailureHandling:
                 )
 
         # Verify transaction is marked as failed
-        transaction_repo = TransactionRepository(db_session)
+        TransactionRepository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -540,7 +536,7 @@ class TestConcurrentPaymentOperations:
         db_session: AsyncSession,
     ) -> None:
         """Test concurrent payments for same user.
-        
+
         Verifies that:
         - Multiple concurrent payments can be processed
         - Each payment creates separate transaction
@@ -551,7 +547,7 @@ class TestConcurrentPaymentOperations:
         # because the test fixture uses a single transaction-wrapped session.
         # In production, each payment would use its own connection.
 
-        transaction_repo = TransactionRepository(db_session)
+        TransactionRepository(db_session)
 
         # First payment
         with patch.object(
@@ -644,7 +640,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         db_session: AsyncSession,
     ) -> None:
         """Test handling of duplicate payment completion requests.
-        
+
         Verifies that:
         - Duplicate completion requests are handled gracefully
         - Credits are only added once
@@ -699,7 +695,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         db_session: AsyncSession,
     ) -> None:
         """Test handling of duplicate payment initiation requests.
-        
+
         Verifies that:
         - Duplicate initiation requests create separate transactions
         - Each transaction can be completed independently
@@ -729,7 +725,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         assert result1["transaction_id"] != result2["transaction_id"]
 
         # Verify both transactions exist
-        transaction_repo = TransactionRepository(db_session)
+        TransactionRepository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -750,7 +746,7 @@ class TestTransactionCompletionWithGatewayResponse:
         db_session: AsyncSession,
     ) -> None:
         """Test that transaction completion stores gateway response.
-        
+
         Verifies that:
         - Gateway response is stored in transaction
         - Response includes ref_id and other gateway data
@@ -801,7 +797,7 @@ class TestTransactionCompletionWithGatewayResponse:
         db_session: AsyncSession,
     ) -> None:
         """Test that Bale Wallet transaction completion stores response.
-        
+
         Verifies that:
         - Bale payment response is stored in transaction
         - Response includes charge IDs

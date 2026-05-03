@@ -48,10 +48,10 @@ class ZarinpalAdapter:
     ) -> PaymentInitiationResult:
         """
         Initiate a payment with Zarinpal gateway.
-        
+
         Args:
             request: Payment initiation request
-        
+
         Returns:
             PaymentInitiationResult with authority and payment URL
         """
@@ -85,10 +85,10 @@ class ZarinpalAdapter:
     ) -> PaymentVerificationResult:
         """
         Verify a payment with Zarinpal gateway.
-        
+
         Args:
             request: Payment verification request
-        
+
         Returns:
             PaymentVerificationResult with verification status
         """
@@ -118,10 +118,10 @@ class ZarinpalAdapter:
     ) -> PaymentCallbackResult:
         """
         Handle Zarinpal payment callback.
-        
+
         Args:
             request: Callback request data
-        
+
         Returns:
             PaymentCallbackResult with handling status
         """
@@ -151,16 +151,16 @@ class ZarinpalAdapter:
     ) -> dict[str, Any]:
         """
         Request a payment from Zarinpal.
-        
+
         Args:
             amount: Amount in Toman
             description: Payment description
             callback_url: URL to redirect after payment
             metadata: Optional metadata
-        
+
         Returns:
             dict with 'authority' and 'payment_url' keys
-        
+
         Raises:
             Exception: If payment request fails
         """
@@ -203,14 +203,14 @@ class ZarinpalAdapter:
     async def verify_payment_legacy(self, authority: str, amount: int) -> dict[str, Any]:
         """
         Verify a payment with Zarinpal.
-        
+
         Args:
             authority: Payment authority from request
             amount: Amount in Toman (must match original amount)
-        
+
         Returns:
             dict with verification details including 'ref_id'
-        
+
         Raises:
             Exception: If verification fails
         """
@@ -270,10 +270,10 @@ class BaleWalletAdapter:
     ) -> PaymentInitiationResult:
         """
         Initiate a payment with Bale Wallet.
-        
+
         Args:
             request: Payment initiation request
-        
+
         Returns:
             PaymentInitiationResult with invoice sending status
         """
@@ -319,14 +319,14 @@ class BaleWalletAdapter:
     ) -> PaymentVerificationResult:
         """
         Verify a payment with Bale Wallet.
-        
+
         For Bale Wallet, verification happens implicitly through pre-checkout
         and successful payment callbacks. This method always returns verified=True
         since Bale handles verification internally.
-        
+
         Args:
             request: Payment verification request
-        
+
         Returns:
             PaymentVerificationResult with verified=True
         """
@@ -342,10 +342,10 @@ class BaleWalletAdapter:
     ) -> PaymentCallbackResult:
         """
         Handle Bale Wallet payment callback.
-        
+
         Args:
             request: Callback request data
-        
+
         Returns:
             PaymentCallbackResult with handling status
         """
@@ -403,17 +403,17 @@ class BaleWalletAdapter:
     ) -> bool:
         """
         Send payment invoice to user via Bale bot.
-        
+
         Args:
             chat_id: User's chat ID
             title: Invoice title
             description: Invoice description
             amount: Amount in Toman
             payload: Internal payload for tracking
-        
+
         Returns:
             True if invoice sent successfully
-        
+
         Raises:
             Exception: If sending invoice fails
         """
@@ -446,12 +446,12 @@ class BaleWalletAdapter:
     ) -> bool:
         """
         Answer pre-checkout query from Bale.
-        
+
         Args:
             query_id: Pre-checkout query ID
             ok: Whether to approve the payment
             error_message: Error message if not approved
-        
+
         Returns:
             True if answer sent successfully
         """

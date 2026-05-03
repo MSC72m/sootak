@@ -8,8 +8,7 @@ import pytest
 
 from sootak.modules.auth.domain.ports import CredentialValidationRequest
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
-
-from ...factories.auth_factories import (
+from tests.factories.auth_factories import (
     create_expired_bale_init_data,
     create_init_data_missing_hash,
     create_init_data_missing_user,
@@ -254,7 +253,7 @@ class TestBaleAdapterSecurityFeatures:
     @pytest.mark.security
     async def test_constant_time_comparison(self, bale_adapter):
         """Test that signature comparison uses constant-time algorithm.
-        
+
         This test verifies that the adapter uses hmac.compare_digest
         for constant-time comparison to prevent timing attacks.
         """

@@ -20,13 +20,13 @@ async def process_payment_completion(
 ) -> dict[str, Any]:
     """
     Process payment completion and add credits.
-    
+
     Args:
         payment_data: Payment completion data containing:
             - transaction_id: Transaction ID
             - gateway_response: Payment gateway response
             - payment_method: Payment method used
-    
+
     Returns:
         dict with processing result
     """
@@ -91,9 +91,10 @@ async def process_payment_completion(
 async def handle_payment_message(message: dict[str, Any]) -> dict[str, Any]:
     """
     Handle payment message from queue.
-    
+
     This is the entry point for the Taskiq worker.
     """
     async for session in get_async_session():
         return await process_payment_completion(payment_data=message, session=session)
+    return None
 

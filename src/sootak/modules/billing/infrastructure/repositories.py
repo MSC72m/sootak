@@ -196,7 +196,7 @@ class BillingRepository:
             .where(
                 and_(
                     CreditExpirationModel.user_id == user_id,
-                    CreditExpirationModel.is_expired == False,
+                    not CreditExpirationModel.is_expired,
                     CreditExpirationModel.credits > 0,
                 )
             )
@@ -244,7 +244,7 @@ class BillingRepository:
             .where(
                 and_(
                     CreditExpirationModel.user_id == user_id,
-                    CreditExpirationModel.is_expired == False,
+                    not CreditExpirationModel.is_expired,
                 )
             )
             .order_by(CreditExpirationModel.expires_at.asc())
@@ -277,7 +277,7 @@ class PlanRepository:
 
     async def get_all_active_plans(self) -> list[Plan]:
         """Get all active plans."""
-        stmt = select(PlanModel).where(PlanModel.is_active == True).order_by(PlanModel.credits)
+        stmt = select(PlanModel).where(PlanModel.is_active).order_by(PlanModel.credits)
         result = await self._session.execute(stmt)
         rows = result.scalars().all()
         return [_plan_to_entity(row) for row in rows]

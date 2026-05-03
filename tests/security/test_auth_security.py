@@ -53,7 +53,7 @@ def auth_service(bale_adapter: BaleAuthAdapter) -> AuthService:
 
 class TestConstantTimeComparison:
     """Test constant-time comparison for signature verification.
-    
+
     Validates: Requirements 15.1
     """
 
@@ -62,7 +62,7 @@ class TestConstantTimeComparison:
         self, bale_adapter: BaleAuthAdapter
     ):
         """Verify that hmac.compare_digest is used for signature comparison.
-        
+
         This prevents timing attacks where attackers could determine
         correct signature bytes by measuring response time.
         """
@@ -144,7 +144,7 @@ class TestConstantTimeComparison:
 
 class TestTokenHashing:
     """Test token hashing before database storage.
-    
+
     Validates: Requirements 15.2
     """
 
@@ -218,7 +218,7 @@ class TestTokenHashing:
 
 class TestJWTSignatureVerification:
     """Test JWT signature verification.
-    
+
     Validates: Requirements 15.3
     """
 
@@ -340,7 +340,7 @@ class TestJWTSignatureVerification:
 
 class TestExpiredTokenRejection:
     """Test expired token rejection.
-    
+
     Validates: Requirements 15.4
     """
 
@@ -388,7 +388,7 @@ class TestExpiredTokenRejection:
         )
 
         assert result.success is True
-        token = result.user_data.get("token")
+        result.user_data.get("token")
 
         # Create an expired token manually
         expired_payload = {
@@ -413,7 +413,7 @@ class TestExpiredTokenRejection:
 
 class TestInvalidSignatureRejection:
     """Test invalid signature rejection.
-    
+
     Validates: Requirements 15.5
     """
 
@@ -464,7 +464,7 @@ class TestInvalidSignatureRejection:
 
 class TestReplayAttackPrevention:
     """Test replay attack prevention through timestamp validation.
-    
+
     Validates: Requirements 15.6
     """
 

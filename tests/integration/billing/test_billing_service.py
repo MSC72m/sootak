@@ -17,8 +17,7 @@ from sootak.modules.billing.infrastructure.models import (
     TransactionModel,
 )
 from sootak.modules.transcription.infrastructure.models import UserModel
-
-from ...factories.billing_factories import (
+from tests.factories.billing_factories import (
     create_active_subscription,
     create_basic_plan,
     create_completed_transaction,
@@ -383,7 +382,7 @@ class TestPlanAndSubscriptionOperations:
         await db_session.flush()
 
         # Retrieve active plans
-        stmt = select(PlanModel).where(PlanModel.is_active == True)
+        stmt = select(PlanModel).where(PlanModel.is_active)
         result = await db_session.execute(stmt)
         plans = result.scalars().all()
 

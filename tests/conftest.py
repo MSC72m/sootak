@@ -38,14 +38,13 @@ TEST_DATABASE_URL = os.getenv(
 @pytest.fixture(scope="session")
 def event_loop_policy():
     """Set the event loop policy for the test session."""
-    policy = asyncio.get_event_loop_policy()
-    return policy
+    return asyncio.get_event_loop_policy()
 
 
 @pytest_asyncio.fixture(scope="session")
 async def test_engine():
     """Create a test database engine.
-    
+
     This fixture creates a database engine for the test session,
     creates all tables, and drops them after tests complete.
     """
@@ -74,7 +73,7 @@ async def test_engine():
 @pytest_asyncio.fixture
 async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
     """Create a database session for a test.
-    
+
     This fixture creates a new database session for each test,
     wrapped in a transaction that is rolled back after the test completes.
     This ensures test isolation without affecting the database.
@@ -125,7 +124,7 @@ sys.modules['sootak.platform.queue.broker'] = MagicMock(broker=MockBroker())
 @pytest.fixture
 def settings():
     """Get application settings for tests.
-    
+
     This fixture provides access to application settings,
     with test-specific overrides.
     """

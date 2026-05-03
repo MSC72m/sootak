@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 def require_transcription_entitlement(estimated_duration_sec: float | None = None):
     """
     Decorator to check transcription entitlement before endpoint execution.
-    
+
     Args:
         estimated_duration_sec: Estimated audio duration (if known)
     """
@@ -110,7 +110,7 @@ def require_transcription_entitlement(estimated_duration_sec: float | None = Non
 def require_ai_feature_entitlement(feature_type: AIFeatureType):
     """
     Decorator to check AI feature entitlement before endpoint execution.
-    
+
     Args:
         feature_type: Type of AI feature being accessed
     """
@@ -187,15 +187,15 @@ async def check_entitlement_for_transcription(
 ) -> dict[str, Any]:
     """
     Helper function to check transcription entitlement.
-    
+
     Args:
         user_id: User ID
         session: Database session
         estimated_duration_sec: Estimated audio duration
-    
+
     Returns:
         Entitlement details
-    
+
     Raises:
         HTTPException: If entitlement check fails
     """
@@ -233,15 +233,15 @@ async def check_entitlement_for_ai_feature(
 ) -> dict[str, Any]:
     """
     Helper function to check AI feature entitlement.
-    
+
     Args:
         user_id: User ID
         session: Database session
         feature_type: Type of AI feature
-    
+
     Returns:
         Entitlement details
-    
+
     Raises:
         HTTPException: If entitlement check fails
     """

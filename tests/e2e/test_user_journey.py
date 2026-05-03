@@ -13,12 +13,8 @@ from sootak.app.api.main import app
 from sootak.modules.billing.infrastructure.models import (
     PlanModel,
 )
-
-from ..factories.auth_factories import create_valid_bale_init_data
-from ..factories.billing_factories import (
-    create_basic_plan,
-    create_pro_plan,
-)
+from tests.factories.auth_factories import create_valid_bale_init_data
+from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
 # Test configuration
@@ -59,7 +55,7 @@ class TestCompleteUserJourney:
         basic_plan: PlanModel,
     ) -> None:
         """Test: open mini app → authenticate → view balance → purchase plan → view transaction.
-        
+
         This is the primary user journey:
         1. User opens mini app with valid InitData
         2. User authenticates and receives JWT token
@@ -94,7 +90,7 @@ class TestCompleteUserJourney:
         assert balance_response.status_code == 200
         balance_data = balance_response.json()
         assert "balance" in balance_data
-        initial_balance = balance_data.get("balance", {}).get("total_credits", 0)
+        balance_data.get("balance", {}).get("total_credits", 0)
 
         # Step 4: Initiate plan purchase
         purchase_response = client.post(
@@ -125,7 +121,7 @@ class TestCompleteUserJourney:
         client: TestClient,
     ) -> None:
         """Test: transcription upload → cost estimation → credit deduction → usage tracking.
-        
+
         This journey tests the complete transcription workflow:
         1. User authenticates
         2. User uploads a transcription file
@@ -146,7 +142,7 @@ class TestCompleteUserJourney:
         )
         assert auth_response.status_code == 200
         token = auth_response.json()["token"]
-        user_id = auth_response.json()["user_id"]
+        auth_response.json()["user_id"]
 
         # Step 2: Check initial balance
         balance_response = client.get(
@@ -155,7 +151,7 @@ class TestCompleteUserJourney:
         )
         assert balance_response.status_code == 200
         initial_balance_data = balance_response.json()
-        initial_balance = initial_balance_data.get("balance", {}).get("total_credits", 0)
+        initial_balance_data.get("balance", {}).get("total_credits", 0)
 
         # Step 3: Check usage history
         usage_response = client.get(
@@ -173,7 +169,7 @@ class TestCompleteUserJourney:
         client: TestClient,
     ) -> None:
         """Test: welcome credits grant on first interaction.
-        
+
         When a new user first authenticates, they should receive welcome credits.
         """
         # Create InitData for a new user
@@ -190,7 +186,7 @@ class TestCompleteUserJourney:
         )
         assert auth_response.status_code == 200
         token = auth_response.json()["token"]
-        user_id = auth_response.json()["user_id"]
+        auth_response.json()["user_id"]
 
         # Check balance - should have welcome credits or be initialized
         balance_response = client.get(
@@ -209,7 +205,7 @@ class TestCompleteUserJourney:
         client: TestClient,
     ) -> None:
         """Test: low balance notification when credits run low.
-        
+
         When user's balance drops below a threshold, a notification should be sent.
         """
         # Authenticate user
@@ -225,7 +221,7 @@ class TestCompleteUserJourney:
         )
         assert auth_response.status_code == 200
         token = auth_response.json()["token"]
-        user_id = auth_response.json()["user_id"]
+        auth_response.json()["user_id"]
 
         # Check balance
         balance_response = client.get(
@@ -243,7 +239,7 @@ class TestCompleteUserJourney:
         basic_plan: PlanModel,
     ) -> None:
         """Test: subscription expiration and grace period.
-        
+
         This test verifies:
         1. Subscription can be created
         2. Subscription can expire
@@ -262,7 +258,7 @@ class TestCompleteUserJourney:
         )
         assert auth_response.status_code == 200
         token = auth_response.json()["token"]
-        user_id = auth_response.json()["user_id"]
+        auth_response.json()["user_id"]
 
         # Check balance - should be accessible
         balance_response = client.get(
@@ -283,7 +279,7 @@ class TestDeepLinking:
         client: TestClient,
     ) -> None:
         """Test deep linking to balance view.
-        
+
         User should be able to deep link directly to balance view
         with proper authentication.
         """
@@ -408,7 +404,7 @@ class TestDeepLinking:
         client: TestClient,
     ) -> None:
         """Test invalid deep link handling.
-        
+
         Invalid deep links should be handled gracefully.
         """
         # Create valid InitData with invalid start_param
@@ -444,7 +440,7 @@ class TestErrorRecovery:
         client: TestClient,
     ) -> None:
         """Test session expiration and re-authentication.
-        
+
         When a session expires, user should be able to re-authenticate.
         """
         # First authentication
@@ -503,7 +499,7 @@ class TestErrorRecovery:
         client: TestClient,
     ) -> None:
         """Test network failure recovery.
-        
+
         When network fails, user should be able to retry operations.
         """
         # Authenticate
@@ -541,7 +537,7 @@ class TestErrorRecovery:
         client: TestClient,
     ) -> None:
         """Test authentication failure recovery.
-        
+
         When authentication fails, user should be able to retry.
         """
         # Try to authenticate with invalid InitData
@@ -574,7 +570,7 @@ class TestErrorRecovery:
         basic_plan: PlanModel,
     ) -> None:
         """Test payment failure recovery.
-        
+
         When a payment fails, user should be able to retry the purchase.
         """
         # Authenticate
@@ -625,7 +621,7 @@ class TestErrorRecovery:
         client: TestClient,
     ) -> None:
         """Test handling of unauthenticated requests.
-        
+
         Requests without valid authentication should be rejected.
         """
         # Try to access balance without token
@@ -646,7 +642,7 @@ class TestErrorRecovery:
         client: TestClient,
     ) -> None:
         """Test handling of invalid plan purchases.
-        
+
         Attempting to purchase a non-existent plan should fail gracefully.
         """
         # Authenticate

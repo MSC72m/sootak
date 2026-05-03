@@ -19,14 +19,14 @@ logger = logging.getLogger(__name__)
 
 class AuthRepository:
     """Repository for authentication token operations.
-    
+
     Handles token storage, validation, and cleanup with proper
     expiration checking and hash-based lookups.
     """
 
     def __init__(self, session: AsyncSession):
         """Initialize repository with database session.
-        
+
         Args:
             session: SQLAlchemy async session
         """
@@ -36,12 +36,12 @@ class AuthRepository:
         self, user_id: str, token_hash: str, expires_at: datetime
     ) -> str:
         """Store authentication token hash.
-        
+
         Args:
             user_id: User ID associated with token
             token_hash: SHA256 hash of the token
             expires_at: Token expiration timestamp
-        
+
         Returns:
             Token ID
         """
@@ -59,10 +59,10 @@ class AuthRepository:
 
     async def token_exists(self, token_hash: str) -> bool:
         """Check if token exists and is not expired.
-        
+
         Args:
             token_hash: SHA256 hash of the token
-        
+
         Returns:
             True if token exists and is not expired, False otherwise
         """
@@ -75,10 +75,10 @@ class AuthRepository:
 
     async def get_user_id_by_token(self, token_hash: str) -> str | None:
         """Get user ID by token hash.
-        
+
         Args:
             token_hash: SHA256 hash of the token
-        
+
         Returns:
             User ID if token exists and is not expired, None otherwise
         """
@@ -94,7 +94,7 @@ class AuthRepository:
 
     async def revoke_token(self, token_hash: str) -> None:
         """Revoke (delete) a token.
-        
+
         Args:
             token_hash: SHA256 hash of the token
         """
@@ -106,7 +106,7 @@ class AuthRepository:
 
     async def cleanup_expired_tokens(self) -> int:
         """Delete expired tokens.
-        
+
         Returns:
             Count of deleted tokens
         """

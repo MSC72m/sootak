@@ -32,7 +32,7 @@ class BillingService:
     async def get_credit_balance(self, user_id: str) -> dict[str, Any]:
         """
         Get user's credit balance with minute equivalency.
-        
+
         Returns:
             dict with credits, minutes, and balance details
         """
@@ -64,7 +64,7 @@ class BillingService:
     ) -> CreditBalance:
         """
         Add credits to user's balance.
-        
+
         Args:
             user_id: User ID
             amount: Credit amount to add
@@ -72,7 +72,7 @@ class BillingService:
             transaction_id: Related transaction ID
             expiration_days: Days until credits expire (None = never)
             metadata: Optional metadata
-        
+
         Returns:
             Updated credit balance
         """
@@ -83,7 +83,7 @@ class BillingService:
             expiration = datetime.now(UTC) + timedelta(days=expiration_days)
 
         # Generate idempotency key
-        idempotency_key = f"credit_add:{user_id}:{source.value}:{transaction_id or new_id('add')}"
+        f"credit_add:{user_id}:{source.value}:{transaction_id or new_id('add')}"
 
         # Add credits
         balance = await self._repository.add_credits(
@@ -95,7 +95,7 @@ class BillingService:
         )
 
         # Emit domain event
-        event = CreditAdded(
+        CreditAdded(
             event_id=new_id("evt"),
             user_id=user_id,
             amount=amount,
@@ -123,7 +123,7 @@ class BillingService:
     ) -> CreditBalance:
         """
         Deduct credits from user's balance.
-        
+
         Args:
             user_id: User ID
             amount: Credit amount to deduct
@@ -131,10 +131,10 @@ class BillingService:
             idempotency_key: Idempotency key for deduplication
             reference_id: Related reference ID (e.g., transcription_id)
             metadata: Optional metadata
-        
+
         Returns:
             Updated credit balance
-        
+
         Raises:
             ValueError: If insufficient credits
         """
@@ -148,7 +148,7 @@ class BillingService:
         )
 
         # Emit domain event
-        event = CreditDeducted(
+        CreditDeducted(
             event_id=new_id("evt"),
             user_id=user_id,
             amount=amount,
@@ -235,7 +235,7 @@ class BillingService:
     async def check_low_balance(self, user_id: str) -> dict[str, Any] | None:
         """
         Check if user has low balance and return warning details.
-        
+
         Returns:
             dict with warning details if balance is low, None otherwise
         """
@@ -271,7 +271,7 @@ class BillingService:
             cost_per_minute = self._settings.billing_transcription_cost_per_minute
             minutes_remaining = available / cost_per_minute if cost_per_minute > 0 else 0
 
-            event = LowBalanceDetected(
+            LowBalanceDetected(
                 event_id=new_id("evt"),
                 user_id=user_id,
                 current_balance=available,
@@ -287,7 +287,7 @@ class BillingService:
     async def grant_welcome_credits(self, user_id: str) -> CreditBalance | None:
         """
         Grant welcome credits to new user.
-        
+
         Returns:
             Updated balance if credits were granted, None if already granted
         """

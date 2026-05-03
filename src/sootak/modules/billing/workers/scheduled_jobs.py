@@ -26,10 +26,10 @@ logger = logging.getLogger(__name__)
 async def expire_credits_job(session: AsyncSession) -> dict[str, Any]:
     """
     Expire credits that have passed their expiration date.
-    
+
     This job marks credit expiration records as expired when their
     expiration date has passed.
-    
+
     Returns:
         dict with job result
     """
@@ -74,11 +74,11 @@ async def expire_credits_job(session: AsyncSession) -> dict[str, Any]:
 async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
     """
     Expire subscriptions that have passed their expiration date.
-    
+
     This job:
     1. Moves active subscriptions to grace period when expired
     2. Moves grace period subscriptions to expired when grace period ends
-    
+
     Returns:
         dict with job result
     """
@@ -154,11 +154,11 @@ async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
 async def send_expiration_warnings_job(session: AsyncSession) -> dict[str, Any]:
     """
     Send warnings for credits expiring soon.
-    
+
     This job sends notifications for credits expiring in:
     - 7 days
     - 1 day
-    
+
     Returns:
         dict with job result
     """
@@ -232,10 +232,10 @@ async def send_expiration_warnings_job(session: AsyncSession) -> dict[str, Any]:
 async def cleanup_expired_tokens_job(session: AsyncSession) -> dict[str, Any]:
     """
     Clean up expired auth tokens.
-    
+
     This job removes auth tokens that have expired to keep the
     database clean and performant.
-    
+
     Returns:
         dict with job result
     """
@@ -277,22 +277,26 @@ async def run_expire_credits_job() -> dict[str, Any]:
     """Entry point for credit expiration job."""
     async for session in get_async_session():
         return await expire_credits_job(session)
+    return None
 
 
 async def run_expire_subscriptions_job() -> dict[str, Any]:
     """Entry point for subscription expiration job."""
     async for session in get_async_session():
         return await expire_subscriptions_job(session)
+    return None
 
 
 async def run_send_expiration_warnings_job() -> dict[str, Any]:
     """Entry point for expiration warnings job."""
     async for session in get_async_session():
         return await send_expiration_warnings_job(session)
+    return None
 
 
 async def run_cleanup_expired_tokens_job() -> dict[str, Any]:
     """Entry point for token cleanup job."""
     async for session in get_async_session():
         return await cleanup_expired_tokens_job(session)
+    return None
 

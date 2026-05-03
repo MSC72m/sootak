@@ -88,11 +88,11 @@ class PaymentService:
     ) -> dict[str, Any]:
         """
         Initiate Zarinpal payment for a plan purchase.
-        
+
         Args:
             user_id: User ID
             plan_id: Plan ID to purchase
-        
+
         Returns:
             dict with transaction_id, authority, and payment_url
         """
@@ -175,11 +175,11 @@ class PaymentService:
     ) -> dict[str, Any]:
         """
         Verify Zarinpal payment callback.
-        
+
         Args:
             authority: Payment authority from callback
             status: Payment status from callback
-        
+
         Returns:
             dict with verification result
         """
@@ -277,12 +277,12 @@ class PaymentService:
     ) -> dict[str, Any]:
         """
         Initiate Bale Wallet payment for a plan purchase.
-        
+
         Args:
             user_id: User ID
             chat_id: Bale chat ID
             plan_id: Plan ID to purchase
-        
+
         Returns:
             dict with transaction_id and invoice details
         """
@@ -361,10 +361,10 @@ class PaymentService:
     async def handle_pre_checkout_query(self, query: dict[str, Any]) -> bool:
         """
         Handle Bale pre-checkout query.
-        
+
         Args:
             query: Pre-checkout query data
-        
+
         Returns:
             True if approved, False otherwise
         """
@@ -398,10 +398,10 @@ class PaymentService:
     async def handle_successful_payment(self, payment: dict[str, Any]) -> dict[str, Any]:
         """
         Handle successful Bale Wallet payment.
-        
+
         Args:
             payment: Successful payment data
-        
+
         Returns:
             dict with completion result
         """

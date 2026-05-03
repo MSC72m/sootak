@@ -26,9 +26,9 @@ async def handle_app_command(
 ) -> None:
     """
     Handle /app command.
-    
+
     Generates mini app URL with deep link and sends message with inline button.
-    
+
     Args:
         chat_id: Chat ID
         user_id: User ID
@@ -49,7 +49,6 @@ async def handle_app_command(
         return
 
     # Build deep link URL
-    url_parts = [miniapp_url]
     params = []
 
     # Add user_id

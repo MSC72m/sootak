@@ -204,7 +204,7 @@ async def get_balance(
 ) -> BalanceResponse:
     """
     Get current credit balance and usage summary.
-    
+
     Returns user's credit balance, current plan, and usage statistics.
     """
     billing_service = BillingService(session)
@@ -256,7 +256,7 @@ async def get_usage_history(
 ) -> UsageHistoryResponse:
     """
     Get usage history with filtering.
-    
+
     Returns list of transcription and AI feature usage events.
     """
     billing_service = BillingService(session)
@@ -299,7 +299,7 @@ async def get_plans(
 ) -> PlansResponse:
     """
     Get available subscription plans.
-    
+
     Returns all active plans with pricing and features.
     """
     plan_repo = PlanRepository(session)
@@ -346,7 +346,7 @@ async def initiate_purchase(
 ) -> PurchaseInitiationResponse:
     """
     Initiate a plan purchase or top-up.
-    
+
     Creates a transaction and returns payment URL or invoice details.
     """
     payment_service = PaymentService(session)
@@ -422,7 +422,7 @@ async def get_transactions(
 ) -> TransactionsResponse:
     """
     Get transaction history.
-    
+
     Returns list of payment transactions with filtering options.
     """
     transaction_repo = TransactionRepository(session)
@@ -490,7 +490,7 @@ async def get_receipt(
 ) -> ReceiptResponse:
     """
     Get receipt for a completed transaction.
-    
+
     Returns receipt data and download URL.
     """
     transaction_repo = TransactionRepository(session)

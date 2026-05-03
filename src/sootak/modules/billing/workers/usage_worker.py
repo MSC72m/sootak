@@ -20,7 +20,7 @@ async def process_usage_event(
 ) -> dict[str, Any]:
     """
     Process usage event and deduct credits.
-    
+
     Args:
         event: Usage event data containing:
             - id: Event ID (for idempotency)
@@ -30,7 +30,7 @@ async def process_usage_event(
             - transcription_id: Related transcription ID (optional)
             - feature_id: Related feature ID (optional)
             - metadata: Additional metadata (optional)
-    
+
     Returns:
         dict with processing result
     """
@@ -110,9 +110,10 @@ async def process_usage_event(
 async def handle_usage_event_message(message: dict[str, Any]) -> dict[str, Any]:
     """
     Handle usage event message from queue.
-    
+
     This is the entry point for the Taskiq worker.
     """
     async for session in get_async_session():
         return await process_usage_event(event=message, session=session)
+    return None
 

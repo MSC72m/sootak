@@ -1185,7 +1185,6 @@ class BaleCommandService:
                 # Continue without cost estimation
 
         # Send confirmation message with cost breakdown
-        cost_per_minute = self._settings.billing_transcription_cost_per_minute
         estimated_minutes = duration_sec / 60.0 if duration_sec > 0 else 1.0
 
         confirmation_text = (

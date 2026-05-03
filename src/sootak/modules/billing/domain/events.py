@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from .enums import AIFeatureType, CreditSource, DeductionReason
+from sootak.modules.billing.domain.enums import AIFeatureType, CreditSource, DeductionReason
 
 
 @dataclass

@@ -73,31 +73,31 @@ class BaleStatusFormatter(BaseStatusFormatter):
     ) -> tuple[int, float]:
         """
         Calculate credits used based on completed chunks for real-time display.
-        
+
         This provides a real-time estimation of credits consumed during transcription
         processing. The calculation is based on chunk completion progress and updates
         as each chunk is processed, giving users immediate feedback on their spending.
-        
+
         Implementation Notes:
         - Uses an estimated 30 seconds per chunk (configurable via chunk_target_sec)
         - For in-progress transcriptions, calculates based on completed chunks
         - For completed transcriptions, uses total chunks for final accuracy
         - Actual credit deduction happens asynchronously in the billing system
-        
+
         Args:
             chunk_done: Number of chunks successfully processed
             chunk_total: Total number of chunks in the transcription
             stage: Current processing stage of the transcription
-        
+
         Returns:
             tuple of (credits_used, minutes_equivalent)
             - credits_used: Estimated credits consumed (integer)
             - minutes_equivalent: Equivalent audio duration in minutes (float)
-        
+
         Examples:
             >>> _calculate_credits_used(5, 10, RequestStage.PROCESSING)
             (25, 2.5)  # 5 chunks * 30 sec = 150 sec = 2.5 min * 10 credits/min
-            
+
             >>> _calculate_credits_used(10, 10, RequestStage.COMPLETED)
             (50, 5.0)  # Uses total chunks for final calculation
         """

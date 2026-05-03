@@ -26,7 +26,7 @@ async def handle_plans_command(
 ) -> None:
     """
     Handle /plans command.
-    
+
     Displays:
     - All active plans with pricing
     - Features for each tier

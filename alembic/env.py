@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from sootak.common.config import get_settings
-from sootak.modules.transcription.infrastructure import models as _models  # noqa: F401
+from sootak.modules.transcription.infrastructure import models as _models
 from sootak.platform.db.base import Base
 
 

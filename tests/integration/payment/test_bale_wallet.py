@@ -24,11 +24,7 @@ from sootak.modules.billing.infrastructure.repositories import (
     TransactionRepository,
 )
 from sootak.transcription.infrastructure.models import UserModel
-
-from ...factories.billing_factories import (
-    create_basic_plan,
-    create_pro_plan,
-)
+from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
 @pytest.fixture
@@ -74,8 +70,7 @@ async def mock_bot() -> MagicMock:
 @pytest.fixture
 async def bale_wallet_adapter(mock_bot: MagicMock) -> BaleWalletAdapter:
     """Create Bale Wallet adapter with mocked bot."""
-    adapter = BaleWalletAdapter(bot=mock_bot)
-    return adapter
+    return BaleWalletAdapter(bot=mock_bot)
 
 
 @pytest.fixture
@@ -160,7 +155,7 @@ class TestBaleWalletInvoiceCreation:
                 )
 
             # Verify transaction was marked as failed
-            transaction_repo = TransactionRepository(db_session)
+            TransactionRepository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )
@@ -339,7 +334,7 @@ class TestBaleWalletPaymentIdempotency:
         assert result1["transaction_id"] != result2["transaction_id"]
 
         # Verify both transactions exist
-        transaction_repo = TransactionRepository(db_session)
+        TransactionRepository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )

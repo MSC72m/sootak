@@ -72,11 +72,11 @@ class PaymentCallbackResult:
 class PaymentGatewayPort(Protocol):
     """
     Abstract payment gateway interface.
-    
+
     All payment gateway implementations must implement this protocol.
     This allows easy addition of new payment providers without changing
     the payment service logic.
-    
+
     The protocol uses structural subtyping (duck typing), so implementations
     don't need to explicitly inherit from this class - they just need to
     implement the required methods with matching signatures.
@@ -87,10 +87,10 @@ class PaymentGatewayPort(Protocol):
     ) -> PaymentInitiationResult:
         """
         Initiate a payment with the gateway.
-        
+
         Args:
             request: Payment initiation request data
-        
+
         Returns:
             PaymentInitiationResult with gateway transaction ID and payment URL
         """
@@ -101,10 +101,10 @@ class PaymentGatewayPort(Protocol):
     ) -> PaymentVerificationResult:
         """
         Verify a payment with the gateway.
-        
+
         Args:
             request: Payment verification request data
-        
+
         Returns:
             PaymentVerificationResult with verification status
         """
@@ -115,10 +115,10 @@ class PaymentGatewayPort(Protocol):
     ) -> PaymentCallbackResult:
         """
         Handle payment callback from gateway.
-        
+
         Args:
             request: Callback request data
-        
+
         Returns:
             PaymentCallbackResult with handling status
         """

@@ -1,9 +1,9 @@
 """Domain enums for billing module."""
 
-from enum import Enum
+from enum import StrEnum
 
 
-class TransactionStatus(str, Enum):
+class TransactionStatus(StrEnum):
     """Status of a payment transaction."""
 
     INITIATED = "initiated"
@@ -13,21 +13,21 @@ class TransactionStatus(str, Enum):
     REFUNDED = "refunded"
 
 
-class TransactionType(str, Enum):
+class TransactionType(StrEnum):
     """Type of transaction."""
 
     SUBSCRIPTION = "subscription"
     TOP_UP = "top_up"
 
 
-class PaymentMethod(str, Enum):
+class PaymentMethod(StrEnum):
     """Payment method used for transaction."""
 
     ZARINPAL = "zarinpal"
     BALE_WALLET = "bale_wallet"
 
 
-class PlanTier(str, Enum):
+class PlanTier(StrEnum):
     """Subscription plan tier."""
 
     BASIC = "basic"
@@ -35,7 +35,7 @@ class PlanTier(str, Enum):
     ENTERPRISE = "enterprise"
 
 
-class SubscriptionStatus(str, Enum):
+class SubscriptionStatus(StrEnum):
     """Status of a subscription."""
 
     ACTIVE = "active"
@@ -44,7 +44,7 @@ class SubscriptionStatus(str, Enum):
     CANCELED = "canceled"
 
 
-class CreditSource(str, Enum):
+class CreditSource(StrEnum):
     """Source of credit addition."""
 
     SUBSCRIPTION = "subscription"
@@ -53,14 +53,14 @@ class CreditSource(str, Enum):
     REFUND = "refund"
 
 
-class DeductionReason(str, Enum):
+class DeductionReason(StrEnum):
     """Reason for credit deduction."""
 
     TRANSCRIPTION = "transcription"
     AI_FEATURE = "ai_feature"
 
 
-class AIFeatureType(str, Enum):
+class AIFeatureType(StrEnum):
     """Type of AI feature."""
 
     SUMMARY = "summary"

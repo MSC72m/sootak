@@ -22,14 +22,14 @@ logger = logging.getLogger(__name__)
 
 class BaleAuthAdapter:
     """Authentication adapter for Bale messenger platform.
-    
+
     Implements HMAC-SHA256 signature verification for InitData and webhooks,
     following Bale's authentication protocol.
     """
 
     def __init__(self, bot_token: str, max_init_data_age: int):
         """Initialize Bale auth adapter.
-        
+
         Args:
             bot_token: Bale bot token for signature verification
             max_init_data_age: Maximum age of InitData in seconds
@@ -39,7 +39,7 @@ class BaleAuthAdapter:
 
     def get_provider_name(self) -> str:
         """Return the provider name.
-        
+
         Returns:
             "bale"
         """
@@ -49,7 +49,7 @@ class BaleAuthAdapter:
         self, request: CredentialValidationRequest
     ) -> CredentialValidationResult:
         """Validate Bale InitData using HMAC-SHA256.
-        
+
         Process:
         1. Parse InitData query string
         2. Extract hash parameter
@@ -59,10 +59,10 @@ class BaleAuthAdapter:
         6. Compare hashes using constant-time comparison
         7. Verify auth_date is within max_init_data_age
         8. Extract and parse user data
-        
+
         Args:
             request: Credential validation request with InitData
-        
+
         Returns:
             Validation result with user data if valid
         """
@@ -181,16 +181,16 @@ class BaleAuthAdapter:
         self, headers: dict[str, str], body: bytes
     ) -> bool:
         """Validate Bale webhook signature.
-        
+
         Process:
         1. Extract X-Bale-Signature header
         2. Calculate HMAC-SHA256(body, bot_token)
         3. Compare with header value using constant-time comparison
-        
+
         Args:
             headers: Request headers
             body: Request body
-        
+
         Returns:
             True if signature is valid, False otherwise
         """

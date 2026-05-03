@@ -34,18 +34,18 @@ async def exchange_init_data(
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthExchangeResponse:
     """Exchange Bale InitData for session token.
-    
+
     This endpoint validates the InitData signature and creates a session token
     for the mini app to use for subsequent API calls.
-    
+
     Args:
         request: InitData exchange request
         session: Database session
         auth_service: Authentication service
-    
+
     Returns:
         Session token and user information
-    
+
     Raises:
         400: Invalid InitData format
         401: InitData signature verification failed
@@ -117,12 +117,12 @@ async def validate_token(
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> TokenValidationResponse:
     """Validate a session token.
-    
+
     Args:
         request: Token validation request
         session: Database session
         auth_service: Authentication service
-    
+
     Returns:
         Token validation result
     """
@@ -149,12 +149,12 @@ async def revoke_token(
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> TokenRevokeResponse:
     """Revoke a session token.
-    
+
     Args:
         request: Token revoke request
         session: Database session
         auth_service: Authentication service
-    
+
     Returns:
         Token revocation result
     """

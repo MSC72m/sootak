@@ -24,11 +24,7 @@ from sootak.modules.billing.infrastructure.repositories import (
     TransactionRepository,
 )
 from sootak.transcription.infrastructure.models import UserModel
-
-from ...factories.billing_factories import (
-    create_basic_plan,
-    create_pro_plan,
-)
+from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
 @pytest.fixture
@@ -65,8 +61,7 @@ async def pro_plan(db_session: AsyncSession) -> PlanModel:
 @pytest.fixture
 async def zarinpal_adapter() -> ZarinpalAdapter:
     """Create Zarinpal adapter with mocked HTTP client."""
-    adapter = ZarinpalAdapter()
-    return adapter
+    return ZarinpalAdapter()
 
 
 @pytest.fixture
@@ -150,7 +145,7 @@ class TestZarinpalPaymentInitiation:
                 )
 
             # Verify transaction was marked as failed
-            transaction_repo = TransactionRepository(db_session)
+            TransactionRepository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )
@@ -268,7 +263,7 @@ class TestZarinpalPaymentVerification:
                 "payment_url": "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000123456",
             }
 
-            init_result = await payment_service.initiate_zarinpal_payment(
+            await payment_service.initiate_zarinpal_payment(
                 user_id=test_user.id,
                 plan_id=basic_plan.id,
             )
@@ -401,7 +396,7 @@ class TestZarinpalPaymentIdempotency:
             assert result1["authority"] != result2["authority"]
 
             # Verify both transactions exist
-            transaction_repo = TransactionRepository(db_session)
+            TransactionRepository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )

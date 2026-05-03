@@ -25,10 +25,10 @@ def create_valid_bale_init_data(
     start_param: str | None = None,
 ) -> str:
     """Create valid Bale InitData with correct HMAC signature.
-    
+
     This factory creates InitData that will pass HMAC-SHA256 validation,
     following Bale's authentication protocol.
-    
+
     Args:
         bot_token: Bale bot token for signature generation
         user_id: User ID
@@ -39,7 +39,7 @@ def create_valid_bale_init_data(
         auth_date: Authentication timestamp (defaults to current time)
         query_id: Query ID (optional)
         start_param: Start parameter for deep linking (optional)
-    
+
     Returns:
         InitData string with valid HMAC signature
     """
@@ -105,9 +105,9 @@ def create_invalid_bale_init_data(
     auth_date: int | None = None,
 ) -> str:
     """Create invalid Bale InitData with incorrect HMAC signature.
-    
+
     This factory creates InitData that will fail HMAC-SHA256 validation.
-    
+
     Args:
         user_id: User ID
         first_name: User's first name
@@ -115,7 +115,7 @@ def create_invalid_bale_init_data(
         username: User's username (optional)
         language_code: User's language code
         auth_date: Authentication timestamp (defaults to current time)
-    
+
     Returns:
         InitData string with invalid HMAC signature
     """
@@ -152,16 +152,16 @@ def create_expired_bale_init_data(
     age_seconds: int = 7200,  # 2 hours old
 ) -> str:
     """Create expired Bale InitData with valid signature but old timestamp.
-    
+
     This factory creates InitData that will pass signature validation
     but fail timestamp validation.
-    
+
     Args:
         bot_token: Bale bot token for signature generation
         user_id: User ID
         first_name: User's first name
         age_seconds: How old the InitData should be in seconds
-    
+
     Returns:
         InitData string with valid signature but expired timestamp
     """
@@ -181,13 +181,13 @@ def create_init_data_missing_hash(
     first_name: str = "Test",
 ) -> str:
     """Create Bale InitData without hash parameter.
-    
+
     This factory creates InitData that is missing the required hash parameter.
-    
+
     Args:
         user_id: User ID
         first_name: User's first name
-    
+
     Returns:
         InitData string without hash parameter
     """
@@ -209,12 +209,12 @@ def create_init_data_missing_user(
     bot_token: str,
 ) -> str:
     """Create Bale InitData without user data.
-    
+
     This factory creates InitData that is missing the required user parameter.
-    
+
     Args:
         bot_token: Bale bot token for signature generation
-    
+
     Returns:
         InitData string without user parameter
     """
@@ -253,14 +253,14 @@ def create_test_user_data(
     language_code: str = "fa",
 ) -> dict[str, Any]:
     """Create test user data dictionary.
-    
+
     Args:
         user_id: User ID
         first_name: User's first name
         last_name: User's last name (optional)
         username: User's username (optional)
         language_code: User's language code
-    
+
     Returns:
         User data dictionary
     """

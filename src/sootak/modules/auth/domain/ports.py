@@ -11,7 +11,7 @@ from typing import Any, Protocol, runtime_checkable
 @dataclass(frozen=True)
 class CredentialValidationRequest:
     """Request for validating platform-specific credentials.
-    
+
     Attributes:
         credentials: Platform-specific credential string (e.g., Bale InitData)
         metadata: Optional metadata for validation context
@@ -24,7 +24,7 @@ class CredentialValidationRequest:
 @dataclass(frozen=True)
 class CredentialValidationResult:
     """Result of credential validation.
-    
+
     Attributes:
         valid: Whether credentials are valid
         provider_user_id: Provider's user ID if valid
@@ -41,7 +41,7 @@ class CredentialValidationResult:
 @dataclass(frozen=True)
 class TokenExchangeRequest:
     """Request for exchanging credentials for session token.
-    
+
     Attributes:
         credentials: Platform-specific credential string
         metadata: Optional metadata for exchange context
@@ -54,7 +54,7 @@ class TokenExchangeRequest:
 @dataclass(frozen=True)
 class TokenExchangeResult:
     """Result of token exchange.
-    
+
     Attributes:
         success: Whether exchange was successful
         provider_user_id: Provider's user ID if successful
@@ -71,7 +71,7 @@ class TokenExchangeResult:
 @runtime_checkable
 class AuthAdapterPort(Protocol):
     """Protocol defining the auth adapter interface.
-    
+
     All authentication providers must implement this protocol to integrate
     with the centralized auth service. Uses structural subtyping (Protocol)
     to allow implementations without explicit inheritance.
@@ -79,7 +79,7 @@ class AuthAdapterPort(Protocol):
 
     def get_provider_name(self) -> str:
         """Return the provider name (e.g., 'bale', 'telegram').
-        
+
         Returns:
             Provider name as string
         """
@@ -89,10 +89,10 @@ class AuthAdapterPort(Protocol):
         self, request: CredentialValidationRequest
     ) -> CredentialValidationResult:
         """Validate platform-specific credentials.
-        
+
         Args:
             request: Credential validation request
-        
+
         Returns:
             Validation result with user data if valid
         """
@@ -102,11 +102,11 @@ class AuthAdapterPort(Protocol):
         self, headers: dict[str, str], body: bytes
     ) -> bool:
         """Validate webhook signature from platform.
-        
+
         Args:
             headers: Request headers
             body: Request body
-        
+
         Returns:
             True if signature is valid, False otherwise
         """

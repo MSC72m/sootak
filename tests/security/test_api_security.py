@@ -89,7 +89,7 @@ def create_valid_init_data(user_id: str = "12345") -> str:
 
 class TestSQLInjectionPrevention:
     """Test SQL injection prevention.
-    
+
     Validates: Requirements 15.7
     """
 
@@ -139,7 +139,7 @@ class TestSQLInjectionPrevention:
 
 class TestXSSPrevention:
     """Test XSS prevention in API responses.
-    
+
     Validates: Requirements 15.8
     """
 
@@ -183,7 +183,7 @@ class TestXSSPrevention:
 
 class TestCORSConfiguration:
     """Test CORS configuration.
-    
+
     Validates: Requirements 15.9
     """
 
@@ -215,7 +215,7 @@ class TestCORSConfiguration:
 
 class TestNoSecretsInLogs:
     """Test that secrets are not logged.
-    
+
     Validates: Requirements 15.10
     """
 
@@ -306,7 +306,7 @@ class TestNoSecretsInLogs:
 
 class TestErrorHandling:
     """Test secure error handling.
-    
+
     Validates: Requirements 15.7, 15.8, 15.9, 15.10
     """
 

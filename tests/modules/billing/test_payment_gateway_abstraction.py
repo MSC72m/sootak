@@ -18,10 +18,10 @@ import pytest
 class TestBugCondition:
     """
     Bug Condition Exploration: Concrete Type Dependencies
-    
+
     These tests demonstrate that PaymentService depends on concrete adapter types
     instead of abstract interfaces, violating the Dependency Inversion Principle.
-    
+
     EXPECTED OUTCOME ON UNFIXED CODE: Tests FAIL (proving bug exists)
     EXPECTED OUTCOME ON FIXED CODE: Tests PASS (proving bug is fixed)
     """
@@ -29,10 +29,10 @@ class TestBugCondition:
     def test_payment_service_init_signature_uses_concrete_types(self):
         """
         Test that PaymentService.__init__ accepts abstract interface.
-        
+
         On UNFIXED code: This test will FAIL because only concrete types are accepted
         On FIXED code: This test will PASS because abstract interface is accepted
-        
+
         Note: Backward-compatible concrete parameters may still exist for migration.
         """
         # Import lazily to avoid SQLAlchemy metadata conflict
@@ -56,7 +56,7 @@ class TestBugCondition:
     def test_payment_gateway_port_protocol_exists(self):
         """
         Test that PaymentGatewayPort abstract protocol exists.
-        
+
         On UNFIXED code: This test will FAIL because the protocol doesn't exist yet
         On FIXED code: This test will PASS because the protocol exists
         """
@@ -79,7 +79,7 @@ class TestBugCondition:
     def test_adapters_implement_common_protocol(self):
         """
         Test that payment adapters implement a common protocol.
-        
+
         On UNFIXED code: This test will FAIL because adapters don't implement common protocol
         On FIXED code: This test will PASS because adapters implement PaymentGatewayPort
         """
@@ -126,7 +126,7 @@ class TestBugCondition:
     def test_mock_injection_without_concrete_inheritance(self):
         """
         Test that mock adapters can be injected without inheriting from concrete classes.
-        
+
         On UNFIXED code: This test will FAIL because PaymentService expects concrete types
         On FIXED code: This test will PASS because PaymentService accepts abstract interface
         """
@@ -182,7 +182,7 @@ class TestBugCondition:
                 sig = inspect.signature(PaymentService.__init__)
                 if 'payment_gateways' in sig.parameters:
                     # Fixed code path - should work
-                    service = PaymentService(
+                    PaymentService(
                         session=None,  # type: ignore
                         payment_gateways={"mock_gateway": mock_adapter}
                     )
@@ -210,10 +210,10 @@ class TestBugCondition:
     def test_property_service_depends_on_concrete_types_not_abstraction(self):
         """
         Test: PaymentService depends on concrete types, not abstraction.
-        
+
         This test verifies that the current implementation is tightly coupled
         to specific concrete adapters and cannot easily accept new payment gateways.
-        
+
         On UNFIXED code: This test will FAIL (proving tight coupling exists)
         On FIXED code: This test will PASS (proving abstraction is used)
         """
@@ -241,7 +241,7 @@ class TestBugCondition:
 class TestBugConditionDocumentation:
     """
     Document the counterexamples found during bug condition exploration.
-    
+
     These tests capture specific evidence of the bug for documentation purposes.
     """
 
