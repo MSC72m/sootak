@@ -16,6 +16,8 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `redis`: distributed cache for ASR rate-limit config.
 - `app`: FastAPI service.
 - `worker`: Taskiq worker for transcription queues.
+- `bale-ingress`: Bale bot ingress service for handling updates.
+- `frontend`: React development server for mini app (local development only).
 
 ### Environment Variables
 
@@ -69,6 +71,20 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 
 ### Run
 
+Start all services with Docker Compose:
+
+```bash
+docker-compose up
+```
+
+This will start:
+- Backend API at `http://localhost:8000`
+- Frontend dev server at `http://localhost:3000`
+- Mini app at `http://localhost:8000/miniapp` (served from backend)
+- PostgreSQL, RabbitMQ, Redis, and worker services
+
+For production builds:
+
 ```bash
 DOCKER_BUILDKIT=1 docker build \
   --build-arg USE_MIRROR=true \
@@ -104,6 +120,16 @@ uv run python -m sootak.modules.clients.bale.ingress
 - `DELETE /v1/internal/admin/asr-limits/{provider}` to remove provider-specific override.
 - `GET /v1/internal/admin/metrics` to query DB-backed operational metrics.
 
+### Bale Mini App Integration
+
+The project includes a React-based mini app for Bale messenger. For detailed requirements and setup instructions, see [docs/bale-miniapp-requirements.md](docs/bale-miniapp-requirements.md).
+
+**Quick Setup:**
+1. Configure your bot via [@botfather](https://t.me/botfather)
+2. Set `BALE_MINIAPP_URL` environment variable
+3. Ensure CSP headers allow Bale domains (automatically configured)
+4. Test locally with `docker-compose up`
+
 ### ASR Limiting Docs
 
 - See `docs/asr-rate-limiting-v1.md` for architecture, diagrams, and tuning guidance.
@@ -122,4 +148,103 @@ Mirror integration is controlled by `USE_MIRROR`:
 
 ```bash
 uv run pytest -q
+```
+
+For comprehensive testing documentation, see [docs/testing.md](docs/testing.md).
+
+#### Running Tests Locally
+
+```bash
+# Run all tests
+pytest
+
+# Run specific test category
+pytest -m unit          # Unit tests only
+pytest -m integration   # Integration tests only
+pytest -m e2e          # End-to-end tests only
+pytest -m security     # Security tests only
+
+# Run with coverage
+pytest --cov=src/sootak --cov-report=html
+
+# Run in parallel
+pytest -n auto
+```
+
+#### Test Coverage
+
+The project enforces minimum coverage thresholds:
+- Auth module: 80%
+- Billing module: 80%
+- API endpoints: 70%
+- Overall: 60%
+
+### CI/CD
+
+The project uses GitHub Actions for continuous integration and deployment.
+
+#### GitHub Actions Workflows
+
+**Continuous Integration** (`.github/workflows/ci.yml`):
+- Runs on all pull requests and pushes to main/dev branches
+- Linting (ruff)
+- Type checking (mypy)
+- Unit tests
+- Integration tests
+- Test coverage reporting
+- Frontend build and linting
+
+**Docker Build and Publish** (`.github/workflows/docker-publish.yml`):
+- Builds Docker image on release tags
+- Publishes to Docker registry
+- Includes frontend assets in image
+
+#### Deployment
+
+For deployment instructions, see [docs/deployment.md](docs/deployment.md).
+
+**Quick Deploy:**
+
+```bash
+# Deploy backend
+./scripts/deploy_backend.sh
+
+# Deploy frontend
+./scripts/deploy_frontend.sh
+```
+
+#### Deployment Checklist
+
+Before deploying to production:
+
+1. **Pre-Deployment**
+   - [ ] All tests pass locally
+   - [ ] Code review completed
+   - [ ] Coverage thresholds met
+   - [ ] No security warnings
+   - [ ] Database migrations tested
+
+2. **Deployment**
+   - [ ] Run deployment script
+   - [ ] Verify health checks pass
+   - [ ] Check application logs
+   - [ ] Verify API endpoints respond
+
+3. **Post-Deployment**
+   - [ ] Monitor error rates
+   - [ ] Check database performance
+   - [ ] Verify user-facing features
+   - [ ] Monitor resource usage
+
+#### Rollback
+
+If deployment fails:
+
+```bash
+# Rollback to previous version
+./scripts/deploy_backend.sh --rollback
+
+# Or manually
+docker pull <previous-image>
+docker-compose up -d
 ```

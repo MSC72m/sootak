@@ -3,6 +3,9 @@ from functools import lru_cache
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.common.config import get_settings
+from sootak.modules.auth.application.auth_service import AuthService
+from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.modules.transcription.infrastructure.repositories import (
@@ -43,4 +46,37 @@ def get_upload_service(
     return UploadService(
         repository=repository,
         storage=storage,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_bale_auth_adapter() -> BaleAuthAdapter:
+    """Get Bale authentication adapter instance.
+    
+    Returns:
+        Singleton BaleAuthAdapter instance
+    """
+    settings = get_settings()
+    return BaleAuthAdapter(
+        bot_token=settings.bale_bot_token,
+        max_init_data_age=settings.miniapp_init_data_max_age_sec,
+    )
+
+
+def get_auth_service(
+    adapter: BaleAuthAdapter = Depends(get_bale_auth_adapter),
+) -> AuthService:
+    """Get authentication service instance.
+    
+    Args:
+        adapter: Bale auth adapter
+    
+    Returns:
+        AuthService instance
+    """
+    settings = get_settings()
+    return AuthService(
+        adapter=adapter,
+        jwt_secret=settings.jwt_secret,
+        jwt_expiration_hours=settings.jwt_expiration_hours,
     )

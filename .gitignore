@@ -8,3 +8,30 @@ __pycache__/
 .env
 tests/.cache/
 tests/fixtures/harvard_4min.wav
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Build artifacts
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Coverage
+.coverage
+htmlcov/
+coverage.xml
+coverage.json
+
+# Frontend
+node_modules/
+src/sootak/modules/miniapp/frontend/dist/
+src/sootak/app/static/
+
+# Kiro
+.kiro/

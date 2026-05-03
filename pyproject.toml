@@ -34,6 +34,8 @@ dependencies = [
 dev = [
     "pytest>=8.4.2",
     "pytest-asyncio>=1.2.0",
+    "pytest-cov>=6.0.0",
+    "pytest-xdist>=3.5.0",
     "ruff>=0.14.1",
     "black>=24.1.0",
     "mypy>=1.14.1",
@@ -183,7 +185,74 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-pythonpath = ["src"]
+pythonpath = ["src", "."]
+addopts = [
+    "-v",
+    "--strict-markers",
+    "--tb=short",
+    "--disable-warnings",
+    "-ra",
+]
+markers = [
+    "unit: Unit tests (fast, isolated)",
+    "integration: Integration tests (slower, with dependencies)",
+    "e2e: End-to-end tests (slowest, full system)",
+    "slow: Slow tests",
+    "security: Security tests",
+    "asyncio: Async tests",
+]
 
 [tool.uv]
 index-url = "https://pypi.org/simple"
+
+[tool.coverage.run]
+source = ["src"]
+omit = [
+    "*/tests/*",
+    "*/test_*.py",
+    "*/__pycache__/*",
+    "*/alembic/*",
+    "*/scripts/*",
+    "*/migrations/*",
+    "*/generated/*",
+]
+branch = true
+parallel = true
+
+[tool.coverage.report]
+precision = 2
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "@abstractmethod",
+    "@abc.abstractmethod",
+]
+fail_under = 60
+
+[tool.coverage.paths]
+source = [
+    "src/sootak",
+    "*/site-packages/sootak",
+]
+
+[tool.coverage.html]
+directory = "htmlcov"
+
+[tool.coverage.xml]
+output = "coverage.xml"
+
+[tool.coverage.json]
+output = "coverage.json"
+
+# Module-specific coverage thresholds
+[tool.coverage.thresholds]
+auth = 80
+billing = 80
+api = 70
+overall = 60

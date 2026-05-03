@@ -1,0 +1,298 @@
+"""Scheduled jobs for billing maintenance tasks."""
+
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sootak.common.config import get_settings
+from sootak.modules.billing.domain.enums import SubscriptionStatus
+from sootak.modules.billing.infrastructure.models import (
+    AuthTokenModel,
+    CreditExpirationModel,
+    SubscriptionModel,
+)
+from sootak.modules.billing.infrastructure.repositories import (
+    BillingRepository,
+    SubscriptionRepository,
+)
+from sootak.platform.db.session import get_async_session
+
+logger = logging.getLogger(__name__)
+
+
+async def expire_credits_job(session: AsyncSession) -> dict[str, Any]:
+    """
+    Expire credits that have passed their expiration date.
+    
+    This job marks credit expiration records as expired when their
+    expiration date has passed.
+    
+    Returns:
+        dict with job result
+    """
+    settings = get_settings()
+    
+    if not settings.billing_enabled:
+        logger.info("Billing disabled, skipping credit expiration job")
+        return {"status": "skipped", "reason": "billing_disabled"}
+    
+    logger.info("Starting credit expiration job")
+    
+    try:
+        # Find expired credits
+        stmt = (
+            update(CreditExpirationModel)
+            .where(
+                CreditExpirationModel.is_expired == False,  # noqa: E712
+                CreditExpirationModel.expires_at <= datetime.utcnow(),
+                CreditExpirationModel.credits > 0,
+            )
+            .values(is_expired=True)
+        )
+        
+        result = await session.execute(stmt)
+        expired_count = result.rowcount
+        
+        await session.commit()
+        
+        logger.info(f"Credit expiration job completed: expired={expired_count}")
+        
+        return {
+            "status": "success",
+            "expired_count": expired_count,
+        }
+    
+    except Exception as exc:
+        logger.exception("Error in credit expiration job")
+        await session.rollback()
+        raise
+
+
+async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
+    """
+    Expire subscriptions that have passed their expiration date.
+    
+    This job:
+    1. Moves active subscriptions to grace period when expired
+    2. Moves grace period subscriptions to expired when grace period ends
+    
+    Returns:
+        dict with job result
+    """
+    settings = get_settings()
+    
+    if not settings.billing_enabled:
+        logger.info("Billing disabled, skipping subscription expiration job")
+        return {"status": "skipped", "reason": "billing_disabled"}
+    
+    logger.info("Starting subscription expiration job")
+    
+    try:
+        subscription_repo = SubscriptionRepository(session)
+        
+        # Find active subscriptions that have expired
+        stmt = select(SubscriptionModel).where(
+            SubscriptionModel.status == SubscriptionStatus.ACTIVE,
+            SubscriptionModel.expires_at <= datetime.utcnow(),
+        )
+        result = await session.execute(stmt)
+        expired_active = result.scalars().all()
+        
+        # Move to grace period
+        grace_period_days = settings.billing_subscription_grace_period_days
+        moved_to_grace = 0
+        for sub in expired_active:
+            grace_until = datetime.utcnow() + timedelta(days=grace_period_days)
+            await subscription_repo.update_subscription(
+                subscription_id=sub.id,
+                updates={
+                    "status": SubscriptionStatus.GRACE_PERIOD,
+                    "grace_period_until": grace_until,
+                },
+            )
+            moved_to_grace += 1
+        
+        # Find grace period subscriptions that have ended
+        stmt = select(SubscriptionModel).where(
+            SubscriptionModel.status == SubscriptionStatus.GRACE_PERIOD,
+            SubscriptionModel.grace_period_until <= datetime.utcnow(),
+        )
+        result = await session.execute(stmt)
+        expired_grace = result.scalars().all()
+        
+        # Move to expired
+        moved_to_expired = 0
+        for sub in expired_grace:
+            await subscription_repo.update_subscription(
+                subscription_id=sub.id,
+                updates={"status": SubscriptionStatus.EXPIRED},
+            )
+            moved_to_expired += 1
+        
+        await session.commit()
+        
+        logger.info(
+            f"Subscription expiration job completed: "
+            f"moved_to_grace={moved_to_grace}, moved_to_expired={moved_to_expired}"
+        )
+        
+        return {
+            "status": "success",
+            "moved_to_grace_period": moved_to_grace,
+            "moved_to_expired": moved_to_expired,
+        }
+    
+    except Exception as exc:
+        logger.exception("Error in subscription expiration job")
+        await session.rollback()
+        raise
+
+
+async def send_expiration_warnings_job(session: AsyncSession) -> dict[str, Any]:
+    """
+    Send warnings for credits expiring soon.
+    
+    This job sends notifications for credits expiring in:
+    - 7 days
+    - 1 day
+    
+    Returns:
+        dict with job result
+    """
+    settings = get_settings()
+    
+    if not settings.billing_enabled:
+        logger.info("Billing disabled, skipping expiration warnings job")
+        return {"status": "skipped", "reason": "billing_disabled"}
+    
+    logger.info("Starting expiration warnings job")
+    
+    try:
+        warnings_sent = 0
+        
+        # Find credits expiring in 7 days
+        seven_days_from_now = datetime.utcnow() + timedelta(days=7)
+        six_days_from_now = datetime.utcnow() + timedelta(days=6)
+        
+        stmt = select(CreditExpirationModel).where(
+            CreditExpirationModel.is_expired == False,  # noqa: E712
+            CreditExpirationModel.credits > 0,
+            CreditExpirationModel.expires_at >= six_days_from_now,
+            CreditExpirationModel.expires_at <= seven_days_from_now,
+        )
+        result = await session.execute(stmt)
+        expiring_7d = result.scalars().all()
+        
+        for exp in expiring_7d:
+            # TODO: Publish to notification queue
+            logger.info(
+                f"7-day expiration warning: user_id={exp.user_id}, "
+                f"credits={exp.credits}, expires_at={exp.expires_at}"
+            )
+            warnings_sent += 1
+        
+        # Find credits expiring in 1 day
+        tomorrow = datetime.utcnow() + timedelta(days=1)
+        today = datetime.utcnow()
+        
+        stmt = select(CreditExpirationModel).where(
+            CreditExpirationModel.is_expired == False,  # noqa: E712
+            CreditExpirationModel.credits > 0,
+            CreditExpirationModel.expires_at >= today,
+            CreditExpirationModel.expires_at <= tomorrow,
+        )
+        result = await session.execute(stmt)
+        expiring_1d = result.scalars().all()
+        
+        for exp in expiring_1d:
+            # TODO: Publish to notification queue
+            logger.info(
+                f"1-day expiration warning: user_id={exp.user_id}, "
+                f"credits={exp.credits}, expires_at={exp.expires_at}"
+            )
+            warnings_sent += 1
+        
+        logger.info(f"Expiration warnings job completed: warnings_sent={warnings_sent}")
+        
+        return {
+            "status": "success",
+            "warnings_sent": warnings_sent,
+            "expiring_7d": len(expiring_7d),
+            "expiring_1d": len(expiring_1d),
+        }
+    
+    except Exception as exc:
+        logger.exception("Error in expiration warnings job")
+        raise
+
+
+async def cleanup_expired_tokens_job(session: AsyncSession) -> dict[str, Any]:
+    """
+    Clean up expired auth tokens.
+    
+    This job removes auth tokens that have expired to keep the
+    database clean and performant.
+    
+    Returns:
+        dict with job result
+    """
+    settings = get_settings()
+    
+    if not settings.billing_enabled:
+        logger.info("Billing disabled, skipping token cleanup job")
+        return {"status": "skipped", "reason": "billing_disabled"}
+    
+    logger.info("Starting token cleanup job")
+    
+    try:
+        # Delete expired tokens
+        stmt = delete(AuthTokenModel).where(
+            AuthTokenModel.expires_at <= datetime.utcnow()
+        )
+        
+        result = await session.execute(stmt)
+        deleted_count = result.rowcount
+        
+        await session.commit()
+        
+        logger.info(f"Token cleanup job completed: deleted={deleted_count}")
+        
+        return {
+            "status": "success",
+            "deleted_count": deleted_count,
+        }
+    
+    except Exception as exc:
+        logger.exception("Error in token cleanup job")
+        await session.rollback()
+        raise
+
+
+# Job entry points for Taskiq scheduler
+
+async def run_expire_credits_job() -> dict[str, Any]:
+    """Entry point for credit expiration job."""
+    async for session in get_async_session():
+        return await expire_credits_job(session)
+
+
+async def run_expire_subscriptions_job() -> dict[str, Any]:
+    """Entry point for subscription expiration job."""
+    async for session in get_async_session():
+        return await expire_subscriptions_job(session)
+
+
+async def run_send_expiration_warnings_job() -> dict[str, Any]:
+    """Entry point for expiration warnings job."""
+    async for session in get_async_session():
+        return await send_expiration_warnings_job(session)
+
+
+async def run_cleanup_expired_tokens_job() -> dict[str, Any]:
+    """Entry point for token cleanup job."""
+    async for session in get_async_session():
+        return await cleanup_expired_tokens_job(session)
+

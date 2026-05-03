@@ -143,4 +143,7 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app /app
 
+# Copy frontend build artifacts to static directory
+COPY src/sootak/app/static /app/src/sootak/app/static
+
 CMD ["uvicorn", "sootak.app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

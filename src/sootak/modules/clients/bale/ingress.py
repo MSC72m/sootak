@@ -7,7 +7,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, PreCheckoutQuery, SuccessfulPayment
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.bale.delivery import BaleDelivery
@@ -111,6 +111,16 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         chat_id = str(message.chat.id)
         await command_service.help(chat_id=chat_id)
 
+    @dp.message(Command("balance"))
+    async def on_balance(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.balance(chat_id=chat_id)
+
+    @dp.message(Command("plans"))
+    async def on_plans(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        await command_service.plans(chat_id=chat_id)
+
     @dp.message(Command("app"))
     async def on_app(message: Message) -> None:
         chat_id = str(message.chat.id)
@@ -181,6 +191,41 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             transcription_id=transcription_id,
             update_key=f"cb:{callback.id}",
         )
+    
+    @dp.callback_query(F.data.startswith("confirm_proceed:"))
+    async def on_confirm_proceed(callback: CallbackQuery) -> None:
+        """Handle user confirming to proceed with transcription."""
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال شروع پردازش...")
+        chat_id = str(callback.message.chat.id)
+        confirmation_id = callback.data.split(":", 1)[1]
+        
+        try:
+            await command_service.handle_confirmation_proceed(
+                chat_id=chat_id,
+                confirmation_id=confirmation_id,
+            )
+        except Exception as exc:
+            logger.error(f"Error handling confirmation proceed: {exc}")
+            await _safe_callback_answer(callback, "خطا در شروع پردازش")
+    
+    @dp.callback_query(F.data.startswith("confirm_cancel:"))
+    async def on_confirm_cancel(callback: CallbackQuery) -> None:
+        """Handle user canceling transcription confirmation."""
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "لغو شد")
+        chat_id = str(callback.message.chat.id)
+        confirmation_id = callback.data.split(":", 1)[1]
+        
+        try:
+            await command_service.handle_confirmation_cancel(
+                chat_id=chat_id,
+                confirmation_id=confirmation_id,
+            )
+        except Exception as exc:
+            logger.error(f"Error handling confirmation cancel: {exc}")
 
     @dp.callback_query(F.data == "result")
     async def on_result(callback: CallbackQuery) -> None:
@@ -235,6 +280,30 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             update_key=f"msg:{chat_id}:{message.message_id}:media",
         )
 
+    @dp.pre_checkout_query()
+    async def on_pre_checkout_query(pre_checkout_query: PreCheckoutQuery) -> None:
+        """Handle pre-checkout query for Bale Wallet payments."""
+        try:
+            await command_service.handle_pre_checkout_query(pre_checkout_query)
+        except Exception as exc:
+            logger.error(f"Error handling pre-checkout query: {exc}")
+            await pre_checkout_query.answer(ok=False, error_message="خطا در پردازش پرداخت")
+
+    @dp.message(F.successful_payment)
+    async def on_successful_payment(message: Message) -> None:
+        """Handle successful payment from Bale Wallet."""
+        if message.successful_payment is None:
+            return
+        
+        chat_id = str(message.chat.id)
+        try:
+            await command_service.handle_successful_payment(
+                chat_id=chat_id,
+                payment=message.successful_payment,
+            )
+        except Exception as exc:
+            logger.error(f"Error handling successful payment: {exc}")
+
     return dp
 
 
@@ -254,7 +323,7 @@ async def run_ingress() -> None:
                 await dp.start_polling(
                     bot,
                     polling_timeout=settings.bale_ingress_poll_timeout_sec,
-                    allowed_updates=["message", "callback_query"],
+                    allowed_updates=["message", "callback_query", "pre_checkout_query"],
                 )
                 return
             except asyncio.CancelledError:

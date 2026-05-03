@@ -469,6 +469,15 @@ class TranscribeChunkWorkerService:
                 ),
             )
             entity = await self._repository.get_by_id(payload.transcription_id)
+            
+            # Emit usage event if transcription just completed
+            if entity is not None and entity.status == TranscriptionStatus.COMPLETED and self._publisher is not None:
+                await self._emit_usage_event_for_completed_transcription(
+                    transcription_id=entity.id,
+                    user_id=entity.user_id,
+                    chunk_total=entity.chunk_total,
+                    trace_id=envelope.trace_id,
+                )
             if (
                 entity is not None
                 and entity.source_channel == SourceChannel.BALE
@@ -655,4 +664,40 @@ class TranscribeChunkWorkerService:
             transcription_id=transcription_id,
             older_than_seconds=self._settings.worker_chunk_orphan_recovery_age_sec,
             error_message=self._ORPHANED_CHUNK_ERROR,
+        )
+    
+    async def _emit_usage_event_for_completed_transcription(
+        self,
+        *,
+        transcription_id: str,
+        user_id: str,
+        chunk_total: int,
+        trace_id: str,
+    ) -> None:
+        """Emit usage event when transcription completes."""
+        if self._publisher is None:
+            return
+        
+        # Get transcription details to calculate duration
+        entity = await self._repository.get_by_id(transcription_id)
+        if entity is None:
+            return
+        
+        # Calculate total duration from chunks
+        # For now, we'll use a simple estimation based on chunk count
+        # In a real implementation, you might want to sum up actual chunk durations
+        estimated_duration_sec = chunk_total * 25.0  # Assuming average chunk is 25 seconds
+        
+        # Publish usage event to billing queue
+        await self._publisher.publish_usage_event(
+            user_id=user_id,
+            transcription_id=transcription_id,
+            duration_sec=estimated_duration_sec,
+            trace_id=trace_id,
+        )
+        
+        logger.info(
+            f"Usage event emitted for completed transcription: "
+            f"transcription_id={transcription_id}, user_id={user_id}, "
+            f"duration_sec={estimated_duration_sec:.2f}, chunks={chunk_total}"
         )

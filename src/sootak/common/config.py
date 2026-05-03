@@ -115,6 +115,42 @@ class Settings(BaseSettings):
     bale_miniapp_url: str = ""
     bale_media_download_timeout_sec: float = 600.0
     bale_media_download_retries: int = 4
+    bale_payment_provider_token: str = ""
+    bale_confirmation_timeout_sec: int = 300  # 5 minutes default for cost confirmation
+
+    # Billing configuration
+    billing_enabled: bool = True
+    billing_welcome_credits: int = 100
+    billing_low_balance_threshold: int = 50
+    billing_transcription_cost_per_minute: int = 10
+    billing_ai_summary_cost: int = 20
+    billing_ai_translation_cost: int = 30
+    billing_ai_tasks_cost: int = 25
+    billing_subscription_grace_period_days: int = 3
+    billing_subscription_credits_expire_days: int = 30
+    billing_topup_credits_expire_days: int = 365
+    billing_welcome_credits_expire_days: int = 30
+
+    # Payment gateway configuration
+    zarinpal_merchant_id: str = ""
+    zarinpal_sandbox: bool = True
+    zarinpal_callback_url: str = ""
+    payment_timeout_sec: int = 900
+    payment_circuit_breaker_threshold: int = 5
+    payment_circuit_breaker_timeout_sec: int = 60
+
+    # Auth configuration
+    jwt_secret: str = "change-me-in-production"
+    jwt_expiration_hours: int = 24
+    miniapp_init_data_max_age_sec: int = 300
+
+    # Queue configuration for billing
+    queue_name_billing_usage: str = "q.billing.usage"
+    queue_name_billing_process: str = "q.billing.process"
+    queue_name_billing_notifications: str = "q.billing.notifications"
+    billing_worker_concurrency: int = 10
+    billing_worker_retry_max: int = 3
+    billing_worker_retry_delay_sec: float = 1.0
 
     metrics_db_enabled: bool = True
     metrics_flush_interval_sec: int = 10

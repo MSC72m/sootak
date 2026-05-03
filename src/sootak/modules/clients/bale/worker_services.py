@@ -608,14 +608,80 @@ class BaleCommandService:
                 text=f"بخش {idx}/{len(chunks)}\n\n{part}",
                 markup=None,
             )
+    
+    async def _grant_welcome_credits_if_needed(self, *, chat_id: str) -> None:
+        """Grant welcome credits to user if not already granted."""
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from sootak.platform.db.session import get_async_session
+        from sootak.modules.billing.application.services import BillingService
+        from sootak.platform.db.models import User
+        from sqlalchemy import select
+        
+        user_id = chat_id  # Using chat_id as user_id
+        
+        async for session in get_async_session():
+            try:
+                # Check if user exists and if welcome credits already granted
+                result = await session.execute(
+                    select(User).where(User.id == user_id)
+                )
+                user = result.scalar_one_or_none()
+                
+                if user is None:
+                    # Create user if doesn't exist
+                    user = User(
+                        id=user_id,
+                        platform="bale",
+                        platform_user_id=chat_id,
+                        welcome_credits_granted=False,
+                    )
+                    session.add(user)
+                    await session.commit()
+                    await session.refresh(user)
+                
+                # Grant welcome credits if not already granted
+                if not user.welcome_credits_granted:
+                    billing_service = BillingService(session)
+                    await billing_service.grant_welcome_credits(user_id)
+                    
+                    # Mark as granted
+                    user.welcome_credits_granted = True
+                    await session.commit()
+                    
+                    # Send welcome message
+                    welcome_amount = self._settings.billing_welcome_credits
+                    cost_per_minute = self._settings.billing_transcription_cost_per_minute
+                    equivalent_minutes = welcome_amount / cost_per_minute if cost_per_minute > 0 else 0
+                    
+                    await self._adapter.delivery.send_message(
+                        chat_id=chat_id,
+                        text=(
+                            f"🎁 اعتبار هدیه!\n\n"
+                            f"به شما {welcome_amount:,} واحد اعتبار هدیه داده شد.\n"
+                            f"معادل {equivalent_minutes:.0f} دقیقه رونویسی رایگان!\n\n"
+                            f"برای مشاهده موجودی: /balance\n"
+                            f"برای خرید اعتبار بیشتر: /plans"
+                        ),
+                        markup=None,
+                    )
+                    
+                    logger.info(f"Welcome credits granted to user: {user_id}")
+            except Exception as exc:
+                logger.error(f"Error granting welcome credits: {exc}")
+                # Don't fail the start command if welcome credits fail
 
     async def start(self, *, chat_id: str) -> None:
+        # Grant welcome credits on first interaction
+        await self._grant_welcome_credits_if_needed(chat_id=chat_id)
+        
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
             text=(
                 "سلام! به سو‌تک خوش آمدید.\n"
                 "یک فایل صوتی بفرستید تا پردازش شروع شود.\n\n"
                 "راهنمای سریع:\n"
+                "/balance - مشاهده موجودی اعتبار\n"
+                "/plans - مشاهده پلن‌های موجود\n"
                 "/new - شروع درخواست جدید\n"
                 "/status - مشاهده آخرین وضعیت\n"
                 "/cancel - لغو درخواست فعال\n"
@@ -770,26 +836,70 @@ class BaleCommandService:
             markup=None,
         )
 
+    async def balance(self, *, chat_id: str) -> None:
+        """Handle /balance command."""
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from sootak.platform.db.session import get_async_session
+        from sootak.modules.clients.bale.commands.balance import handle_balance_command
+        
+        async for session in get_async_session():
+            try:
+                await handle_balance_command(
+                    chat_id=chat_id,
+                    user_id=chat_id,  # Using chat_id as user_id for now
+                    delivery=self._adapter.delivery,
+                    session=session,
+                )
+            except Exception as exc:
+                logger.error(f"Error handling balance command: {exc}")
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="خطا در دریافت موجودی. لطفا بعدا تلاش کنید.",
+                    markup=None,
+                )
+    
+    async def plans(self, *, chat_id: str) -> None:
+        """Handle /plans command."""
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from sootak.platform.db.session import get_async_session
+        from sootak.modules.clients.bale.commands.plans import handle_plans_command
+        
+        async for session in get_async_session():
+            try:
+                await handle_plans_command(
+                    chat_id=chat_id,
+                    user_id=chat_id,  # Using chat_id as user_id for now
+                    delivery=self._adapter.delivery,
+                    session=session,
+                )
+            except Exception as exc:
+                logger.error(f"Error handling plans command: {exc}")
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="خطا در دریافت پلن‌ها. لطفا بعدا تلاش کنید.",
+                    markup=None,
+                )
+    
     async def app(self, *, chat_id: str) -> None:
-        miniapp_url = self._settings.bale_miniapp_url.strip()
-        if not miniapp_url:
+        """Handle /app command."""
+        from sootak.modules.clients.bale.commands.app import handle_app_command
+        
+        try:
+            await handle_app_command(
+                chat_id=chat_id,
+                user_id=chat_id,  # Using chat_id as user_id for now
+                delivery=self._adapter.delivery,
+                state_store=self._adapter.state_store,
+                view=None,
+                transcription_id=None,
+            )
+        except Exception as exc:
+            logger.error(f"Error handling app command: {exc}")
             await self._adapter.delivery.send_message(
                 chat_id=chat_id,
-                text="مینی‌اپ هنوز فعال نشده است.",
+                text="خطا در باز کردن داشبورد. لطفا بعدا تلاش کنید.",
                 markup=None,
             )
-            return
-        transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
-        if transcription_id:
-            sep = "&" if "?" in miniapp_url else "?"
-            miniapp_url = (
-                f"{miniapp_url}{sep}user_id={chat_id}&transcription_id={transcription_id}&view=result"
-            )
-        await self._adapter.delivery.send_message(
-            chat_id=chat_id,
-            text=f"برای باز کردن داشبورد: {miniapp_url}",
-            markup=None,
-        )
 
     async def new(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
@@ -1025,16 +1135,208 @@ class BaleCommandService:
             file_id=file_id,
             file_size_bytes=file_size_bytes,
         )
+        
+        # Extract audio duration for cost estimation
+        import tempfile
+        import os
+        from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
+        
+        duration_sec = 0.0
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as tmp_file:
+                tmp_file.write(audio_bytes)
+                tmp_path = tmp_file.name
+            
+            try:
+                _, _, duration_sec = load_mono_pcm16(tmp_path, 16000)
+            finally:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+        except Exception as exc:
+            logger.warning(f"Failed to extract audio duration: {exc}")
+            # Continue without duration - will use default estimation
+        
+        # Calculate estimated cost and get user balance
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from sootak.platform.db.session import get_async_session
+        from sootak.modules.billing.application.services import BillingService
+        
+        user_id = chat_id  # Using chat_id as user_id
+        estimated_cost = 0
+        current_balance = 0
+        remaining_balance = 0
+        
+        async for session in get_async_session():
+            try:
+                billing_service = BillingService(session)
+                
+                # Calculate estimated cost
+                if duration_sec > 0:
+                    estimated_cost = await billing_service.calculate_transcription_cost(duration_sec)
+                else:
+                    # Default estimation if duration extraction failed
+                    estimated_cost = 10  # Assume ~1 minute
+                
+                # Get current balance
+                balance = await billing_service.get_credit_balance(user_id)
+                current_balance = balance.available_credits
+                remaining_balance = current_balance - estimated_cost
+                
+            except Exception as exc:
+                logger.error(f"Error calculating cost estimation: {exc}")
+                # Continue without cost estimation
+        
+        # Send confirmation message with cost breakdown
+        cost_per_minute = self._settings.billing_transcription_cost_per_minute
+        estimated_minutes = duration_sec / 60.0 if duration_sec > 0 else 1.0
+        
+        confirmation_text = (
+            f"📊 برآورد هزینه رونویسی\n\n"
+            f"⏱ مدت زمان: {estimated_minutes:.1f} دقیقه\n"
+            f"💰 هزینه تخمینی: {estimated_cost:,} واحد اعتبار\n\n"
+            f"💳 موجودی فعلی: {current_balance:,} واحد\n"
+            f"📉 موجودی پس از پردازش: {remaining_balance:,} واحد\n\n"
+        )
+        
+        if remaining_balance < 0:
+            confirmation_text += "⚠️ اعتبار کافی ندارید!\n"
+            confirmation_text += "لطفاً ابتدا اعتبار خریداری کنید: /balance"
+            
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=confirmation_text,
+                markup=None,
+            )
+            raise RuntimeError("Insufficient credits for transcription")
+        
+        confirmation_text += "آیا می‌خواهید ادامه دهید؟"
+        
+        # Generate confirmation ID
+        from sootak.common.ids import new_id
+        confirmation_id = new_id("cnf")
+        
+        # Store pending confirmation in state store
+        await self._adapter.state_store.set_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+            data={
+                "file_id": file_id,
+                "filename": filename,
+                "audio_bytes_size": len(audio_bytes),
+                "duration_sec": duration_sec,
+                "estimated_cost": estimated_cost,
+            },
+        )
+        
+        # Store audio bytes temporarily (will be retrieved on proceed)
+        await self._adapter.state_store.set_pending_audio_bytes(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+            audio_bytes=audio_bytes,
+        )
+        
+        # Send confirmation message with inline buttons
+        from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
+        
+        markup = DeliveryMarkup(
+            rows=[
+                [
+                    DeliveryMarkupButton(
+                        label="✅ ادامه",
+                        action=f"confirm_proceed:{confirmation_id}",
+                    ),
+                    DeliveryMarkupButton(
+                        label="❌ لغو",
+                        action=f"confirm_cancel:{confirmation_id}",
+                    ),
+                ],
+            ]
+        )
+        
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=confirmation_text,
+            markup=markup,
+        )
+        
+        # Set timeout for auto-cancel (configurable, default 5 minutes)
+        timeout_sec = getattr(self._settings, 'bale_confirmation_timeout_sec', 300)
+        await self._adapter.state_store.set_confirmation_timeout(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+            timeout_sec=timeout_sec,
+        )
+        
+        # Return confirmation_id as a pending transcription ID
+        return f"pending:{confirmation_id}"
+    
+    async def handle_confirmation_proceed(
+        self,
+        *,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> str:
+        """Handle user proceeding with transcription after cost confirmation."""
+        # Retrieve pending confirmation data
+        confirmation_data = await self._adapter.state_store.get_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        
+        if not confirmation_data:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="❌ درخواست منقضی شده است. لطفاً فایل صوتی را دوباره ارسال کنید.",
+                markup=None,
+            )
+            raise RuntimeError("Confirmation expired or not found")
+        
+        # Retrieve audio bytes
+        audio_bytes = await self._adapter.state_store.get_pending_audio_bytes(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        
+        if not audio_bytes:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="❌ خطا در بازیابی فایل صوتی. لطفاً دوباره ارسال کنید.",
+                markup=None,
+            )
+            raise RuntimeError("Audio bytes not found")
+        
+        # Clean up confirmation state
+        await self._adapter.state_store.delete_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        await self._adapter.state_store.delete_pending_audio_bytes(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        
+        # Proceed with transcription
+        filename = confirmation_data.get("filename", "audio.ogg")
+        
         pending_id = await self._adapter.state_store.get_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
         )
+        
         transcription_id = await self._ingest_service.create_transcription_from_audio_bytes(
             chat_id=chat_id,
             filename=filename,
             audio_bytes=audio_bytes,
         )
         assert transcription_id is not None
+        
         if _is_pending_transcription_id(pending_id):
             assert pending_id is not None
             await self._migrate_pending_delivery_state(
@@ -1042,12 +1344,45 @@ class BaleCommandService:
                 pending_transcription_id=pending_id,
                 transcription_id=transcription_id,
             )
+        
         await self._publish_current_status(
             chat_id=chat_id,
             transcription_id=transcription_id,
             force=True,
         )
+        
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text="✅ پردازش شروع شد...",
+            markup=None,
+        )
+        
         return transcription_id
+    
+    async def handle_confirmation_cancel(
+        self,
+        *,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None:
+        """Handle user canceling transcription after cost confirmation."""
+        # Clean up confirmation state
+        await self._adapter.state_store.delete_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        await self._adapter.state_store.delete_pending_audio_bytes(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text="❌ درخواست لغو شد.\n\nبرای شروع مجدد، یک فایل صوتی ارسال کنید.",
+            markup=None,
+        )
 
     async def _migrate_pending_delivery_state(
         self,
@@ -1274,6 +1609,67 @@ class BaleCommandService:
         size_mb = file_size_bytes / (1024 * 1024)
         adaptive = 45.0 + (size_mb * 8.0)
         return min(600.0, max(baseline, adaptive))
+    
+    async def handle_pre_checkout_query(self, pre_checkout_query) -> None:
+        """Handle pre-checkout query for Bale Wallet payments."""
+        from aiogram.types import PreCheckoutQuery
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from sootak.platform.db.session import get_async_session
+        from sootak.modules.billing.application.payment_service import PaymentService
+        
+        query_data = {
+            "id": pre_checkout_query.id,
+            "from_user": pre_checkout_query.from_user,
+            "currency": pre_checkout_query.currency,
+            "total_amount": pre_checkout_query.total_amount,
+            "invoice_payload": pre_checkout_query.invoice_payload,
+        }
+        
+        async for session in get_async_session():
+            payment_service = PaymentService(session)
+            try:
+                approved = await payment_service.handle_pre_checkout_query(query_data)
+                logger.info(f"Pre-checkout query handled: approved={approved}")
+            except Exception as exc:
+                logger.error(f"Error in pre-checkout handler: {exc}")
+                raise
+    
+    async def handle_successful_payment(self, chat_id: str, payment) -> None:
+        """Handle successful payment from Bale Wallet."""
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from sootak.platform.db.session import get_async_session
+        from sootak.modules.billing.application.payment_service import PaymentService
+        
+        payment_data = {
+            "invoice_payload": payment.invoice_payload,
+            "telegram_payment_charge_id": payment.telegram_payment_charge_id,
+            "provider_payment_charge_id": payment.provider_payment_charge_id,
+            "total_amount": payment.total_amount,
+            "currency": payment.currency,
+        }
+        
+        async for session in get_async_session():
+            payment_service = PaymentService(session)
+            try:
+                result = await payment_service.handle_successful_payment(payment_data)
+                logger.info(f"Payment completed: {result}")
+                
+                # Send confirmation message
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text=f"✅ پرداخت با موفقیت انجام شد!\n"
+                         f"اعتبار شما شارژ شد.\n"
+                         f"شناسه تراکنش: {result['transaction_id']}",
+                    markup=None,
+                )
+            except Exception as exc:
+                logger.error(f"Error in payment handler: {exc}")
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="❌ خطا در ثبت پرداخت. لطفا با پشتیبانی تماس بگیرید.",
+                    markup=None,
+                )
+                raise
 
 class BaleMediaIngestWorkerService:
     def __init__(
