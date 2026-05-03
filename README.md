@@ -149,26 +149,13 @@ uv run python -m sootak.modules.clients.bale.ingress
 
 ### Bale Mini App Integration
 
-The project includes a React-based mini app for Bale messenger. For detailed requirements and setup instructions, see [docs/bale-miniapp-requirements.md](docs/bale-miniapp-requirements.md).
+The project includes a React-based mini app for Bale messenger.
 
-**Quick Setup:**
-1. Configure your bot via [@botfather](https://t.me/botfather)
-2. Set `BALE_MINIAPP_URL` environment variable
-3. Ensure CSP headers allow Bale domains (automatically configured)
-4. Test locally with `docker-compose up`
+**Deploy on VPS**: See [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md) - Complete guide for production deployment
 
-**Test in Bale with one command:**
-```bash
-./scripts/test_in_bale.sh
-```
+**Local Development**: See [QUICK_START.md](QUICK_START.md) - Local testing and development
 
-This script will:
-- Start Docker Compose services
-- Verify backend and miniapp are running
-- Start ngrok tunnel
-- Display the URL to configure in @botfather
-
-**Manual testing**: See [Testing Miniapp in Bale](docs/testing-miniapp-in-bale.md) for complete guide.
+**Requirements**: See [docs/bale-miniapp-requirements.md](docs/bale-miniapp-requirements.md) - Bale integration checklist
 
 ### ASR Limiting Docs
 
