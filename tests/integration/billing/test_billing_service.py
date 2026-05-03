@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.infrastructure.models import (
-    CreditBalanceModel,
     CreditLedgerModel,
     PlanModel,
     SubscriptionModel,
@@ -20,15 +19,11 @@ from sootak.modules.billing.infrastructure.models import (
 from sootak.modules.transcription.infrastructure.models import UserModel
 
 from ...factories.billing_factories import (
-    create_test_plan,
-    create_test_subscription,
-    create_test_transaction,
-    create_test_credit_balance,
-    create_test_credit_ledger,
-    create_basic_plan,
-    create_pro_plan,
     create_active_subscription,
+    create_basic_plan,
     create_completed_transaction,
+    create_pro_plan,
+    create_test_transaction,
 )
 
 

@@ -4,13 +4,13 @@ import logging
 from typing import Any
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
     BaleMediaIngestWorkerService,
     BaleOrchestrateWorkerService,
 )
+from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
 from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,

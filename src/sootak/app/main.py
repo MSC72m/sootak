@@ -5,4 +5,5 @@ This module exports the FastAPI application instance for use in tests and deploy
 
 from sootak.app.api.main import app
 
+
 __all__ = ["app"]

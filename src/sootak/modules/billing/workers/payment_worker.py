@@ -10,6 +10,7 @@ from sootak.common.config import get_settings
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.platform.db.session import get_async_session
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,26 +31,26 @@ async def process_payment_completion(
         dict with processing result
     """
     settings = get_settings()
-    
+
     # Check if billing is enabled
     if not settings.billing_enabled:
         logger.info(f"Billing disabled, skipping payment: {payment_data.get('transaction_id')}")
         return {"status": "skipped", "reason": "billing_disabled"}
-    
+
     # Validate payment data
     required_fields = ["transaction_id", "gateway_response", "payment_method"]
     for field in required_fields:
         if field not in payment_data:
             logger.error(f"Missing required field in payment data: {field}")
             return {"status": "error", "reason": f"missing_field_{field}"}
-    
+
     transaction_id = payment_data["transaction_id"]
-    
+
     logger.info(f"Processing payment completion: transaction_id={transaction_id}")
-    
+
     # Create payment service
     payment_service = PaymentService(session)
-    
+
     try:
         # Get transaction
         transaction = await payment_service._transaction_repo.get_transaction(transaction_id)
@@ -60,26 +61,26 @@ async def process_payment_completion(
                 "transaction_id": transaction_id,
                 "reason": "transaction_not_found",
             }
-        
+
         # Complete transaction (adds credits and creates subscription)
         await payment_service._complete_transaction(
             transaction=transaction,
             gateway_response=payment_data["gateway_response"],
         )
-        
+
         logger.info(
             f"Payment processed successfully: transaction_id={transaction_id}, "
             f"user_id={transaction.user_id}, credits={transaction.credits_added.value}"
         )
-        
+
         return {
             "status": "success",
             "transaction_id": transaction_id,
             "user_id": transaction.user_id,
             "credits_added": transaction.credits_added.value,
         }
-    
-    except Exception as exc:
+
+    except Exception:
         # Unexpected error - will be retried
         logger.exception(
             f"Unexpected error processing payment: transaction_id={transaction_id}"

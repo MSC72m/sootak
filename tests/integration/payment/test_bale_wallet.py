@@ -4,8 +4,6 @@ Tests Bale Wallet invoice creation, pre-checkout queries, and payment completion
 Uses real database and mocks Bale bot API calls.
 """
 
-from datetime import datetime, UTC
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,7 +14,6 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.enums import (
     PaymentMethod,
     TransactionStatus,
-    TransactionType,
 )
 from sootak.modules.billing.infrastructure.models import (
     PlanModel,
@@ -24,7 +21,6 @@ from sootak.modules.billing.infrastructure.models import (
 )
 from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
 from sootak.modules.billing.infrastructure.repositories import (
-    PlanRepository,
     TransactionRepository,
 )
 from sootak.transcription.infrastructure.models import UserModel
@@ -32,7 +28,6 @@ from sootak.transcription.infrastructure.models import UserModel
 from ...factories.billing_factories import (
     create_basic_plan,
     create_pro_plan,
-    create_test_plan,
 )
 
 

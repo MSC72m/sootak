@@ -1,7 +1,8 @@
 """Unit tests for EntitlementService."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.application.entitlement_service import EntitlementService
@@ -16,21 +17,21 @@ class TestEntitlementServiceTranscriptionCheck:
         """Test that transcription is allowed with sufficient credits."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
                 available_credits=100,
             ))
-            
+
             with patch.object(service, '_get_user_plan') as mock_get_plan:
                 mock_get_plan.return_value = AsyncMock(return_value=None)
-                
+
                 # Should not raise exception
                 result = await service.check_transcription_entitlement(
                     user_id="user_123",
                     estimated_duration_sec=300,  # 5 minutes
                 )
-                
+
                 assert result['allowed'] is True
                 assert result['required_credits'] > 0
 
@@ -39,19 +40,19 @@ class TestEntitlementServiceTranscriptionCheck:
         """Test that transcription is blocked with insufficient credits."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
                 available_credits=10,
             ))
-            
+
             # Should raise exception with 402 status
             with pytest.raises(Exception) as exc_info:
                 await service.check_transcription_entitlement(
                     user_id="user_123",
                     estimated_duration_sec=300,
                 )
-            
+
             # Verify error message is in Persian
             assert "اعتبار کافی" in str(exc_info.value) or "insufficient" in str(exc_info.value).lower()
 
@@ -60,12 +61,12 @@ class TestEntitlementServiceTranscriptionCheck:
         """Test that transcription is blocked with zero credits."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
                 available_credits=0,
             ))
-            
+
             with pytest.raises(Exception):
                 await service.check_transcription_entitlement(
                     user_id="user_123",
@@ -81,7 +82,7 @@ class TestEntitlementServiceAIFeatureCheck:
         """Test that AI features are allowed for Pro plan users."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
                 tier=PlanTier.PRO,
@@ -89,18 +90,18 @@ class TestEntitlementServiceAIFeatureCheck:
             )
             mock_plan.has_ai_features.return_value = True
             mock_get_plan.return_value = mock_plan
-            
+
             with patch.object(service, '_billing_repo') as mock_billing:
                 mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
                     available_credits=100,
                 ))
-                
+
                 # Should not raise exception
                 result = await service.check_ai_feature_entitlement(
                     user_id="user_123",
                     feature_type=AIFeatureType.SUMMARY,
                 )
-                
+
                 assert result['allowed'] is True
 
     @pytest.mark.asyncio
@@ -108,7 +109,7 @@ class TestEntitlementServiceAIFeatureCheck:
         """Test that AI features are blocked for Basic plan users."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
                 tier=PlanTier.BASIC,
@@ -116,14 +117,14 @@ class TestEntitlementServiceAIFeatureCheck:
             )
             mock_plan.has_ai_features.return_value = False
             mock_get_plan.return_value = mock_plan
-            
+
             # Should raise exception
             with pytest.raises(Exception) as exc_info:
                 await service.check_ai_feature_entitlement(
                     user_id="user_123",
                     feature_type=AIFeatureType.SUMMARY,
                 )
-            
+
             # Verify error suggests upgrade
             error_msg = str(exc_info.value).lower()
             assert "upgrade" in error_msg or "ارتقا" in str(exc_info.value)
@@ -133,7 +134,7 @@ class TestEntitlementServiceAIFeatureCheck:
         """Test that all AI features are allowed for Enterprise plan."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
                 tier=PlanTier.ENTERPRISE,
@@ -141,12 +142,12 @@ class TestEntitlementServiceAIFeatureCheck:
             )
             mock_plan.has_ai_features.return_value = True
             mock_get_plan.return_value = mock_plan
-            
+
             with patch.object(service, '_billing_repo') as mock_billing:
                 mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
                     available_credits=100,
                 ))
-                
+
                 # All features should be allowed
                 for feature in [AIFeatureType.SUMMARY, AIFeatureType.TRANSLATION, AIFeatureType.TASKS]:
                     result = await service.check_ai_feature_entitlement(
@@ -164,18 +165,18 @@ class TestEntitlementServiceRateLimits:
         """Test that operations within rate limit are allowed."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock()
             mock_plan.get_requests_per_hour.return_value = 20
             mock_get_plan.return_value = mock_plan
-            
+
             # Should not raise exception
             result = await service.check_rate_limits(
                 user_id="user_123",
                 operation="transcription",
             )
-            
+
             assert result['allowed'] is True
             assert result['requests_per_hour'] == 20
 
@@ -184,16 +185,16 @@ class TestEntitlementServiceRateLimits:
         """Test rate limits for users without a plan."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
-            
+
             # Should use default limits
             result = await service.check_rate_limits(
                 user_id="user_123",
                 operation="transcription",
             )
-            
+
             assert result['allowed'] is True
             assert result['requests_per_hour'] == 10  # Default limit
 
@@ -202,15 +203,15 @@ class TestEntitlementServiceRateLimits:
         """Test that rate limit check returns the operation type."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
-            
+
             result = await service.check_rate_limits(
                 user_id="user_123",
                 operation="ai_feature",
             )
-            
+
             assert result['operation'] == "ai_feature"
 
 
@@ -222,18 +223,18 @@ class TestEntitlementServiceGracePeriod:
         """Test that active subscriptions are not in grace period."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_subscription_repo') as mock_sub_repo:
-            from datetime import datetime, timedelta, UTC
+            from datetime import UTC, datetime, timedelta
             mock_subscription = MagicMock(
                 status="active",
                 expires_at=datetime.now(UTC) + timedelta(days=10),
             )
             mock_subscription.is_in_grace_period.return_value = False
             mock_sub_repo.get_user_subscription = AsyncMock(return_value=mock_subscription)
-            
+
             is_grace = await service.is_in_grace_period("user_123")
-            
+
             assert is_grace is False
 
     @pytest.mark.asyncio
@@ -241,9 +242,9 @@ class TestEntitlementServiceGracePeriod:
         """Test that recently expired subscriptions are in grace period."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_subscription_repo') as mock_sub_repo:
-            from datetime import datetime, timedelta, UTC
+            from datetime import UTC, datetime, timedelta
             mock_subscription = MagicMock(
                 status="grace_period",
                 expires_at=datetime.now(UTC) - timedelta(days=1),
@@ -251,9 +252,9 @@ class TestEntitlementServiceGracePeriod:
             )
             mock_subscription.is_in_grace_period.return_value = True
             mock_sub_repo.get_user_subscription = AsyncMock(return_value=mock_subscription)
-            
+
             is_grace = await service.is_in_grace_period("user_123")
-            
+
             assert is_grace is True
 
     @pytest.mark.asyncio
@@ -261,9 +262,9 @@ class TestEntitlementServiceGracePeriod:
         """Test that subscriptions past grace period are not in grace."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_subscription_repo') as mock_sub_repo:
-            from datetime import datetime, timedelta, UTC
+            from datetime import UTC, datetime, timedelta
             mock_subscription = MagicMock(
                 status="expired",
                 expires_at=datetime.now(UTC) - timedelta(days=10),
@@ -271,9 +272,9 @@ class TestEntitlementServiceGracePeriod:
             )
             mock_subscription.is_in_grace_period.return_value = False
             mock_sub_repo.get_user_subscription = AsyncMock(return_value=mock_subscription)
-            
+
             is_grace = await service.is_in_grace_period("user_123")
-            
+
             assert is_grace is False
 
 
@@ -285,7 +286,7 @@ class TestEntitlementServiceGetUserPlan:
         """Test getting Basic plan details."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
                 id="plan_basic",
@@ -297,16 +298,16 @@ class TestEntitlementServiceGetUserPlan:
             )
             mock_plan.price.amount = 50000
             mock_get_plan.return_value = mock_plan
-            
+
             with patch.object(service, '_subscription_repo') as mock_sub_repo:
                 mock_subscription = MagicMock(
                     status=MagicMock(value="active"),
                     expires_at=None,
                 )
                 mock_sub_repo.get_user_subscription = AsyncMock(return_value=mock_subscription)
-                
+
                 plan = await service.get_user_plan("user_123")
-                
+
                 assert plan['tier'] == PlanTier.BASIC.value
                 assert plan['credits'] == 500
                 assert plan['features']["ai_summary"] is False
@@ -316,11 +317,11 @@ class TestEntitlementServiceGetUserPlan:
         """Test getting plan for user without subscription."""
         session = AsyncMock(spec=AsyncSession)
         service = EntitlementService(session)
-        
+
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
-            
+
             plan = await service.get_user_plan("user_123")
-            
+
             # Should return None for users without subscription
             assert plan is None

@@ -4,8 +4,8 @@ Tests JWT token generation, validation, revocation, and user management.
 Uses real database and real HMAC signatures (no mocks).
 """
 
+from datetime import UTC, datetime, timedelta
 import hashlib
-from datetime import datetime, timedelta, UTC
 
 import jwt
 import pytest

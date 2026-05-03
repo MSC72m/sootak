@@ -9,12 +9,15 @@ from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.config import ChunkConfig
-from sootak.modules.transcription.application.errors import RetryableWorkerError, TerminalWorkerError
 from sootak.modules.transcription.application.contracts import (
     AudioChunkingPort,
     QueuePublisherPort,
     WorkerStoragePort,
     WorkerTranscriptionRepository,
+)
+from sootak.modules.transcription.application.errors import (
+    RetryableWorkerError,
+    TerminalWorkerError,
 )
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.events import TranscriptionEvent
@@ -469,7 +472,7 @@ class TranscribeChunkWorkerService:
                 ),
             )
             entity = await self._repository.get_by_id(payload.transcription_id)
-            
+
             # Emit usage event if transcription just completed
             if entity is not None and entity.status == TranscriptionStatus.COMPLETED and self._publisher is not None:
                 await self._emit_usage_event_for_completed_transcription(
@@ -665,7 +668,7 @@ class TranscribeChunkWorkerService:
             older_than_seconds=self._settings.worker_chunk_orphan_recovery_age_sec,
             error_message=self._ORPHANED_CHUNK_ERROR,
         )
-    
+
     async def _emit_usage_event_for_completed_transcription(
         self,
         *,
@@ -677,17 +680,17 @@ class TranscribeChunkWorkerService:
         """Emit usage event when transcription completes."""
         if self._publisher is None:
             return
-        
+
         # Get transcription details to calculate duration
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
             return
-        
+
         # Calculate total duration from chunks
         # For now, we'll use a simple estimation based on chunk count
         # In a real implementation, you might want to sum up actual chunk durations
         estimated_duration_sec = chunk_total * 25.0  # Assuming average chunk is 25 seconds
-        
+
         # Publish usage event to billing queue
         await self._publisher.publish_usage_event(
             user_id=user_id,
@@ -695,7 +698,7 @@ class TranscribeChunkWorkerService:
             duration_sec=estimated_duration_sec,
             trace_id=trace_id,
         )
-        
+
         logger.info(
             f"Usage event emitted for completed transcription: "
             f"transcription_id={transcription_id}, user_id={user_id}, "

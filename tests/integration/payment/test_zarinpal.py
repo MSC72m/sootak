@@ -4,12 +4,8 @@ Tests Zarinpal payment initiation, callback verification, and payment verificati
 Uses real database and mocks HTTP calls to Zarinpal API.
 """
 
-import json
-from datetime import datetime, UTC
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
-import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +14,6 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.enums import (
     PaymentMethod,
     TransactionStatus,
-    TransactionType,
 )
 from sootak.modules.billing.infrastructure.models import (
     PlanModel,
@@ -26,7 +21,6 @@ from sootak.modules.billing.infrastructure.models import (
 )
 from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapter
 from sootak.modules.billing.infrastructure.repositories import (
-    PlanRepository,
     TransactionRepository,
 )
 from sootak.transcription.infrastructure.models import UserModel
@@ -34,7 +28,6 @@ from sootak.transcription.infrastructure.models import UserModel
 from ...factories.billing_factories import (
     create_basic_plan,
     create_pro_plan,
-    create_test_plan,
 )
 
 

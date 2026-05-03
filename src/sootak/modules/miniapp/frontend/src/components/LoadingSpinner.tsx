@@ -52,7 +52,7 @@ if (typeof document !== 'undefined') {
   `;
   try {
     styleSheet.insertRule(keyframes, styleSheet.cssRules.length);
-  } catch (e) {
+  } catch {
     // Ignore if already exists
   }
 }

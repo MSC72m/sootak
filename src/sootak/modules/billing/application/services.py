@@ -1,7 +1,7 @@
 """Billing application service."""
 
-import logging
 from datetime import datetime, timedelta
+import logging
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,20 +15,20 @@ from sootak.modules.billing.domain.events import (
     CreditDeducted,
     LowBalanceDetected,
 )
-from sootak.modules.billing.domain.value_objects import CreditAmount
 from sootak.modules.billing.infrastructure.repositories import BillingRepository
+
 
 logger = logging.getLogger(__name__)
 
 
 class BillingService:
     """Service for billing operations."""
-    
+
     def __init__(self, session: AsyncSession):
         self._session = session
         self._repository = BillingRepository(session)
         self._settings = get_settings()
-    
+
     async def get_credit_balance(self, user_id: str) -> dict[str, Any]:
         """
         Get user's credit balance with minute equivalency.
@@ -37,12 +37,12 @@ class BillingService:
             dict with credits, minutes, and balance details
         """
         balance = await self._repository.get_or_create_credit_balance(user_id)
-        
+
         # Calculate minute equivalency
         cost_per_minute = self._settings.billing_transcription_cost_per_minute
         available_credits = balance.available_credits
         equivalent_minutes = available_credits / cost_per_minute if cost_per_minute > 0 else 0
-        
+
         return {
             "user_id": user_id,
             "total_credits": balance.total_credits,
@@ -52,7 +52,7 @@ class BillingService:
             "last_deduction_at": balance.last_deduction_at,
             "last_addition_at": balance.last_addition_at,
         }
-    
+
     async def add_credits(
         self,
         user_id: str,
@@ -81,10 +81,10 @@ class BillingService:
         if expiration_days is not None:
             from datetime import UTC
             expiration = datetime.now(UTC) + timedelta(days=expiration_days)
-        
+
         # Generate idempotency key
         idempotency_key = f"credit_add:{user_id}:{source.value}:{transaction_id or new_id('add')}"
-        
+
         # Add credits
         balance = await self._repository.add_credits(
             user_id=user_id,
@@ -93,7 +93,7 @@ class BillingService:
             transaction_id=transaction_id,
             expiration=expiration,
         )
-        
+
         # Emit domain event
         event = CreditAdded(
             event_id=new_id("evt"),
@@ -108,10 +108,10 @@ class BillingService:
             f"Credits added: user_id={user_id}, amount={amount}, source={source.value}, "
             f"balance={balance.total_credits}"
         )
-        
+
         await self._session.commit()
         return balance
-    
+
     async def deduct_credits(
         self,
         user_id: str,
@@ -146,7 +146,7 @@ class BillingService:
             idempotency_key=idempotency_key,
             metadata=metadata,
         )
-        
+
         # Emit domain event
         event = CreditDeducted(
             event_id=new_id("evt"),
@@ -160,13 +160,13 @@ class BillingService:
             f"Credits deducted: user_id={user_id}, amount={amount}, reason={reason.value}, "
             f"balance={balance.total_credits}"
         )
-        
+
         # Check for low balance
         await self._check_low_balance_internal(user_id, balance)
-        
+
         await self._session.commit()
         return balance
-    
+
     async def get_transaction_history(
         self,
         user_id: str,
@@ -177,7 +177,7 @@ class BillingService:
         entries = await self._repository.get_credit_ledger(
             user_id=user_id, limit=limit, offset=offset
         )
-        
+
         return [
             {
                 "id": entry.id,
@@ -191,7 +191,7 @@ class BillingService:
             }
             for entry in entries
         ]
-    
+
     async def get_usage_history(
         self,
         user_id: str,
@@ -201,23 +201,23 @@ class BillingService:
         """Get user's usage history (placeholder - will be implemented with usage events)."""
         # This will be implemented when we create the usage event worker
         return []
-    
+
     async def process_usage_event(self, event: dict[str, Any]) -> None:
         """Process a usage event and deduct credits."""
         user_id = event["user_id"]
         event_type = event["event_type"]
         credits_to_deduct = event["credits_deducted"]
         reference_id = event.get("transcription_id") or event.get("feature_id")
-        
+
         # Determine reason
         if event_type == "transcription":
             reason = DeductionReason.TRANSCRIPTION
         else:
             reason = DeductionReason.AI_FEATURE
-        
+
         # Generate idempotency key
         idempotency_key = f"usage:{event['id']}"
-        
+
         # Deduct credits
         try:
             await self.deduct_credits(
@@ -231,7 +231,7 @@ class BillingService:
         except ValueError as exc:
             logger.error(f"Failed to deduct credits for usage event: {exc}")
             raise
-    
+
     async def check_low_balance(self, user_id: str) -> dict[str, Any] | None:
         """
         Check if user has low balance and return warning details.
@@ -242,14 +242,14 @@ class BillingService:
         balance = await self._repository.get_credit_balance(user_id)
         if balance is None:
             return None
-        
+
         threshold = self._settings.billing_low_balance_threshold
         available = balance.available_credits
-        
+
         if available <= threshold:
             cost_per_minute = self._settings.billing_transcription_cost_per_minute
             minutes_remaining = available / cost_per_minute if cost_per_minute > 0 else 0
-            
+
             return {
                 "user_id": user_id,
                 "current_balance": available,
@@ -257,20 +257,20 @@ class BillingService:
                 "minutes_remaining": round(minutes_remaining, 2),
                 "is_low": True,
             }
-        
+
         return None
-    
+
     async def _check_low_balance_internal(
         self, user_id: str, balance: CreditBalance
     ) -> None:
         """Internal method to check and emit low balance event."""
         threshold = self._settings.billing_low_balance_threshold
         available = balance.available_credits
-        
+
         if available <= threshold:
             cost_per_minute = self._settings.billing_transcription_cost_per_minute
             minutes_remaining = available / cost_per_minute if cost_per_minute > 0 else 0
-            
+
             event = LowBalanceDetected(
                 event_id=new_id("evt"),
                 user_id=user_id,
@@ -283,7 +283,7 @@ class BillingService:
                 f"threshold={threshold}"
             )
             # TODO: Publish event to notification queue
-    
+
     async def grant_welcome_credits(self, user_id: str) -> CreditBalance | None:
         """
         Grant welcome credits to new user.
@@ -294,7 +294,7 @@ class BillingService:
         # Check if already granted (this should be checked at a higher level)
         welcome_amount = self._settings.billing_welcome_credits
         expiration_days = self._settings.billing_welcome_credits_expire_days
-        
+
         balance = await self.add_credits(
             user_id=user_id,
             amount=welcome_amount,
@@ -303,16 +303,16 @@ class BillingService:
             expiration_days=expiration_days,
             metadata={"welcome_grant": True},
         )
-        
+
         logger.info(f"Welcome credits granted: user_id={user_id}, amount={welcome_amount}")
         return balance
-    
+
     async def calculate_transcription_cost(self, duration_seconds: float) -> int:
         """Calculate cost for transcription based on duration."""
         cost_per_minute = self._settings.billing_transcription_cost_per_minute
         duration_minutes = duration_seconds / 60.0
         return max(1, int(duration_minutes * cost_per_minute))
-    
+
     async def calculate_ai_feature_cost(self, feature_type: str) -> int:
         """Calculate cost for AI feature."""
         costs = {

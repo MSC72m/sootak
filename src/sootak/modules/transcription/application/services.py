@@ -13,8 +13,8 @@ from sootak.app.api.schemas import (
     ResultResponse,
     TranscriptionProgress,
 )
-from sootak.common.contracts import utcnow
 from sootak.common.config import get_settings
+from sootak.common.contracts import utcnow
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import (
@@ -28,6 +28,7 @@ from sootak.modules.transcription.domain.enums import (
     UploadStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEvent
+
 
 logger = logging.getLogger(__name__)
 

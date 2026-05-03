@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 class CreditBalanceResponse(BaseModel):
     """Credit balance response."""
-    
+
     user_id: str
     total_credits: int
     reserved_credits: int
@@ -26,7 +26,7 @@ class CreditBalanceResponse(BaseModel):
 
 class UsageHistoryEntry(BaseModel):
     """Usage history entry."""
-    
+
     id: str
     event_type: str  # "transcription" or "ai_feature"
     transcription_id: str | None
@@ -40,7 +40,7 @@ class UsageHistoryEntry(BaseModel):
 
 class UsageHistoryResponse(BaseModel):
     """Usage history response."""
-    
+
     usage: list[UsageHistoryEntry]
     total: int
     limit: int
@@ -52,7 +52,7 @@ class UsageHistoryResponse(BaseModel):
 
 class PlanFeatures(BaseModel):
     """Plan features."""
-    
+
     ai_features_enabled: bool
     requests_per_hour: int
     concurrent_jobs: int
@@ -61,7 +61,7 @@ class PlanFeatures(BaseModel):
 
 class PlanResponse(BaseModel):
     """Plan response."""
-    
+
     id: str
     name: str
     name_fa: str
@@ -76,7 +76,7 @@ class PlanResponse(BaseModel):
 
 class PlansListResponse(BaseModel):
     """Plans list response."""
-    
+
     plans: list[PlanResponse]
 
 
@@ -85,7 +85,7 @@ class PlansListResponse(BaseModel):
 
 class TransactionResponse(BaseModel):
     """Transaction response."""
-    
+
     id: str
     user_id: str
     type: str  # "subscription" or "top_up"
@@ -102,7 +102,7 @@ class TransactionResponse(BaseModel):
 
 class TransactionsListResponse(BaseModel):
     """Transactions list response."""
-    
+
     transactions: list[TransactionResponse]
     total: int
     limit: int
@@ -114,14 +114,14 @@ class TransactionsListResponse(BaseModel):
 
 class PaymentInitiationRequest(BaseModel):
     """Payment initiation request."""
-    
+
     plan_id: str = Field(..., description="Plan ID to purchase")
     payment_method: str = Field(..., description="'zarinpal' or 'bale_wallet'")
 
 
 class PaymentInitiationResponse(BaseModel):
     """Payment initiation response."""
-    
+
     transaction_id: str
     payment_url: str | None = None
     authority: str | None = None
@@ -132,7 +132,7 @@ class PaymentInitiationResponse(BaseModel):
 
 class EntitlementErrorDetail(BaseModel):
     """Entitlement error detail."""
-    
+
     required_credits: int | None = None
     available_credits: int | None = None
     minutes_required: float | None = None
@@ -144,7 +144,7 @@ class EntitlementErrorDetail(BaseModel):
 
 class EntitlementErrorResponse(BaseModel):
     """Entitlement error response."""
-    
+
     error: str = Field(..., description="Error code")
     message: str = Field(..., description="Error message in English")
     message_fa: str = Field(..., description="Error message in Persian")
@@ -156,7 +156,7 @@ class EntitlementErrorResponse(BaseModel):
 
 class SubscriptionResponse(BaseModel):
     """Subscription response."""
-    
+
     id: str
     user_id: str
     plan_id: str
@@ -172,7 +172,7 @@ class SubscriptionResponse(BaseModel):
 
 class ReceiptData(BaseModel):
     """Receipt data."""
-    
+
     transaction_id: str
     user_id: str
     transaction_date: datetime
@@ -184,7 +184,7 @@ class ReceiptData(BaseModel):
 
 class ReceiptResponse(BaseModel):
     """Receipt response."""
-    
+
     transaction_id: str
     receipt_url: str | None
     receipt_data: ReceiptData

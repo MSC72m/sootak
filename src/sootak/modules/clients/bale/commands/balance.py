@@ -12,6 +12,7 @@ from sootak.modules.billing.infrastructure.repositories import (
 )
 from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
 
+
 if TYPE_CHECKING:
     from sootak.modules.clients.bale.delivery import BaleDelivery
 
@@ -38,22 +39,22 @@ async def handle_balance_command(
     billing_service = BillingService(session)
     subscription_repo = SubscriptionRepository(session)
     plan_repo = PlanRepository(session)
-    
+
     # Get credit balance
     balance_info = await billing_service.get_credit_balance(user_id)
-    
+
     # Get subscription info
     subscription = await subscription_repo.get_user_subscription(user_id)
     plan_name = "رایگان"
     expiration_text = ""
-    
+
     if subscription:
         plan = await plan_repo.get_plan(subscription.plan_id)
         if plan:
             plan_name = _get_plan_name_persian(plan.tier.value)
             if subscription.expires_at:
                 expiration_text = f"\nتاریخ انقضا: {subscription.expires_at.strftime('%Y/%m/%d')}"
-    
+
     # Format message
     message = (
         f"💰 موجودی اعتبار شما\n\n"
@@ -62,7 +63,7 @@ async def handle_balance_command(
         f"📦 پلن فعلی: {plan_name}{expiration_text}\n\n"
         f"برای شارژ اعتبار یا مشاهده جزئیات بیشتر، از دکمه‌های زیر استفاده کنید."
     )
-    
+
     # Create inline buttons
     markup = DeliveryMarkup(
         rows=[
@@ -80,13 +81,13 @@ async def handle_balance_command(
             ],
         ]
     )
-    
+
     await delivery.send_message(
         chat_id=chat_id,
         text=message,
         markup=markup,
     )
-    
+
     logger.info(
         f"Balance command executed: user_id={user_id}, "
         f"credits={balance_info['available_credits']}, "

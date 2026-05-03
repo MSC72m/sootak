@@ -13,7 +13,7 @@ class AuthExchangeRequest(BaseModel):
     Attributes:
         init_data: Platform-specific initialization data string
     """
-    
+
     init_data: str = Field(
         ...,
         description="Platform-specific initialization data (e.g., Bale InitData)",
@@ -32,7 +32,7 @@ class AuthExchangeResponse(BaseModel):
         first_name: User's first name (optional)
         last_name: User's last name (optional)
     """
-    
+
     token: str = Field(..., description="JWT session token")
     user_id: str = Field(..., description="Internal user ID")
     bale_user_id: str = Field(..., description="Bale user ID")
@@ -47,7 +47,7 @@ class TokenValidationRequest(BaseModel):
     Attributes:
         token: JWT session token to validate
     """
-    
+
     token: str = Field(..., description="JWT session token", min_length=1)
 
 
@@ -59,7 +59,7 @@ class TokenValidationResponse(BaseModel):
         user_id: User ID if token is valid (optional)
         provider: Provider name if token is valid (optional)
     """
-    
+
     valid: bool = Field(..., description="Whether the token is valid")
     user_id: str | None = Field(None, description="User ID if valid")
     provider: str | None = Field(None, description="Provider name if valid")
@@ -71,7 +71,7 @@ class TokenRevokeRequest(BaseModel):
     Attributes:
         token: JWT session token to revoke
     """
-    
+
     token: str = Field(..., description="JWT session token", min_length=1)
 
 
@@ -82,6 +82,6 @@ class TokenRevokeResponse(BaseModel):
         success: Whether the revocation was successful
         message: Success or error message
     """
-    
+
     success: bool = Field(..., description="Whether revocation was successful")
     message: str = Field(..., description="Success or error message")

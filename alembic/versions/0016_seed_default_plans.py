@@ -9,7 +9,6 @@ from collections.abc import Sequence
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 
 revision: str = "0016_seed_default_plans"
@@ -36,7 +35,7 @@ def upgrade() -> None:
             )
         """)
     )
-    
+
     # Insert Pro plan (2000 credits, 150000 Toman, AI features enabled)
     op.execute(
         sa.text("""
@@ -54,7 +53,7 @@ def upgrade() -> None:
             )
         """)
     )
-    
+
     # Insert Enterprise plan (10000 credits, 600000 Toman, all features)
     op.execute(
         sa.text("""

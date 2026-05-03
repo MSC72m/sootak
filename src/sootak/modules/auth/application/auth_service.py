@@ -4,10 +4,10 @@ This module provides the core authentication service that coordinates
 authentication operations using provider-specific adapters.
 """
 
+from datetime import UTC, datetime, timedelta
 import hashlib
 import logging
 import secrets
-from datetime import datetime, timedelta, UTC
 from typing import Any
 
 import jwt
@@ -21,6 +21,7 @@ from sootak.modules.auth.domain.ports import (
 from sootak.modules.auth.infrastructure.repositories import AuthRepository
 from sootak.modules.transcription.infrastructure.models import UserModel
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,7 +31,7 @@ class AuthService:
     Coordinates authentication operations using provider-specific adapters,
     manages JWT token generation and validation, and integrates with user management.
     """
-    
+
     def __init__(
         self,
         adapter: AuthAdapterPort,
@@ -47,7 +48,7 @@ class AuthService:
         self._adapter = adapter
         self._jwt_secret = jwt_secret
         self._jwt_expiration_hours = jwt_expiration_hours
-    
+
     async def exchange_credentials_for_token(
         self, credentials: str, session: AsyncSession
     ) -> TokenExchangeResult:
@@ -70,7 +71,7 @@ class AuthService:
         # Validate credentials using adapter
         validation_request = CredentialValidationRequest(credentials=credentials)
         validation_result = await self._adapter.validate_credentials(validation_request)
-        
+
         if not validation_result.valid:
             logger.warning(
                 f"Credential validation failed: {validation_result.error_message}"
@@ -81,10 +82,10 @@ class AuthService:
                 user_data=None,
                 error_message=validation_result.error_message or "Invalid credentials",
             )
-        
+
         provider_user_id = validation_result.provider_user_id
         user_data = validation_result.user_data or {}
-        
+
         if not provider_user_id:
             logger.error("Validation succeeded but provider_user_id is None")
             return TokenExchangeResult(
@@ -93,48 +94,48 @@ class AuthService:
                 user_data=None,
                 error_message="Provider user ID not found",
             )
-        
+
         # Get or create user
         user_id = await self._get_or_create_user(
             provider_user_id, user_data, session
         )
-        
+
         # Generate JWT token
         provider_name = self._adapter.get_provider_name()
         token = self._generate_jwt(user_id, provider_user_id, provider_name)
-        
+
         # Store token hash
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         expires_at = datetime.now(UTC) + timedelta(hours=self._jwt_expiration_hours)
-        
+
         auth_repo = AuthRepository(session)
         await auth_repo.store_token(
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,
         )
-        
+
         await session.commit()
-        
+
         logger.info(
             f"Token exchange successful: user_id={user_id}, "
             f"provider={provider_name}"
         )
-        
+
         # Return token in user_data for compatibility
         result_user_data = {
             **user_data,
             "token": token,
             "user_id": user_id,
         }
-        
+
         return TokenExchangeResult(
             success=True,
             provider_user_id=provider_user_id,
             user_data=result_user_data,
             error_message=None,
         )
-    
+
     async def validate_token(
         self, token: str, session: AsyncSession
     ) -> dict[str, Any] | None:
@@ -160,24 +161,24 @@ class AuthService:
                 self._jwt_secret,
                 algorithms=["HS256"],
             )
-            
+
             # Check if token is revoked
             token_hash = hashlib.sha256(token.encode()).hexdigest()
             auth_repo = AuthRepository(session)
-            
+
             if not await auth_repo.token_exists(token_hash):
                 logger.warning("Token revoked or expired")
                 return None
-            
+
             return payload
-        
+
         except jwt.ExpiredSignatureError:
             logger.warning("Token expired")
             return None
         except jwt.InvalidTokenError as exc:
             logger.warning(f"Invalid token: {exc}")
             return None
-    
+
     async def revoke_token(self, token: str, session: AsyncSession) -> None:
         """Revoke a session token.
         
@@ -190,7 +191,7 @@ class AuthService:
         await auth_repo.revoke_token(token_hash)
         await session.commit()
         logger.info(f"Token revoked: hash={token_hash[:16]}...")
-    
+
     def _generate_jwt(
         self, user_id: str, provider_user_id: str, provider_name: str
     ) -> str:
@@ -205,7 +206,7 @@ class AuthService:
             JWT token string
         """
         expires_at = datetime.now(UTC) + timedelta(hours=self._jwt_expiration_hours)
-        
+
         payload = {
             "user_id": user_id,
             "provider_user_id": provider_user_id,
@@ -214,15 +215,15 @@ class AuthService:
             "iat": datetime.now(UTC),
             "jti": secrets.token_urlsafe(16),
         }
-        
+
         token = jwt.encode(
             payload,
             self._jwt_secret,
             algorithm="HS256",
         )
-        
+
         return token
-    
+
     async def _get_or_create_user(
         self, provider_user_id: str, user_data: dict[str, Any], session: AsyncSession
     ) -> str:
@@ -240,7 +241,7 @@ class AuthService:
         """
         provider_name = self._adapter.get_provider_name()
         user_id = f"{provider_name}:{provider_user_id}"
-        
+
         # Check if user exists
         user = await session.get(UserModel, user_id)
         if user is None:
@@ -252,7 +253,7 @@ class AuthService:
             )
             session.add(user)
             await session.flush()
-            
+
             logger.info(f"New user created: user_id={user_id}")
-        
+
         return user_id

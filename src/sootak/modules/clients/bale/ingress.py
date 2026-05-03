@@ -7,7 +7,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message, PreCheckoutQuery, SuccessfulPayment
+from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.bale.delivery import BaleDelivery
@@ -191,7 +191,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             transcription_id=transcription_id,
             update_key=f"cb:{callback.id}",
         )
-    
+
     @dp.callback_query(F.data.startswith("confirm_proceed:"))
     async def on_confirm_proceed(callback: CallbackQuery) -> None:
         """Handle user confirming to proceed with transcription."""
@@ -200,7 +200,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         await _safe_callback_answer(callback, "در حال شروع پردازش...")
         chat_id = str(callback.message.chat.id)
         confirmation_id = callback.data.split(":", 1)[1]
-        
+
         try:
             await command_service.handle_confirmation_proceed(
                 chat_id=chat_id,
@@ -209,7 +209,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         except Exception as exc:
             logger.error(f"Error handling confirmation proceed: {exc}")
             await _safe_callback_answer(callback, "خطا در شروع پردازش")
-    
+
     @dp.callback_query(F.data.startswith("confirm_cancel:"))
     async def on_confirm_cancel(callback: CallbackQuery) -> None:
         """Handle user canceling transcription confirmation."""
@@ -218,7 +218,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         await _safe_callback_answer(callback, "لغو شد")
         chat_id = str(callback.message.chat.id)
         confirmation_id = callback.data.split(":", 1)[1]
-        
+
         try:
             await command_service.handle_confirmation_cancel(
                 chat_id=chat_id,
@@ -294,7 +294,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         """Handle successful payment from Bale Wallet."""
         if message.successful_payment is None:
             return
-        
+
         chat_id = str(message.chat.id)
         try:
             await command_service.handle_successful_payment(

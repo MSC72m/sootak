@@ -6,8 +6,6 @@ payment failure handling, concurrent operations, and idempotency.
 Uses real database and mocked payment gateways (Zarinpal and Bale Wallet).
 """
 
-from datetime import datetime, UTC, timedelta
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,24 +16,19 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import (
     CreditSource,
-    PaymentMethod,
     SubscriptionStatus,
     TransactionStatus,
-    TransactionType,
 )
 from sootak.modules.billing.infrastructure.models import (
-    CreditBalanceModel,
     CreditLedgerModel,
     PlanModel,
-    SubscriptionModel,
     TransactionModel,
 )
 from sootak.modules.billing.infrastructure.payment_adapters import (
-    ZarinpalAdapter,
     BaleWalletAdapter,
+    ZarinpalAdapter,
 )
 from sootak.modules.billing.infrastructure.repositories import (
-    PlanRepository,
     SubscriptionRepository,
     TransactionRepository,
 )
@@ -557,7 +550,7 @@ class TestConcurrentPaymentOperations:
         # Note: We test sequential payments instead of truly concurrent ones
         # because the test fixture uses a single transaction-wrapped session.
         # In production, each payment would use its own connection.
-        
+
         transaction_repo = TransactionRepository(db_session)
 
         # First payment

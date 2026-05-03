@@ -1,10 +1,9 @@
 """Tests for real-time credit deduction display in Bale status formatter."""
 
-import pytest
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 
-from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
 from sootak.modules.clients.bale.formatter import BaleStatusFormatter
+from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
 
 
 class TestCreditDeductionDisplay:
@@ -22,10 +21,10 @@ class TestCreditDeductionDisplay:
             partial_preview=None,
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         assert "اعتبار مصرف شده" not in text
 
     def test_no_credits_shown_when_queued(self):
@@ -40,10 +39,10 @@ class TestCreditDeductionDisplay:
             partial_preview=None,
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         assert "اعتبار مصرف شده" not in text
 
     def test_credits_shown_during_processing(self):
@@ -58,10 +57,10 @@ class TestCreditDeductionDisplay:
             partial_preview="test text",
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         # Should show credits used
         assert "اعتبار مصرف شده" in text
         # Should show approximate minutes
@@ -79,10 +78,10 @@ class TestCreditDeductionDisplay:
             partial_preview="test text",
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         # Should show credits used
         assert "اعتبار مصرف شده" in text
         # Should show approximate minutes
@@ -91,7 +90,7 @@ class TestCreditDeductionDisplay:
     def test_credit_calculation_accuracy(self):
         """Test that credit calculation is reasonably accurate."""
         formatter = BaleStatusFormatter()
-        
+
         # Test with 5 chunks done (estimated 150 seconds = 2.5 minutes)
         # At 10 credits per minute, should be 25 credits
         credits, minutes = formatter._calculate_credits_used(
@@ -99,21 +98,21 @@ class TestCreditDeductionDisplay:
             chunk_total=10,
             stage=RequestStage.PROCESSING,
         )
-        
+
         assert credits == 25
         assert minutes == 2.5
 
     def test_credit_calculation_on_completion(self):
         """Test that completion uses total chunks for calculation."""
         formatter = BaleStatusFormatter()
-        
+
         # On completion, should use chunk_total
         credits, minutes = formatter._calculate_credits_used(
             chunk_done=10,
             chunk_total=10,
             stage=RequestStage.COMPLETED,
         )
-        
+
         # 10 chunks * 30 seconds = 300 seconds = 5 minutes
         # 5 minutes * 10 credits/minute = 50 credits
         assert credits == 50
@@ -131,10 +130,10 @@ class TestCreditDeductionDisplay:
             partial_preview="test text",
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         # Should match format: "اعتبار مصرف شده: X (~Y دقیقه)"
         assert "اعتبار مصرف شده:" in text
         assert "~" in text
@@ -143,41 +142,41 @@ class TestCreditDeductionDisplay:
     def test_no_credits_for_zero_chunks(self):
         """Test that no credits are shown when no chunks are processed."""
         formatter = BaleStatusFormatter()
-        
+
         credits, minutes = formatter._calculate_credits_used(
             chunk_done=0,
             chunk_total=10,
             stage=RequestStage.PROCESSING,
         )
-        
+
         assert credits == 0
         assert minutes == 0.0
 
     def test_credits_update_as_chunks_complete(self):
         """Test that credits increase as more chunks complete."""
         formatter = BaleStatusFormatter()
-        
+
         # 1 chunk done
         credits_1, _ = formatter._calculate_credits_used(
             chunk_done=1,
             chunk_total=10,
             stage=RequestStage.PROCESSING,
         )
-        
+
         # 5 chunks done
         credits_5, _ = formatter._calculate_credits_used(
             chunk_done=5,
             chunk_total=10,
             stage=RequestStage.PROCESSING,
         )
-        
+
         # 10 chunks done
         credits_10, _ = formatter._calculate_credits_used(
             chunk_done=10,
             chunk_total=10,
             stage=RequestStage.PROCESSING,
         )
-        
+
         # Credits should increase
         assert credits_1 < credits_5 < credits_10
 
@@ -193,10 +192,10 @@ class TestCreditDeductionDisplay:
             partial_preview="test text",
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         # Should show credits used
         assert "اعتبار مصرف شده" in text
 
@@ -212,10 +211,10 @@ class TestCreditDeductionDisplay:
             partial_preview=None,
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         # Should show credits for completed chunks
         assert "اعتبار مصرف شده" in text
 
@@ -231,9 +230,9 @@ class TestCreditDeductionDisplay:
             partial_preview=None,
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
-        
+
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
-        
+
         # Should show credits for completed chunks
         assert "اعتبار مصرف شده" in text

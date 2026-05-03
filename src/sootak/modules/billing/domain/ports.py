@@ -13,7 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 @dataclass(frozen=True)
 class PaymentInitiationRequest:
     """Request data for initiating a payment."""
-    
+
     amount: int  # Amount in smallest currency unit (Toman for Iran)
     description: str
     callback_url: str
@@ -24,7 +24,7 @@ class PaymentInitiationRequest:
 @dataclass(frozen=True)
 class PaymentInitiationResult:
     """Result of payment initiation."""
-    
+
     success: bool
     transaction_id: str
     gateway_payment_id: str | None  # Gateway's transaction/authority ID
@@ -35,7 +35,7 @@ class PaymentInitiationResult:
 @dataclass(frozen=True)
 class PaymentVerificationRequest:
     """Request data for verifying a payment."""
-    
+
     gateway_payment_id: str  # Gateway's transaction/authority ID
     amount: int  # Amount to verify (must match original)
     transaction_id: str
@@ -44,7 +44,7 @@ class PaymentVerificationRequest:
 @dataclass(frozen=True)
 class PaymentVerificationResult:
     """Result of payment verification."""
-    
+
     verified: bool
     ref_id: str | None  # Gateway's final reference/receipt ID
     error_code: str | None = None
@@ -54,7 +54,7 @@ class PaymentVerificationResult:
 @dataclass(frozen=True)
 class PaymentCallbackRequest:
     """Request data for handling payment callbacks."""
-    
+
     callback_data: dict[str, Any]  # Raw callback data from gateway
     transaction_id: str
 
@@ -62,7 +62,7 @@ class PaymentCallbackRequest:
 @dataclass(frozen=True)
 class PaymentCallbackResult:
     """Result of callback handling."""
-    
+
     success: bool
     should_complete_transaction: bool  # Whether transaction should be marked complete
     error_message: str | None = None
@@ -81,7 +81,7 @@ class PaymentGatewayPort(Protocol):
     don't need to explicitly inherit from this class - they just need to
     implement the required methods with matching signatures.
     """
-    
+
     async def initiate_payment(
         self, request: PaymentInitiationRequest
     ) -> PaymentInitiationResult:
@@ -95,7 +95,7 @@ class PaymentGatewayPort(Protocol):
             PaymentInitiationResult with gateway transaction ID and payment URL
         """
         ...
-    
+
     async def verify_payment(
         self, request: PaymentVerificationRequest
     ) -> PaymentVerificationResult:
@@ -109,7 +109,7 @@ class PaymentGatewayPort(Protocol):
             PaymentVerificationResult with verification status
         """
         ...
-    
+
     async def handle_callback(
         self, request: PaymentCallbackRequest
     ) -> PaymentCallbackResult:
@@ -123,11 +123,11 @@ class PaymentGatewayPort(Protocol):
             PaymentCallbackResult with handling status
         """
         ...
-    
+
     def get_gateway_name(self) -> str:
         """Get the name of this payment gateway."""
         ...
-    
+
     def supports_pre_checkout(self) -> bool:
         """Check if this gateway supports pre-checkout queries."""
         ...

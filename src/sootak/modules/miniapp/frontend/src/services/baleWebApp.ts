@@ -92,7 +92,7 @@ interface BaleWebApp {
   closeScanQrPopup: () => void;
   readTextFromClipboard: (callback?: (text: string) => void) => void;
   requestWriteAccess: (callback?: (granted: boolean) => void) => void;
-  requestContact: (callback?: (granted: boolean, contact?: any) => void) => void;
+  requestContact: (callback?: (granted: boolean, contact?: { phone_number?: string; first_name?: string; last_name?: string }) => void) => void;
   setHeaderColor: (color: string) => void;
   setBackgroundColor: (color: string) => void;
 }

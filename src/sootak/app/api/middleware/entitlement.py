@@ -1,8 +1,9 @@
 """Entitlement middleware for checking user permissions."""
 
-import logging
+from collections.abc import Callable
 from functools import wraps
-from typing import Any, Callable
+import logging
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from sootak.modules.billing.application.entitlement_service import (
     RateLimitExceededError,
 )
 from sootak.modules.billing.domain.enums import AIFeatureType
+
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ def require_transcription_entitlement(estimated_duration_sec: float | None = Non
             # Extract user_id and session from kwargs
             user_id = kwargs.get("user_id")
             session: AsyncSession | None = kwargs.get("session")
-            
+
             if not user_id or not session:
                 # If not in kwargs, try to get from dependency injection
                 # This is a simplified version - in production, use proper DI
@@ -40,9 +42,9 @@ def require_transcription_entitlement(estimated_duration_sec: float | None = Non
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Missing required dependencies",
                 )
-            
+
             entitlement_service = EntitlementService(session)
-            
+
             try:
                 # Get duration from request body if not provided
                 duration = estimated_duration_sec
@@ -54,16 +56,16 @@ def require_transcription_entitlement(estimated_duration_sec: float | None = Non
                     else:
                         # Default to 60 seconds if not provided
                         duration = 60.0
-                
+
                 # Check entitlement
                 await entitlement_service.check_transcription_entitlement(
                     user_id=user_id,
                     estimated_duration_sec=duration,
                 )
-                
+
                 # If check passes, execute the endpoint
                 return await func(*args, **kwargs)
-            
+
             except InsufficientCreditsError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -100,7 +102,7 @@ def require_transcription_entitlement(estimated_duration_sec: float | None = Non
                         "details": exc.details,
                     },
                 )
-        
+
         return wrapper
     return decorator
 
@@ -118,25 +120,25 @@ def require_ai_feature_entitlement(feature_type: AIFeatureType):
             # Extract user_id and session from kwargs
             user_id = kwargs.get("user_id")
             session: AsyncSession | None = kwargs.get("session")
-            
+
             if not user_id or not session:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Missing required dependencies",
                 )
-            
+
             entitlement_service = EntitlementService(session)
-            
+
             try:
                 # Check entitlement
                 await entitlement_service.check_ai_feature_entitlement(
                     user_id=user_id,
                     feature_type=feature_type,
                 )
-                
+
                 # If check passes, execute the endpoint
                 return await func(*args, **kwargs)
-            
+
             except InsufficientCreditsError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -173,7 +175,7 @@ def require_ai_feature_entitlement(feature_type: AIFeatureType):
                         "details": exc.details,
                     },
                 )
-        
+
         return wrapper
     return decorator
 
@@ -198,7 +200,7 @@ async def check_entitlement_for_transcription(
         HTTPException: If entitlement check fails
     """
     entitlement_service = EntitlementService(session)
-    
+
     try:
         return await entitlement_service.check_transcription_entitlement(
             user_id=user_id,
@@ -244,7 +246,7 @@ async def check_entitlement_for_ai_feature(
         HTTPException: If entitlement check fails
     """
     entitlement_service = EntitlementService(session)
-    
+
     try:
         return await entitlement_service.check_ai_feature_entitlement(
             user_id=user_id,

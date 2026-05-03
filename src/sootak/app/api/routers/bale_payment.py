@@ -3,13 +3,14 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.api.dependencies import get_db_session
 from sootak.common.config import get_settings
 from sootak.modules.billing.application.payment_service import PaymentService
+
 
 logger = logging.getLogger(__name__)
 
@@ -39,25 +40,25 @@ async def zarinpal_callback(
     """
     settings = get_settings()
     payment_service = PaymentService(session)
-    
+
     logger.info(
         f"Zarinpal callback received: Authority={Authority}, Status={Status}"
     )
-    
+
     try:
         # Verify payment
         result = await payment_service.verify_zarinpal_callback(
             authority=Authority,
             status=Status,
         )
-        
+
         transaction_id = result["transaction_id"]
         payment_status = result["status"]
         verified = result.get("verified", False)
-        
+
         # Build redirect URL to mini app
         miniapp_url = settings.bale_miniapp_url
-        
+
         if verified and payment_status == "completed":
             # Success
             redirect_url = (
@@ -69,7 +70,7 @@ async def zarinpal_callback(
                 f"Payment successful: transaction_id={transaction_id}, "
                 f"ref_id={result.get('ref_id')}"
             )
-        
+
         elif payment_status == "already_completed":
             # Already processed
             redirect_url = (
@@ -77,7 +78,7 @@ async def zarinpal_callback(
                 f"&transaction_id={transaction_id}"
             )
             logger.info(f"Payment already completed: transaction_id={transaction_id}")
-        
+
         else:
             # Failed or cancelled
             error_message = result.get("error", "Payment failed")
@@ -90,14 +91,14 @@ async def zarinpal_callback(
                 f"Payment failed: transaction_id={transaction_id}, "
                 f"error={error_message}"
             )
-        
+
         return RedirectResponse(url=redirect_url, status_code=303)
-    
+
     except Exception as exc:
         logger.error(f"Error processing Zarinpal callback: {exc}", exc_info=True)
-        
+
         # Redirect to mini app with error
         miniapp_url = settings.bale_miniapp_url
         redirect_url = f"{miniapp_url}?payment=error&message=Processing error"
-        
+
         return RedirectResponse(url=redirect_url, status_code=303)

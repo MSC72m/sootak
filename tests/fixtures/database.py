@@ -19,9 +19,9 @@ async def clean_database(db_session: AsyncSession):
     """
     # Clean before test
     await _clean_all_tables(db_session)
-    
+
     yield
-    
+
     # Clean after test (transaction rollback handles this)
     pass
 
@@ -41,7 +41,7 @@ async def _clean_all_tables(session: AsyncSession):
         """)
     )
     tables = [row[0] for row in result.fetchall()]
-    
+
     # Truncate all tables
     if tables:
         await session.execute(

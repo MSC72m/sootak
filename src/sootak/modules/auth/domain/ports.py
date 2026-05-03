@@ -16,7 +16,7 @@ class CredentialValidationRequest:
         credentials: Platform-specific credential string (e.g., Bale InitData)
         metadata: Optional metadata for validation context
     """
-    
+
     credentials: str
     metadata: dict[str, Any] | None = None
 
@@ -31,7 +31,7 @@ class CredentialValidationResult:
         user_data: Additional user data from provider
         error_message: Error message if validation failed
     """
-    
+
     valid: bool
     provider_user_id: str | None
     user_data: dict[str, Any] | None
@@ -46,7 +46,7 @@ class TokenExchangeRequest:
         credentials: Platform-specific credential string
         metadata: Optional metadata for exchange context
     """
-    
+
     credentials: str
     metadata: dict[str, Any] | None = None
 
@@ -61,7 +61,7 @@ class TokenExchangeResult:
         user_data: Additional user data from provider
         error_message: Error message if exchange failed
     """
-    
+
     success: bool
     provider_user_id: str | None
     user_data: dict[str, Any] | None
@@ -76,7 +76,7 @@ class AuthAdapterPort(Protocol):
     with the centralized auth service. Uses structural subtyping (Protocol)
     to allow implementations without explicit inheritance.
     """
-    
+
     def get_provider_name(self) -> str:
         """Return the provider name (e.g., 'bale', 'telegram').
         
@@ -84,7 +84,7 @@ class AuthAdapterPort(Protocol):
             Provider name as string
         """
         ...
-    
+
     async def validate_credentials(
         self, request: CredentialValidationRequest
     ) -> CredentialValidationResult:
@@ -97,7 +97,7 @@ class AuthAdapterPort(Protocol):
             Validation result with user data if valid
         """
         ...
-    
+
     async def validate_webhook(
         self, headers: dict[str, str], body: bytes
     ) -> bool:

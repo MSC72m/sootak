@@ -29,7 +29,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id'),
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE')
     )
-    
+
     # Create indexes for token lookup and cleanup
     op.create_unique_index('idx_auth_tokens_hash', 'auth_tokens', ['token_hash'])
     op.create_index('idx_auth_tokens_user', 'auth_tokens', ['user_id', 'expires_at'])

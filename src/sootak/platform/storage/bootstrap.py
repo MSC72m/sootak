@@ -1,7 +1,6 @@
 from botocore.exceptions import ClientError
 
 from sootak.common.errors import InternalError
-
 from sootak.platform.storage.s3 import S3Storage
 
 

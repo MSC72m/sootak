@@ -23,7 +23,7 @@ def upgrade() -> None:
         'users',
         sa.Column('welcome_credits_granted', sa.Boolean(), server_default='false')
     )
-    
+
     # Add current_plan_id foreign key to plans
     op.add_column(
         'users',

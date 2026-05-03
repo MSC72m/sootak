@@ -3,19 +3,19 @@
 Tests the `/v1/miniapp/*` billing endpoints with real database.
 """
 
-import pytest
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.main import app
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
+from sootak.modules.billing.domain.enums import CreditSource
 from sootak.modules.transcription.infrastructure.models import UserModel
 
 from ...factories.billing_factories import (
     create_basic_plan,
-    create_pro_plan,
     create_completed_transaction,
+    create_pro_plan,
 )
 
 

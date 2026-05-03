@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
 from sootak.modules.clients.bale.delivery import BaleDelivery, BaleRetryPolicy
+from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
 
 
 class _FakeBot:

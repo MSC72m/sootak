@@ -9,6 +9,7 @@ from sootak.common.config import get_settings
 from sootak.modules.billing.infrastructure.repositories import PlanRepository
 from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
 
+
 if TYPE_CHECKING:
     from sootak.modules.clients.bale.delivery import BaleDelivery
 
@@ -33,10 +34,10 @@ async def handle_plans_command(
     """
     settings = get_settings()
     plan_repo = PlanRepository(session)
-    
+
     # Get all active plans
     plans = await plan_repo.get_all_active_plans()
-    
+
     if not plans:
         await delivery.send_message(
             chat_id=chat_id,
@@ -44,29 +45,29 @@ async def handle_plans_command(
             markup=None,
         )
         return
-    
+
     # Sort plans by credits (ascending)
     plans_sorted = sorted(plans, key=lambda p: p.credits.value)
-    
+
     # Build message
     message_parts = ["📦 پلن‌های موجود\n"]
-    
+
     for plan in plans_sorted:
         plan_name = _get_plan_name_persian(plan.tier.value)
         credits = plan.credits.value
         price_toman = plan.price.amount
-        
+
         # Calculate equivalent minutes
         cost_per_minute = settings.billing_transcription_cost_per_minute
         equivalent_minutes = credits / cost_per_minute if cost_per_minute > 0 else 0
-        
+
         # Format price
         price_formatted = f"{price_toman:,} تومان"
-        
+
         # Get features
         features = plan.features or {}
         ai_enabled = features.get("ai_features_enabled", False)
-        
+
         # Build plan section
         plan_section = (
             f"\n{'='*30}\n"
@@ -75,21 +76,21 @@ async def handle_plans_command(
             f"🪙 اعتبار: {credits:,} واحد\n"
             f"⏱ معادل: {equivalent_minutes:.0f} دقیقه رونویسی\n"
         )
-        
+
         if ai_enabled:
             plan_section += "✨ ویژگی‌های هوش مصنوعی: فعال\n"
         else:
             plan_section += "✨ ویژگی‌های هوش مصنوعی: غیرفعال\n"
-        
+
         message_parts.append(plan_section)
-    
+
     message_parts.append(
         f"\n{'='*30}\n"
         "برای خرید، از دکمه‌های زیر استفاده کنید یا به داشبورد بروید."
     )
-    
+
     message = "".join(message_parts)
-    
+
     # Create inline buttons for each plan
     button_rows = []
     for plan in plans_sorted:
@@ -100,7 +101,7 @@ async def handle_plans_command(
                 action=f"purchase_plan:{plan.id}",
             ),
         ])
-    
+
     # Add dashboard button
     button_rows.append([
         DeliveryMarkupButton(
@@ -108,15 +109,15 @@ async def handle_plans_command(
             action="open_app:plans",
         ),
     ])
-    
+
     markup = DeliveryMarkup(rows=button_rows)
-    
+
     await delivery.send_message(
         chat_id=chat_id,
         text=message,
         markup=markup,
     )
-    
+
     logger.info(
         f"Plans command executed: user_id={user_id}, plans_count={len(plans)}"
     )

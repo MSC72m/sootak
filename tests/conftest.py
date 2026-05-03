@@ -5,18 +5,17 @@ including database setup, async session management, and test data factories.
 """
 
 import asyncio
+from collections.abc import AsyncGenerator
 import logging
 import os
-from typing import AsyncGenerator, Generator
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from sootak.common.config import get_settings
 from sootak.modules.transcription.infrastructure.models import Base
+
 
 # Configure logging for tests
 logging.basicConfig(
@@ -40,7 +39,7 @@ TEST_DATABASE_URL = os.getenv(
 def event_loop_policy():
     """Set the event loop policy for the test session."""
     policy = asyncio.get_event_loop_policy()
-    yield policy
+    return policy
 
 
 @pytest_asyncio.fixture(scope="session")
@@ -57,18 +56,18 @@ async def test_engine():
         pool_size=5,
         max_overflow=10,
     )
-    
+
     # Create all tables
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-    
+
     yield engine
-    
+
     # Drop all tables after tests
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
-    
+
     await engine.dispose()
 
 
@@ -84,16 +83,16 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
     async with test_engine.connect() as connection:
         # Begin a transaction
         transaction = await connection.begin()
-        
+
         # Create a session bound to the connection
         async_session_maker = async_sessionmaker(
             bind=connection,
             class_=AsyncSession,
             expire_on_commit=False,
         )
-        
+
         session = async_session_maker()
-        
+
         try:
             yield session
         finally:
@@ -105,11 +104,11 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
 # Mock broker for tests
 class MockBroker:
     """Mock broker for testing."""
-    
+
     async def startup(self) -> None:
         """Mock startup."""
         pass
-    
+
     async def shutdown(self) -> None:
         """Mock shutdown."""
         pass
@@ -118,6 +117,8 @@ class MockBroker:
 # Apply broker mock before importing app
 import sys
 from unittest.mock import MagicMock
+
+
 sys.modules['sootak.platform.queue.broker'] = MagicMock(broker=MockBroker())
 
 

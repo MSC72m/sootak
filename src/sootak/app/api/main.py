@@ -59,12 +59,12 @@ async def lifespan(_: FastAPI):
     if settings.s3_bootstrap_bucket_on_startup and not IS_TEST_MODE:
         logger.info("ensuring storage bucket exists", extra={"bucket": settings.s3_bucket_name})
         await ensure_bucket_exists(storage=S3Storage())
-    
+
     # Skip metrics and broker startup in test mode
     if not IS_TEST_MODE:
         await metrics_store.start()
         await _startup_broker_with_retry()
-    
+
     try:
         yield
     finally:
@@ -82,10 +82,10 @@ app = FastAPI(
 
 class BaleCSPMiddleware(BaseHTTPMiddleware):
     """Middleware to add CSP headers for Bale miniapp compatibility."""
-    
+
     async def dispatch(self, request: Request, call_next):
         response: Response = await call_next(request)
-        
+
         # Add CSP header to allow embedding in Bale
         # This allows the miniapp to be loaded in an iframe from Bale domains
         response.headers["Content-Security-Policy"] = (
@@ -98,11 +98,11 @@ class BaleCSPMiddleware(BaseHTTPMiddleware):
             "frame-src https://*.bale.ai; "
             "frame-ancestors https://*.bale.ai"
         )
-        
+
         # Ensure X-Frame-Options is NOT set (it would block iframe embedding)
         # Remove it if it was set by any other middleware
         response.headers.pop("X-Frame-Options", None)
-        
+
         return response
 
 

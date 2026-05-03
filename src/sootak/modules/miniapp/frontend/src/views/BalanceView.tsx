@@ -14,11 +14,7 @@ export const BalanceView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadBalance();
-  }, []);
-
-  const loadBalance = async () => {
+  const loadBalance = React.useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -30,7 +26,11 @@ export const BalanceView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadBalance();
+  }, [loadBalance]);
 
   if (loading) {
     return <LoadingSpinner message="در حال بارگذاری موجودی..." />;

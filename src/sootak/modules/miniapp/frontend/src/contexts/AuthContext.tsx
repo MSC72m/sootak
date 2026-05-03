@@ -39,15 +39,21 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [firstName, setFirstName] = useState<string | null>(null);
   const [lastName, setLastName] = useState<string | null>(null);
 
-  // Check authentication status on mount
-  useEffect(() => {
-    checkAuth();
+  /**
+   * Clear user data from state
+   */
+  const clearUserData = React.useCallback((): void => {
+    setUserId(null);
+    setBaleUserId(null);
+    setUsername(null);
+    setFirstName(null);
+    setLastName(null);
   }, []);
 
   /**
    * Check if user is authenticated by validating stored token
    */
-  const checkAuth = async (): Promise<void> => {
+  const checkAuth = React.useCallback(async (): Promise<void> => {
     try {
       setIsLoading(true);
       const token = apiClient.getToken();
@@ -79,12 +85,17 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [clearUserData]);
+
+  // Check authentication status on mount
+  useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
 
   /**
    * Login user by exchanging Bale InitData for JWT token
    */
-  const login = async (): Promise<void> => {
+  const login = React.useCallback(async (): Promise<void> => {
     try {
       setIsLoading(true);
       
@@ -117,12 +128,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [clearUserData]);
 
   /**
    * Logout user by revoking token and clearing state
    */
-  const logout = async (): Promise<void> => {
+  const logout = React.useCallback(async (): Promise<void> => {
     try {
       setIsLoading(true);
       
@@ -138,18 +149,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       clearUserData();
       setIsLoading(false);
     }
-  };
-
-  /**
-   * Clear user data from state
-   */
-  const clearUserData = (): void => {
-    setUserId(null);
-    setBaleUserId(null);
-    setUsername(null);
-    setFirstName(null);
-    setLastName(null);
-  };
+  }, [clearUserData]);
 
   const value: AuthContextType = {
     isAuthenticated,
@@ -171,10 +171,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
  * Hook to access authentication context
  * Must be used within AuthProvider
  */
-export const useAuth = (): AuthContextType => {
+export function useAuth(): AuthContextType {
   const context = useContext(AuthContext);
   if (!context) {
     throw new Error('useAuth must be used within AuthProvider');
   }
   return context;
-};
+}

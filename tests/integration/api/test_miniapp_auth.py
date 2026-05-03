@@ -3,13 +3,11 @@
 Tests the `/v1/miniapp/auth/*` endpoints with real database and real HMAC signatures.
 """
 
-import pytest
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.main import app
-from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
-from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.transcription.infrastructure.models import UserModel
 
 from ...factories.auth_factories import create_valid_bale_init_data

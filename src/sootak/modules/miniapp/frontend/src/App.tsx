@@ -22,18 +22,18 @@ const LoginView: React.FC = () => {
   const { login, isLoading } = useAuth();
   const [error, setError] = React.useState<string | null>(null);
 
-  useEffect(() => {
-    handleLogin();
-  }, []);
-
-  const handleLogin = async () => {
+  const handleLogin = React.useCallback(async () => {
     try {
       await login();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'خطا در احراز هویت';
       setError(message);
     }
-  };
+  }, [login]);
+
+  useEffect(() => {
+    void handleLogin();
+  }, [handleLogin]);
 
   if (isLoading) {
     return (

@@ -1,22 +1,23 @@
 """Mini app billing endpoints."""
 
-import logging
 from datetime import datetime
+import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.api.dependencies import get_db_session
 from sootak.modules.billing.application.entitlement_service import EntitlementService
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.enums import PaymentMethod, TransactionStatus
+from sootak.modules.billing.domain.enums import TransactionStatus
 from sootak.modules.billing.infrastructure.repositories import (
     PlanRepository,
     TransactionRepository,
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ router = APIRouter(prefix="/miniapp", tags=["miniapp-billing"])
 
 class CreditBalanceInfo(BaseModel):
     """Credit balance information."""
-    
+
     total_credits: int
     available_credits: int
     reserved_credits: int
@@ -37,7 +38,7 @@ class CreditBalanceInfo(BaseModel):
 
 class PlanFeatures(BaseModel):
     """Plan features."""
-    
+
     ai_features_enabled: bool
     requests_per_hour: int
     concurrent_jobs: int
@@ -46,7 +47,7 @@ class PlanFeatures(BaseModel):
 
 class CurrentPlanInfo(BaseModel):
     """Current plan information."""
-    
+
     id: str
     name: str
     name_fa: str
@@ -57,7 +58,7 @@ class CurrentPlanInfo(BaseModel):
 
 class UsageSummary(BaseModel):
     """Usage summary for current period."""
-    
+
     current_period_credits_used: int
     current_period_minutes: float
     period_start: datetime
@@ -65,7 +66,7 @@ class UsageSummary(BaseModel):
 
 class BalanceResponse(BaseModel):
     """Balance response."""
-    
+
     balance: CreditBalanceInfo
     current_plan: CurrentPlanInfo | None
     usage_summary: UsageSummary | None
@@ -73,7 +74,7 @@ class BalanceResponse(BaseModel):
 
 class UsageEntry(BaseModel):
     """Usage history entry."""
-    
+
     id: str
     type: str  # "transcription" or "ai_feature"
     transcription_id: str | None
@@ -86,7 +87,7 @@ class UsageEntry(BaseModel):
 
 class UsageHistoryResponse(BaseModel):
     """Usage history response."""
-    
+
     usage: list[UsageEntry]
     total: int
     limit: int
@@ -95,7 +96,7 @@ class UsageHistoryResponse(BaseModel):
 
 class PlanInfo(BaseModel):
     """Plan information."""
-    
+
     id: str
     name: str
     name_fa: str
@@ -109,7 +110,7 @@ class PlanInfo(BaseModel):
 
 class TopUpOption(BaseModel):
     """Top-up option."""
-    
+
     credits: int
     price_toman: int
     price_per_credit_toman: float
@@ -117,14 +118,14 @@ class TopUpOption(BaseModel):
 
 class PlansResponse(BaseModel):
     """Plans response."""
-    
+
     plans: list[PlanInfo]
     top_up_options: list[TopUpOption]
 
 
 class PurchaseInitiationRequest(BaseModel):
     """Purchase initiation request."""
-    
+
     type: str = Field(..., description="'subscription' or 'top_up'")
     plan_id: str | None = Field(None, description="Required for subscription")
     credits: int | None = Field(None, description="Required for top_up")
@@ -133,7 +134,7 @@ class PurchaseInitiationRequest(BaseModel):
 
 class PurchaseInitiationResponse(BaseModel):
     """Purchase initiation response."""
-    
+
     transaction_id: str
     payment_url: str | None = None
     authority: str | None = None
@@ -142,7 +143,7 @@ class PurchaseInitiationResponse(BaseModel):
 
 class TransactionInfo(BaseModel):
     """Transaction information."""
-    
+
     id: str
     type: str
     plan: dict[str, Any] | None
@@ -156,7 +157,7 @@ class TransactionInfo(BaseModel):
 
 class TransactionsResponse(BaseModel):
     """Transactions response."""
-    
+
     transactions: list[TransactionInfo]
     total: int
     limit: int
@@ -165,7 +166,7 @@ class TransactionsResponse(BaseModel):
 
 class ReceiptData(BaseModel):
     """Receipt data."""
-    
+
     user_id: str
     transaction_date: datetime
     amount_toman: int
@@ -176,7 +177,7 @@ class ReceiptData(BaseModel):
 
 class ReceiptResponse(BaseModel):
     """Receipt response."""
-    
+
     transaction_id: str
     receipt_url: str | None
     receipt_data: ReceiptData
@@ -208,13 +209,13 @@ async def get_balance(
     """
     billing_service = BillingService(session)
     entitlement_service = EntitlementService(session)
-    
+
     # Get balance
     balance_data = await billing_service.get_credit_balance(user_id)
-    
+
     # Get current plan
     plan_data = await entitlement_service.get_user_plan(user_id)
-    
+
     # Build response
     balance_info = CreditBalanceInfo(
         total_credits=balance_data["total_credits"],
@@ -222,7 +223,7 @@ async def get_balance(
         reserved_credits=balance_data["reserved_credits"],
         equivalent_minutes=balance_data["equivalent_minutes"],
     )
-    
+
     current_plan = None
     if plan_data:
         current_plan = CurrentPlanInfo(
@@ -233,10 +234,10 @@ async def get_balance(
             expires_at=plan_data.get("expires_at"),
             features=PlanFeatures(**plan_data["features"]),
         )
-    
+
     # TODO: Implement usage summary calculation
     usage_summary = None
-    
+
     return BalanceResponse(
         balance=balance_info,
         current_plan=current_plan,
@@ -259,14 +260,14 @@ async def get_usage_history(
     Returns list of transcription and AI feature usage events.
     """
     billing_service = BillingService(session)
-    
+
     # Get usage history
     usage_data = await billing_service.get_usage_history(
         user_id=user_id,
         limit=limit,
         offset=offset,
     )
-    
+
     # Convert to response format
     usage_entries = []
     for entry in usage_data:
@@ -282,7 +283,7 @@ async def get_usage_history(
                 created_at=entry["created_at"],
             )
         )
-    
+
     return UsageHistoryResponse(
         usage=usage_entries,
         total=len(usage_entries),  # TODO: Get actual total count
@@ -302,10 +303,10 @@ async def get_plans(
     Returns all active plans with pricing and features.
     """
     plan_repo = PlanRepository(session)
-    
+
     # Get all active plans
     plans = await plan_repo.get_all_active_plans()
-    
+
     # Convert to response format
     plan_infos = []
     for plan in plans:
@@ -323,14 +324,14 @@ async def get_plans(
                 features=PlanFeatures(**plan.features),
             )
         )
-    
+
     # Define top-up options
     top_up_options = [
         TopUpOption(credits=100, price_toman=12000, price_per_credit_toman=120),
         TopUpOption(credits=500, price_toman=55000, price_per_credit_toman=110),
         TopUpOption(credits=1000, price_toman=100000, price_per_credit_toman=100),
     ]
-    
+
     return PlansResponse(
         plans=plan_infos,
         top_up_options=top_up_options,
@@ -349,20 +350,20 @@ async def initiate_purchase(
     Creates a transaction and returns payment URL or invoice details.
     """
     payment_service = PaymentService(session)
-    
+
     # Validate request
     if request.type == "subscription" and not request.plan_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="plan_id is required for subscription purchases",
         )
-    
+
     if request.type == "top_up" and not request.credits:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="credits is required for top-up purchases",
         )
-    
+
     # Initiate payment based on method
     if request.payment_method == "zarinpal":
         if request.type != "subscription":
@@ -370,44 +371,43 @@ async def initiate_purchase(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Zarinpal only supports subscription purchases",
             )
-        
+
         result = await payment_service.initiate_zarinpal_payment(
             user_id=user_id,
             plan_id=request.plan_id,
         )
-        
+
         return PurchaseInitiationResponse(
             transaction_id=result["transaction_id"],
             payment_url=result["payment_url"],
             authority=result["authority"],
         )
-    
-    elif request.payment_method == "bale_wallet":
+
+    if request.payment_method == "bale_wallet":
         if request.type != "subscription":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Bale Wallet only supports subscription purchases",
             )
-        
+
         # TODO: Get chat_id from user context
         chat_id = 0  # Placeholder
-        
+
         result = await payment_service.initiate_bale_wallet_payment(
             user_id=user_id,
             chat_id=chat_id,
             plan_id=request.plan_id,
         )
-        
+
         return PurchaseInitiationResponse(
             transaction_id=result["transaction_id"],
             invoice_message_id=result.get("invoice_message_id"),
         )
-    
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported payment method: {request.payment_method}",
-        )
+
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Unsupported payment method: {request.payment_method}",
+    )
 
 
 @router.get("/transactions", response_model=TransactionsResponse)
@@ -427,7 +427,7 @@ async def get_transactions(
     """
     transaction_repo = TransactionRepository(session)
     plan_repo = PlanRepository(session)
-    
+
     # Parse status filter
     status_enum = None
     if status_filter:
@@ -438,7 +438,7 @@ async def get_transactions(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid status: {status_filter}",
             )
-    
+
     # Get transactions
     transactions = await transaction_repo.get_user_transactions(
         user_id=user_id,
@@ -446,7 +446,7 @@ async def get_transactions(
         limit=limit,
         offset=offset,
     )
-    
+
     # Convert to response format
     transaction_infos = []
     for txn in transactions:
@@ -459,7 +459,7 @@ async def get_transactions(
                     "name": plan.name,
                     "name_fa": plan.name_fa,
                 }
-        
+
         transaction_infos.append(
             TransactionInfo(
                 id=txn.id,
@@ -473,7 +473,7 @@ async def get_transactions(
                 created_at=txn.created_at,
             )
         )
-    
+
     return TransactionsResponse(
         transactions=transaction_infos,
         total=len(transaction_infos),  # TODO: Get actual total count
@@ -494,30 +494,30 @@ async def get_receipt(
     Returns receipt data and download URL.
     """
     transaction_repo = TransactionRepository(session)
-    
+
     # Get transaction
     transaction = await transaction_repo.get_transaction(transaction_id)
-    
+
     if transaction is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transaction not found",
         )
-    
+
     # Verify ownership
     if transaction.user_id != user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied",
         )
-    
+
     # Check if completed
     if transaction.status != TransactionStatus.COMPLETED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Receipt only available for completed transactions",
         )
-    
+
     # Build receipt data
     receipt_data = ReceiptData(
         user_id=transaction.user_id,
@@ -527,10 +527,10 @@ async def get_receipt(
         payment_method=transaction.payment_method.value,
         payment_reference=transaction.payment_gateway_id,
     )
-    
+
     # TODO: Generate PDF receipt and upload to storage
     receipt_url = None
-    
+
     return ReceiptResponse(
         transaction_id=transaction.id,
         receipt_url=receipt_url,

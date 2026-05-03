@@ -207,7 +207,7 @@ class ApiClient {
       return await this.authenticatedRequest('/v1/miniapp/auth/validate', {
         method: 'POST',
       });
-    } catch (error) {
+    } catch {
       return { valid: false };
     }
   }
@@ -229,7 +229,7 @@ class ApiClient {
    * Make an authenticated request to the API
    * @private
    */
-  private async authenticatedRequest(path: string, options: RequestInit = {}): Promise<any> {
+  private async authenticatedRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
     const token = this.getToken();
     if (!token) {
       throw new Error('احراز هویت نشده‌اید. لطفاً دوباره وارد شوید.');

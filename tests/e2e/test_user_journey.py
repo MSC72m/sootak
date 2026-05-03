@@ -4,33 +4,20 @@ Tests the complete user journeys including authentication, balance viewing,
 plan purchases, transactions, deep linking, and error recovery.
 """
 
-import pytest
-from datetime import datetime, UTC, timedelta
+
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.api.main import app
-from sootak.modules.transcription.infrastructure.models import UserModel
 from sootak.modules.billing.infrastructure.models import (
     PlanModel,
-    SubscriptionModel,
-    TransactionModel,
-    CreditLedgerModel,
-)
-from sootak.modules.billing.domain.enums import (
-    TransactionStatus,
-    SubscriptionStatus,
-    CreditSource,
 )
 
 from ..factories.auth_factories import create_valid_bale_init_data
 from ..factories.billing_factories import (
-    create_test_plan,
     create_basic_plan,
     create_pro_plan,
-    create_test_subscription,
-    create_test_transaction,
-    create_test_credit_balance,
 )
 
 
@@ -212,7 +199,7 @@ class TestCompleteUserJourney:
         )
         assert balance_response.status_code == 200
         balance_data = balance_response.json()
-        
+
         # Balance should be accessible
         assert "balance" in balance_data
 

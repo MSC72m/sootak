@@ -4,14 +4,15 @@ This module provides data access layer for authentication tokens,
 handling storage, retrieval, and cleanup operations.
 """
 
+from datetime import UTC, datetime
 import logging
-from datetime import datetime, UTC
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.ids import new_id
 from sootak.modules.billing.infrastructure.models import AuthTokenModel
+
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ class AuthRepository:
     Handles token storage, validation, and cleanup with proper
     expiration checking and hash-based lookups.
     """
-    
+
     def __init__(self, session: AsyncSession):
         """Initialize repository with database session.
         
@@ -30,7 +31,7 @@ class AuthRepository:
             session: SQLAlchemy async session
         """
         self._session = session
-    
+
     async def store_token(
         self, user_id: str, token_hash: str, expires_at: datetime
     ) -> str:
@@ -55,7 +56,7 @@ class AuthRepository:
         await self._session.flush()
         logger.info(f"Token stored: token_id={token_id}, user_id={user_id}")
         return token_id
-    
+
     async def token_exists(self, token_hash: str) -> bool:
         """Check if token exists and is not expired.
         
@@ -71,7 +72,7 @@ class AuthRepository:
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none() is not None
-    
+
     async def get_user_id_by_token(self, token_hash: str) -> str | None:
         """Get user ID by token hash.
         
@@ -90,7 +91,7 @@ class AuthRepository:
         if row is None:
             return None
         return row.user_id
-    
+
     async def revoke_token(self, token_hash: str) -> None:
         """Revoke (delete) a token.
         
@@ -102,7 +103,7 @@ class AuthRepository:
         await self._session.flush()
         if result.rowcount and result.rowcount > 0:
             logger.info(f"Token revoked: token_hash={token_hash[:16]}...")
-    
+
     async def cleanup_expired_tokens(self) -> int:
         """Delete expired tokens.
         

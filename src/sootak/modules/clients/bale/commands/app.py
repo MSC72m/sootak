@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
 
+
 if TYPE_CHECKING:
     from sootak.modules.clients.bale.delivery import BaleDelivery
     from sootak.modules.clients.base.contracts import AdapterStateStorePort
@@ -38,7 +39,7 @@ async def handle_app_command(
     """
     settings = get_settings()
     miniapp_url = settings.bale_miniapp_url.strip()
-    
+
     if not miniapp_url:
         await delivery.send_message(
             chat_id=chat_id,
@@ -46,18 +47,18 @@ async def handle_app_command(
             markup=None,
         )
         return
-    
+
     # Build deep link URL
     url_parts = [miniapp_url]
     params = []
-    
+
     # Add user_id
     params.append(f"user_id={chat_id}")
-    
+
     # Add view if specified
     if view:
         params.append(f"view={view}")
-    
+
     # Add transcription_id if specified or get active one
     if transcription_id:
         params.append(f"transcription_id={transcription_id}")
@@ -69,14 +70,14 @@ async def handle_app_command(
         )
         if active_id and not active_id.startswith("pending:"):
             params.append(f"transcription_id={active_id}")
-    
+
     # Construct final URL
     if params:
         separator = "&" if "?" in miniapp_url else "?"
         full_url = f"{miniapp_url}{separator}{'&'.join(params)}"
     else:
         full_url = miniapp_url
-    
+
     # Determine message based on view
     if view == "balance":
         message = "💰 برای مشاهده موجودی و تاریخچه، داشبورد را باز کنید:"
@@ -86,7 +87,7 @@ async def handle_app_command(
         message = "📊 برای مشاهده تراکنش‌ها، داشبورد را باز کنید:"
     else:
         message = "📱 برای باز کردن داشبورد کامل:"
-    
+
     # Create inline button
     markup = DeliveryMarkup(
         rows=[
@@ -98,13 +99,13 @@ async def handle_app_command(
             ],
         ]
     )
-    
+
     await delivery.send_message(
         chat_id=chat_id,
         text=message,
         markup=markup,
     )
-    
+
     logger.info(
         f"App command executed: user_id={user_id}, view={view}, "
         f"transcription_id={transcription_id}"

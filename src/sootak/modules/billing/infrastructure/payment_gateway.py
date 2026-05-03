@@ -61,7 +61,7 @@ class PaymentGatewayPort(ABC):
     This allows easy addition of new payment providers without changing
     the payment service logic.
     """
-    
+
     @abstractmethod
     async def initiate_payment(self, request: PaymentRequest) -> PaymentInitiationResult:
         """
@@ -77,7 +77,7 @@ class PaymentGatewayPort(ABC):
             PaymentGatewayError: If initiation fails
         """
         pass
-    
+
     @abstractmethod
     async def verify_payment(
         self, request: PaymentVerificationRequest
@@ -95,7 +95,7 @@ class PaymentGatewayPort(ABC):
             PaymentGatewayError: If verification fails
         """
         pass
-    
+
     @abstractmethod
     def get_gateway_name(self) -> str:
         """Get the name of this payment gateway."""
@@ -104,7 +104,7 @@ class PaymentGatewayPort(ABC):
 
 class PaymentGatewayError(Exception):
     """Base exception for payment gateway errors."""
-    
+
     def __init__(
         self,
         message: str,

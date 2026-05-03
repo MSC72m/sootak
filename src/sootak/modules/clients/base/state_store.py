@@ -611,7 +611,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
 
         scored.sort(key=lambda item: item[0], reverse=True)
         return [transcription_id for _, transcription_id in scored[:safe_limit]]
-    
+
     # Confirmation state methods for cost estimation
     async def set_pending_confirmation(
         self,
@@ -625,7 +625,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         import json
         key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
         await self._redis.set(key=key, value=json.dumps(data), ex=600)  # 10 minutes TTL
-    
+
     async def get_pending_confirmation(
         self,
         *,
@@ -643,7 +643,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
             return json.loads(value)
         except (json.JSONDecodeError, TypeError):
             return None
-    
+
     async def delete_pending_confirmation(
         self,
         *,
@@ -656,10 +656,10 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
             return
         redis_client = self._redis._client
         assert redis_client is not None
-        
+
         key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
         await redis_client.delete(key)
-    
+
     async def set_pending_audio_bytes(
         self,
         *,
@@ -671,7 +671,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         """Store audio bytes temporarily for pending confirmation."""
         key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
         await self._redis.set(key=key, value=audio_bytes, ex=600)  # 10 minutes TTL
-    
+
     async def get_pending_audio_bytes(
         self,
         *,
@@ -689,7 +689,7 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         if isinstance(value, str):
             return value.encode('latin-1')
         return None
-    
+
     async def delete_pending_audio_bytes(
         self,
         *,
@@ -702,10 +702,10 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
             return
         redis_client = self._redis._client
         assert redis_client is not None
-        
+
         key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
         await redis_client.delete(key)
-    
+
     async def set_confirmation_timeout(
         self,
         *,

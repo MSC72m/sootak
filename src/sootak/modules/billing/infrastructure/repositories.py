@@ -1,39 +1,39 @@
 """Repositories for billing module."""
 
+from datetime import UTC, datetime, timedelta
 import logging
-from datetime import datetime, UTC, timedelta
 from typing import Any
 
-from sqlalchemy import select, update, and_, or_
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import IntegrityError
 
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import (
     CreditBalance,
+    CreditExpiration,
+    CreditLedgerEntry,
     Plan,
     Subscription,
     Transaction,
-    CreditLedgerEntry,
-    CreditExpiration,
 )
 from sootak.modules.billing.domain.enums import (
+    CreditSource,
+    PaymentMethod,
     PlanTier,
     SubscriptionStatus,
     TransactionStatus,
     TransactionType,
-    PaymentMethod,
-    CreditSource,
 )
 from sootak.modules.billing.domain.value_objects import Price
 from sootak.modules.billing.infrastructure.models import (
+    CreditBalanceModel,
+    CreditExpirationModel,
+    CreditLedgerModel,
     PlanModel,
     SubscriptionModel,
-    CreditBalanceModel,
-    CreditLedgerModel,
-    CreditExpirationModel,
     TransactionModel,
 )
+
 
 logger = logging.getLogger(__name__)
 

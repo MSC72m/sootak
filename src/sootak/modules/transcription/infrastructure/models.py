@@ -22,8 +22,8 @@ from sootak.modules.transcription.domain.enums import (
     TranscriptionStatus,
     UploadStatus,
 )
-from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.events import TranscriptionEventType
+from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.platform.db.base import Base
 
 

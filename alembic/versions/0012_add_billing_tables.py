@@ -9,6 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+
 # revision identifiers, used by Alembic.
 revision = '0012'
 down_revision = '0011'
@@ -36,7 +37,7 @@ def upgrade():
     )
     op.create_index('idx_plans_tier', 'plans', ['tier'])
     op.create_index('idx_plans_active', 'plans', ['is_active'])
-    
+
     # Create subscriptions table
     op.create_table(
         'subscriptions',
@@ -71,7 +72,7 @@ def upgrade():
         ['grace_period_until'],
         postgresql_where=sa.text('grace_period_until IS NOT NULL')
     )
-    
+
     # Create credit_balances table
     op.create_table(
         'credit_balances',
@@ -88,7 +89,7 @@ def upgrade():
         sa.CheckConstraint('reserved_credits >= 0', name='credit_balances_reserved_check')
     )
     op.create_index('idx_credit_balances_updated', 'credit_balances', ['updated_at'])
-    
+
     # Create credit_ledger table (append-only log)
     op.create_table(
         'credit_ledger',
@@ -113,7 +114,7 @@ def upgrade():
     op.create_unique_index('idx_credit_ledger_idempotency', 'credit_ledger', ['idempotency_key'])
     op.create_index('idx_credit_ledger_user_created', 'credit_ledger', ['user_id', sa.text('created_at DESC')])
     op.create_index('idx_credit_ledger_reference', 'credit_ledger', ['reference_id'])
-    
+
     # Create credit_expirations table for FIFO tracking
     op.create_table(
         'credit_expirations',
@@ -141,7 +142,7 @@ def upgrade():
         ['expires_at'],
         postgresql_where=sa.text('NOT is_expired')
     )
-    
+
     # Create transactions table
     op.create_table(
         'transactions',

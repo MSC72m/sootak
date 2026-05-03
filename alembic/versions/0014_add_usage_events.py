@@ -40,7 +40,7 @@ def upgrade() -> None:
             name='usage_events_type_check'
         )
     )
-    
+
     # Create indexes for processing queue and user history
     op.create_index('idx_usage_events_processed', 'usage_events', ['processed', 'created_at'])
     op.create_index('idx_usage_events_user', 'usage_events', ['user_id', sa.text('created_at DESC')])

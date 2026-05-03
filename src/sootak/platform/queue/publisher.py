@@ -154,7 +154,7 @@ class QueuePublisher:
             labels={"queue_name": self._settings.queue_name_adapter_bale_media_ingest},
         )
         await kicker.kiq(message.model_dump(mode="json"))
-    
+
     async def publish_usage_event(
         self,
         *,
@@ -165,7 +165,7 @@ class QueuePublisher:
     ) -> None:
         """Publish usage event for billing."""
         from sootak.common.ids import new_id
-        
+
         message = {
             "id": new_id("evt"),
             "user_id": user_id,

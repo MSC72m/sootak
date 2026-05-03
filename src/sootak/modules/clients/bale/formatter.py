@@ -22,7 +22,7 @@ _STAGE_LABELS: dict[RequestStage, str] = {
 class BaleStatusFormatter(BaseStatusFormatter):
     stage_labels = _STAGE_LABELS
     credits_used_prefix = "اعتبار مصرف شده"
-    
+
     def render_status_card(self, *, view: RequestStatusView) -> tuple[str, DeliveryMarkup]:
         """Render status card with credit deduction information."""
         stage_label = self.stage_label(view.stage)
@@ -35,7 +35,7 @@ class BaleStatusFormatter(BaseStatusFormatter):
                 f"({self.failed_chunks_prefix}: {view.chunk_failed})"
             ),
         ]
-        
+
         # Add credit deduction information if chunks are being processed
         if view.chunk_done > 0 or view.stage == RequestStage.COMPLETED:
             credits_used, minutes_used = self._calculate_credits_used(
@@ -45,9 +45,9 @@ class BaleStatusFormatter(BaseStatusFormatter):
             )
             if credits_used > 0:
                 lines.append(f"{self.credits_used_prefix}: {credits_used} (~{minutes_used:.1f} دقیقه)")
-        
+
         lines.append(f"{self.updated_prefix}: {self.format_updated_at_human(view.updated_at_iso)}")
-        
+
         text = "\n".join(lines)
 
         rows: list[list[DeliveryMarkupButton]] = [
@@ -64,7 +64,7 @@ class BaleStatusFormatter(BaseStatusFormatter):
             )
 
         return text, DeliveryMarkup(rows=rows)
-    
+
     @staticmethod
     def _calculate_credits_used(
         chunk_done: int,
@@ -103,11 +103,11 @@ class BaleStatusFormatter(BaseStatusFormatter):
         """
         settings = get_settings()
         cost_per_minute = settings.billing_transcription_cost_per_minute
-        
+
         # Estimate: assume each chunk is roughly 30 seconds of audio
         # This is a rough approximation for display purposes
         estimated_seconds_per_chunk = 30
-        
+
         if stage == RequestStage.COMPLETED and chunk_total > 0:
             # Use total chunks for completed transcriptions
             total_seconds = chunk_total * estimated_seconds_per_chunk
@@ -116,8 +116,8 @@ class BaleStatusFormatter(BaseStatusFormatter):
             total_seconds = chunk_done * estimated_seconds_per_chunk
         else:
             return 0, 0.0
-        
+
         minutes = total_seconds / 60.0
         credits = int(minutes * cost_per_minute)
-        
+
         return credits, minutes

@@ -4,8 +4,6 @@ Tests credit addition, subscription creation, and transaction status updates
 through the complete payment flow.
 """
 
-from datetime import datetime, UTC, timedelta
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,24 +14,19 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import (
     CreditSource,
-    PaymentMethod,
     SubscriptionStatus,
     TransactionStatus,
-    TransactionType,
 )
 from sootak.modules.billing.infrastructure.models import (
-    CreditBalanceModel,
     CreditLedgerModel,
     PlanModel,
-    SubscriptionModel,
     TransactionModel,
 )
 from sootak.modules.billing.infrastructure.payment_adapters import (
-    ZarinpalAdapter,
     BaleWalletAdapter,
+    ZarinpalAdapter,
 )
 from sootak.modules.billing.infrastructure.repositories import (
-    PlanRepository,
     SubscriptionRepository,
     TransactionRepository,
 )
