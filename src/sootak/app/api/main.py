@@ -2,10 +2,8 @@ import asyncio
 from contextlib import asynccontextmanager
 import logging
 import os
-from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -15,7 +13,6 @@ from sootak.app.api.error_handlers import register_error_handlers
 from sootak.app.api.routers.admin import router as admin_router
 from sootak.app.api.routers.bale_payment import router as bale_payment_router
 from sootak.app.api.routers.health import router as health_router
-from sootak.app.api.routers.miniapp import router as miniapp_router
 from sootak.app.api.routers.miniapp_auth import router as miniapp_auth_router
 from sootak.app.api.routers.miniapp_billing import router as miniapp_billing_router
 from sootak.app.api.routers.transcriptions import router as transcriptions_router
@@ -111,15 +108,9 @@ app.add_middleware(BaleCSPMiddleware)
 register_error_handlers(app)
 
 app.include_router(health_router)
-app.include_router(miniapp_router)
 app.include_router(miniapp_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_billing_router, prefix=settings.api_v1_prefix)
 app.include_router(bale_payment_router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
 app.include_router(transcriptions_router, prefix=settings.api_v1_prefix)
 app.include_router(uploads_router, prefix=settings.api_v1_prefix)
-
-# Mount static files for frontend
-static_dir = Path(__file__).parent / "static"
-if static_dir.exists():
-    app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
