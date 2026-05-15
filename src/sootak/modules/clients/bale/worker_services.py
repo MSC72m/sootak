@@ -702,6 +702,9 @@ class BaleCommandService:
                 "/status - وضعیت آخرین درخواست فعال را می‌دهد.\n"
                 "/cancel - درخواست فعال را لغو می‌کند.\n"
                 "/history - آخرین شناسه درخواست را نشان می‌دهد.\n"
+                "/balance - مشاهده موجودی اعتبار و دقیقه قابل استفاده.\n"
+                "/plans - مشاهده پلن‌ها و خرید اعتبار.\n"
+                "/app - باز کردن مینی‌اپ سو‌تک.\n"
                 "/settings - تنظیمات پایه.\n"
                 "/privacy - متن سیاست نگهداری داده.\n"
                 "/help - نمایش همین راهنما."
@@ -1157,9 +1160,11 @@ class BaleCommandService:
 
         # Calculate estimated cost and get user balance
         from sootak.modules.billing.application.services import BillingService
+        from sootak.modules.transcription.infrastructure.models import UserModel
         from sootak.platform.db.session import get_async_session
 
         user_id = chat_id  # Using chat_id as user_id
+        _ = UserModel  # Ensure the shared users table is registered in SQLAlchemy metadata.
         estimated_cost = 0
         current_balance = 0
         remaining_balance = 0
@@ -1177,7 +1182,7 @@ class BaleCommandService:
 
                 # Get current balance
                 balance = await billing_service.get_credit_balance(user_id)
-                current_balance = balance.available_credits
+                current_balance = int(balance["available_credits"])
                 remaining_balance = current_balance - estimated_cost
 
             except Exception as exc:

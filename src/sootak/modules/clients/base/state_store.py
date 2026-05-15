@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+import base64
 
 from sootak.modules.clients.base.contracts import AdapterStateStorePort
 from sootak.platform.redis.client import RedisClient
@@ -670,7 +671,8 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
     ) -> None:
         """Store audio bytes temporarily for pending confirmation."""
         key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
-        await self._redis.set(key=key, value=audio_bytes, ex=600)  # 10 minutes TTL
+        encoded_audio = base64.b64encode(audio_bytes).decode("ascii")
+        await self._redis.set(key=key, value=encoded_audio, ex=600)  # 10 minutes TTL
 
     async def get_pending_audio_bytes(
         self,
@@ -687,7 +689,10 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         if isinstance(value, bytes):
             return value
         if isinstance(value, str):
-            return value.encode('latin-1')
+            try:
+                return base64.b64decode(value.encode("ascii"), validate=True)
+            except ValueError:
+                return value.encode("latin-1")
         return None
 
     async def delete_pending_audio_bytes(
@@ -717,4 +722,3 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         """Set timeout for auto-cancel of confirmation."""
         key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:timeout"
         await self._redis.set(key=key, value="1", ex=max(1, timeout_sec))
-
