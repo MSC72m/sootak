@@ -614,7 +614,7 @@ class BaleCommandService:
         from sqlalchemy import select
 
         from sootak.modules.billing.application.services import BillingService
-        from sootak.platform.db.models import User
+        from sootak.modules.transcription.infrastructure.models import UserModel
         from sootak.platform.db.session import get_async_session
 
         user_id = chat_id  # Using chat_id as user_id
@@ -623,16 +623,16 @@ class BaleCommandService:
             try:
                 # Check if user exists and if welcome credits already granted
                 result = await session.execute(
-                    select(User).where(User.id == user_id)
+                    select(UserModel).where(UserModel.id == user_id)
                 )
                 user = result.scalar_one_or_none()
 
                 if user is None:
                     # Create user if doesn't exist
-                    user = User(
+                    user = UserModel(
                         id=user_id,
-                        platform="bale",
-                        platform_user_id=chat_id,
+                        preferred_language="fa",
+                        is_active=True,
                         welcome_credits_granted=False,
                     )
                     session.add(user)

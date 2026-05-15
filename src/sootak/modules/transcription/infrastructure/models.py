@@ -38,6 +38,8 @@ class UserModel(Base):
     preferred_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
     output_style: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True)
+    welcome_credits_granted: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    current_plan_id: Mapped[str | None] = mapped_column(ForeignKey("plans.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

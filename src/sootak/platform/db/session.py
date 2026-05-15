@@ -13,3 +13,9 @@ SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with SessionFactory() as session:
         yield session
+
+
+async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
+    """Compatibility dependency for worker modules that use TaskiqDepends."""
+    async with SessionFactory() as session:
+        yield session
