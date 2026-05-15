@@ -116,4 +116,4 @@ jobs:
             PYTHON_IMAGE=python:3.13-slim-bookworm
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
