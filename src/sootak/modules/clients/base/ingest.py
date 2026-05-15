@@ -104,7 +104,12 @@ class BaseAdapterIngestService:
         )
 
         started = time.monotonic()
-        await self._publish_orchestrate(transcription_id=transcription_id, chat_id=chat_id, trace_id=new_id("trc"))
+        await self._publish_orchestrate(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+            trace_id=new_id("trc"),
+            force=True,
+        )
         publish_orchestrate_ms = max(0.0, (time.monotonic() - started) * 1000.0)
         total_ms = max(0.0, (time.monotonic() - started_total) * 1000.0)
 

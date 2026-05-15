@@ -9,7 +9,7 @@ class RetryableWorkerError(RuntimeError):
     detail: str
 
     def __post_init__(self) -> None:
-        super().__init__(self.detail)
+        RuntimeError.__init__(self, self.detail)
 
 
 @dataclass(slots=True)
@@ -18,4 +18,4 @@ class TerminalWorkerError(RuntimeError):
     detail: str
 
     def __post_init__(self) -> None:
-        super().__init__(self.detail)
+        RuntimeError.__init__(self, self.detail)

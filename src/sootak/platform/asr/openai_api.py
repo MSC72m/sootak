@@ -1,6 +1,6 @@
 import aiofiles
 from aiopathlib import AsyncPath
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 from openai._types import omit
 
 from sootak.common.config import get_settings
@@ -23,10 +23,15 @@ class OpenAiAsrAdapter:
         path = AsyncPath(file_path)
         async with aiofiles.open(path, "rb") as file_obj:
             audio_bytes = await file_obj.read()
-        response = await self._client.audio.transcriptions.create(
-            model=self._settings.asr_model,
-            file=(path.name, audio_bytes, "application/octet-stream"),
-            language=language_hint if language_hint is not None else omit,
-        )
+        try:
+            response = await self._client.audio.transcriptions.create(
+                model=self._settings.asr_model,
+                file=(path.name, audio_bytes, "application/octet-stream"),
+                language=language_hint if language_hint is not None else omit,
+            )
+        except APITimeoutError as exc:
+            raise TimeoutError(str(exc) or "asr request timed out") from exc
+        except APIConnectionError as exc:
+            raise OSError(str(exc) or "asr transport error") from exc
         text = getattr(response, "text", "") or ""
         return text.strip()
