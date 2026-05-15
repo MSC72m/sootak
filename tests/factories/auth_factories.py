@@ -5,8 +5,7 @@ related to authentication, including Bale InitData with valid
 and invalid HMAC signatures.
 """
 
-from datetime import UTC, datetime
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
 import json

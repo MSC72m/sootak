@@ -1,5 +1,4 @@
 from functools import lru_cache
-
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, status
