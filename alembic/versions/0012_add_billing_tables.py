@@ -111,7 +111,12 @@ def upgrade():
         ),
         sa.CheckConstraint('amount > 0', name='credit_ledger_amount_check')
     )
-    op.create_unique_index('idx_credit_ledger_idempotency', 'credit_ledger', ['idempotency_key'])
+    op.create_index(
+        'idx_credit_ledger_idempotency',
+        'credit_ledger',
+        ['idempotency_key'],
+        unique=True,
+    )
     op.create_index('idx_credit_ledger_user_created', 'credit_ledger', ['user_id', sa.text('created_at DESC')])
     op.create_index('idx_credit_ledger_reference', 'credit_ledger', ['reference_id'])
 
