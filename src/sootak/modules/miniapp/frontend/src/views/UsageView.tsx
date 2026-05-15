@@ -37,7 +37,7 @@ export const UsageView: React.FC = () => {
         // Append to existing events
         setUsage(prev => prev ? {
           ...data,
-          events: [...prev.events, ...data.events],
+          usage: [...prev.usage, ...data.usage],
         } : data);
       }
       
@@ -52,7 +52,7 @@ export const UsageView: React.FC = () => {
   };
 
   const loadMore = () => {
-    if (usage && usage.events.length < usage.total) {
+    if (usage && usage.usage.length < usage.total) {
       loadUsage(page + 1);
     }
   };
@@ -83,7 +83,7 @@ export const UsageView: React.FC = () => {
     return <ErrorMessage message={error} onRetry={() => loadUsage(1)} />;
   }
 
-  if (!usage || usage.events.length === 0) {
+  if (!usage || usage.usage.length === 0) {
     return (
       <div style={styles.emptyState}>
         <p style={styles.emptyIcon}>📊</p>
@@ -105,12 +105,12 @@ export const UsageView: React.FC = () => {
       </div>
 
       <div style={styles.eventList}>
-        {usage.events.map((event) => (
+        {usage.usage.map((event) => (
           <div key={event.id} style={styles.eventCard}>
             <div style={styles.eventHeader}>
-              <div style={styles.eventIcon}>{getEventIcon(event.event_type)}</div>
+              <div style={styles.eventIcon}>{getEventIcon(event.type)}</div>
               <div style={styles.eventInfo}>
-                <p style={styles.eventType}>{getEventTypeLabel(event.event_type)}</p>
+                <p style={styles.eventType}>{getEventTypeLabel(event.type)}</p>
                 <p style={styles.eventDate}>{formatDateTime(event.created_at)}</p>
               </div>
               <div style={styles.eventCredits}>
@@ -122,7 +122,7 @@ export const UsageView: React.FC = () => {
             <div style={styles.eventDetails}>
               <div style={styles.detailItem}>
                 <span style={styles.detailLabel}>معادل دقیقه:</span>
-                <span style={styles.detailValue}>{formatDecimal(event.equivalent_minutes, 2)}</span>
+                <span style={styles.detailValue}>{formatDecimal(event.equivalent_minutes ?? 0, 2)}</span>
               </div>
 
               {event.transcription_id && (
@@ -132,11 +132,11 @@ export const UsageView: React.FC = () => {
                 </div>
               )}
 
-              {event.duration_seconds !== undefined && (
+              {event.duration_sec !== undefined && event.duration_sec !== null && (
                 <div style={styles.detailItem}>
                   <span style={styles.detailLabel}>مدت زمان:</span>
                   <span style={styles.detailValue}>
-                    {formatDecimal(event.duration_seconds / 60, 1)} دقیقه
+                    {formatDecimal(event.duration_sec / 60, 1)} دقیقه
                   </span>
                 </div>
               )}
@@ -152,7 +152,7 @@ export const UsageView: React.FC = () => {
         ))}
       </div>
 
-      {usage.events.length < usage.total && (
+      {usage.usage.length < usage.total && (
         <div style={styles.loadMoreContainer}>
           <button
             onClick={loadMore}

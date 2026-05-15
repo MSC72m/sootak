@@ -1,7 +1,7 @@
 """add auth tables
 
 Revision ID: 0013_add_auth_tables
-Revises: 0012
+Revises: 0012_add_billing_tables
 Create Date: 2024-05-02
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision: str = "0013_add_auth_tables"
-down_revision: str | None = "0012"
+down_revision: str | None = "0012_add_billing_tables"
 branch_labels: Sequence[str] | None = None
 depends_on: Sequence[str] | None = None
 

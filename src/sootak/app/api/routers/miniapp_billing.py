@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.app.api.dependencies import get_db_session
+from sootak.app.api.dependencies import get_current_user_id, get_db_session
 from sootak.modules.billing.application.entitlement_service import EntitlementService
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
@@ -183,23 +183,12 @@ class ReceiptResponse(BaseModel):
     receipt_data: ReceiptData
 
 
-# Dependency for auth
-
-
-async def get_current_user(
-    # TODO: Extract from JWT token in Authorization header
-) -> str:
-    """Get current user from JWT token."""
-    # Placeholder - will be implemented with auth middleware
-    return "usr_test"
-
-
 # Endpoints
 
 
 @router.get("/balance", response_model=BalanceResponse)
 async def get_balance(
-    user_id: Annotated[str, Depends(get_current_user)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> BalanceResponse:
     """
@@ -247,7 +236,7 @@ async def get_balance(
 
 @router.get("/usage", response_model=UsageHistoryResponse)
 async def get_usage_history(
-    user_id: Annotated[str, Depends(get_current_user)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     start_date: datetime | None = Query(None, description="Start date filter"),
     end_date: datetime | None = Query(None, description="End date filter"),
@@ -294,7 +283,7 @@ async def get_usage_history(
 
 @router.get("/plans", response_model=PlansResponse)
 async def get_plans(
-    user_id: Annotated[str, Depends(get_current_user)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> PlansResponse:
     """
@@ -341,7 +330,7 @@ async def get_plans(
 @router.post("/purchase/initiate", response_model=PurchaseInitiationResponse)
 async def initiate_purchase(
     request: PurchaseInitiationRequest,
-    user_id: Annotated[str, Depends(get_current_user)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> PurchaseInitiationResponse:
     """
@@ -366,16 +355,22 @@ async def initiate_purchase(
 
     # Initiate payment based on method
     if request.payment_method == "zarinpal":
-        if request.type != "subscription":
+        try:
+            if request.type == "subscription":
+                result = await payment_service.initiate_zarinpal_payment(
+                    user_id=user_id,
+                    plan_id=request.plan_id,
+                )
+            else:
+                result = await payment_service.initiate_zarinpal_top_up(
+                    user_id=user_id,
+                    credits=request.credits,
+                )
+        except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Zarinpal only supports subscription purchases",
-            )
-
-        result = await payment_service.initiate_zarinpal_payment(
-            user_id=user_id,
-            plan_id=request.plan_id,
-        )
+                detail=str(exc),
+            ) from exc
 
         return PurchaseInitiationResponse(
             transaction_id=result["transaction_id"],
@@ -412,7 +407,7 @@ async def initiate_purchase(
 
 @router.get("/transactions", response_model=TransactionsResponse)
 async def get_transactions(
-    user_id: Annotated[str, Depends(get_current_user)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     status_filter: str | None = Query(None, description="Filter by status"),
     start_date: datetime | None = Query(None, description="Start date filter"),
@@ -485,7 +480,7 @@ async def get_transactions(
 @router.get("/transactions/{transaction_id}/receipt", response_model=ReceiptResponse)
 async def get_receipt(
     transaction_id: str,
-    user_id: Annotated[str, Depends(get_current_user)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ReceiptResponse:
     """

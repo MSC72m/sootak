@@ -6,6 +6,7 @@ and invalid HMAC signatures.
 """
 
 from datetime import UTC, datetime
+from datetime import timedelta
 import hashlib
 import hmac
 import json
@@ -21,6 +22,7 @@ def create_valid_bale_init_data(
     username: str | None = "testuser",
     language_code: str = "fa",
     auth_date: int | None = None,
+    auth_date_offset: int | None = None,
     query_id: str | None = None,
     start_param: str | None = None,
 ) -> str:
@@ -43,7 +45,9 @@ def create_valid_bale_init_data(
     Returns:
         InitData string with valid HMAC signature
     """
-    if auth_date is None:
+    if auth_date is None and auth_date_offset is not None:
+        auth_date = int((datetime.now(UTC) + timedelta(seconds=auth_date_offset)).timestamp())
+    elif auth_date is None:
         auth_date = int(datetime.now(UTC).timestamp())
 
     # Create user data
@@ -276,4 +280,3 @@ def create_test_user_data(
         user_data["username"] = username
 
     return user_data
-

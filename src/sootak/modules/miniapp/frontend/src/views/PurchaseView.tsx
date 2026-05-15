@@ -18,21 +18,16 @@ export const PurchaseView: React.FC = () => {
   const [searchParams] = useSearchParams();
   
   const planId = searchParams.get('plan_id');
-  const paymentStatus = searchParams.get('status');
+  const purchaseType = searchParams.get('type') === 'top_up' ? 'top_up' : 'subscription';
+  const credits = searchParams.get('credits');
+  const paymentStatus = searchParams.get('payment') || searchParams.get('status');
   
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('zarinpal');
   const [status, setStatus] = useState<PurchaseStatus>('idle');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    // Handle Zarinpal callback
-    if (paymentStatus) {
-      handleZarinpalCallback(paymentStatus);
-    }
-  }, [paymentStatus]);
-
-  const handleZarinpalCallback = async (status: string) => {
-    if (status === 'OK') {
+  const handleZarinpalCallback = React.useCallback(async (status: string) => {
+    if (status === 'OK' || status === 'success' || status === 'already_completed') {
       setStatus('success');
       baleWebApp.showAlert('پرداخت با موفقیت انجام شد! اعتبار شما به‌روزرسانی شد.', () => {
         navigate('/balance');
@@ -41,11 +36,22 @@ export const PurchaseView: React.FC = () => {
       setStatus('error');
       setError('پرداخت لغو شد یا با خطا مواجه شد.');
     }
-  };
+  }, [navigate]);
+
+  useEffect(() => {
+    // Handle Zarinpal callback
+    if (paymentStatus) {
+      handleZarinpalCallback(paymentStatus);
+    }
+  }, [handleZarinpalCallback, paymentStatus]);
 
   const handlePurchase = async () => {
-    if (!planId) {
+    if (purchaseType === 'subscription' && !planId) {
       setError('شناسه پلن مشخص نشده است');
+      return;
+    }
+    if (purchaseType === 'top_up' && !credits) {
+      setError('مقدار اعتبار مشخص نشده است');
       return;
     }
 
@@ -54,7 +60,9 @@ export const PurchaseView: React.FC = () => {
       setError(null);
 
       const response = await apiClient.initiatePurchase({
-        plan_id: planId,
+        type: purchaseType,
+        plan_id: planId || '',
+        credits: credits ? Number(credits) : undefined,
         payment_method: selectedMethod,
       });
 
@@ -67,7 +75,7 @@ export const PurchaseView: React.FC = () => {
         }
       } else if (selectedMethod === 'bale_wallet') {
         // Handle Bale Wallet payment
-        if (response.invoice_id) {
+        if (response.invoice_message_id) {
           await handleBaleWalletPayment(response.transaction_id);
         } else {
           throw new Error('شناسه فاکتور دریافت نشد');
@@ -146,11 +154,22 @@ export const PurchaseView: React.FC = () => {
     setTimeout(poll, 5000);
   };
 
-  if (!planId && !paymentStatus) {
+  if (purchaseType === 'subscription' && !planId && !paymentStatus) {
     return (
       <div style={styles.container}>
         <ErrorMessage
           message="شناسه پلن مشخص نشده است"
+          onRetry={() => navigate('/plans')}
+        />
+      </div>
+    );
+  }
+
+  if (purchaseType === 'top_up' && !credits && !paymentStatus) {
+    return (
+      <div style={styles.container}>
+        <ErrorMessage
+          message="مقدار اعتبار مشخص نشده است"
           onRetry={() => navigate('/plans')}
         />
       </div>

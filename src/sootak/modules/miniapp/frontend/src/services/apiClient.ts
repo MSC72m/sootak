@@ -14,32 +14,50 @@ export interface AuthResponse {
 }
 
 export interface BalanceResponse {
-  total_credits: number;
-  available_credits: number;
-  reserved_credits: number;
-  equivalent_minutes: number;
-  current_plan?: {
-    name: string;
-    tier: string;
+  balance: {
+    total_credits: number;
+    available_credits: number;
+    reserved_credits: number;
+    equivalent_minutes: number;
   };
+  current_plan: {
+    id: string;
+    name: string;
+    name_fa: string;
+    tier: string;
+    expires_at?: string | null;
+    features: PlanFeatures;
+  } | null;
+  usage_summary?: {
+    current_period_credits_used: number;
+    current_period_minutes: number;
+    period_start: string;
+  } | null;
 }
 
 export interface UsageEvent {
   id: string;
-  event_type: string;
+  type: string;
   credits_deducted: number;
-  equivalent_minutes: number;
+  equivalent_minutes?: number | null;
   created_at: string;
-  transcription_id?: string;
-  duration_seconds?: number;
-  feature_type?: string;
+  transcription_id?: string | null;
+  duration_sec?: number | null;
+  feature_type?: string | null;
 }
 
 export interface UsageResponse {
-  events: UsageEvent[];
+  usage: UsageEvent[];
   total: number;
-  page: number;
-  page_size: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PlanFeatures {
+  ai_features_enabled: boolean;
+  requests_per_hour: number;
+  concurrent_jobs: number;
+  priority_processing: boolean;
 }
 
 export interface Plan {
@@ -49,44 +67,47 @@ export interface Plan {
   tier: string;
   price_toman: number;
   credits: number;
-  is_active: boolean;
-  features: {
-    ai_features_enabled: boolean;
-    requests_per_hour: number;
-    concurrent_jobs: number;
-    priority_processing: boolean;
-  };
+  price_per_credit_toman: number;
+  validity_period_days?: number | null;
+  features: PlanFeatures;
 }
 
 export interface PlansResponse {
-  subscription_plans: Plan[];
+  plans: Plan[];
   top_up_options: Array<{
-    id: string;
     credits: number;
     price_toman: number;
+    price_per_credit_toman: number;
   }>;
 }
 
 export interface Transaction {
   id: string;
-  transaction_type: string;
+  type: string;
   amount_toman: number;
   credits_added: number;
   payment_method: string;
   status: string;
   created_at: string;
-  plan_name?: string;
+  completed_at?: string | null;
+  plan?: {
+    id: string;
+    name: string;
+    name_fa: string;
+  } | null;
 }
 
 export interface TransactionsResponse {
   transactions: Transaction[];
   total: number;
-  page: number;
-  page_size: number;
+  limit: number;
+  offset: number;
 }
 
 export interface PurchaseInitiateRequest {
+  type?: 'subscription' | 'top_up';
   plan_id: string;
+  credits?: number;
   payment_method: 'zarinpal' | 'bale_wallet';
 }
 
@@ -94,7 +115,7 @@ export interface PurchaseInitiateResponse {
   transaction_id: string;
   payment_url?: string;
   authority?: string;
-  invoice_id?: string;
+  invoice_message_id?: number;
 }
 
 /**
@@ -147,8 +168,7 @@ class ApiClient {
     });
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'خطا در احراز هویت' }));
-      throw new Error(error.detail || 'خطا در احراز هویت');
+      throw new Error(await this.getErrorMessage(response, 'خطا در احراز هویت'));
     }
 
     return response.json();
@@ -165,7 +185,8 @@ class ApiClient {
    * Get usage history with pagination
    */
   async getUsage(page: number = 1, pageSize: number = 20): Promise<UsageResponse> {
-    return this.authenticatedRequest(`/v1/miniapp/usage?page=${page}&page_size=${pageSize}`);
+    const offset = (page - 1) * pageSize;
+    return this.authenticatedRequest(`/v1/miniapp/usage?limit=${pageSize}&offset=${offset}`);
   }
 
   /**
@@ -179,7 +200,8 @@ class ApiClient {
    * Get transaction history with pagination
    */
   async getTransactions(page: number = 1, pageSize: number = 20, status?: string): Promise<TransactionsResponse> {
-    let url = `/v1/miniapp/transactions?page=${page}&page_size=${pageSize}`;
+    const offset = (page - 1) * pageSize;
+    let url = `/v1/miniapp/transactions?limit=${pageSize}&offset=${offset}`;
     if (status) {
       url += `&status=${status}`;
     }
@@ -195,7 +217,7 @@ class ApiClient {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(request),
+      body: JSON.stringify({ type: 'subscription', ...request }),
     });
   }
 
@@ -251,11 +273,27 @@ class ApiClient {
 
     // Handle other error responses
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'خطا در ارتباط با سرور' }));
-      throw new Error(error.detail || 'خطا در ارتباط با سرور');
+      throw new Error(await this.getErrorMessage(response, 'خطا در ارتباط با سرور'));
     }
 
     return response.json();
+  }
+
+  private async getErrorMessage(response: Response, fallback: string): Promise<string> {
+    const error = await response.json().catch(() => null);
+    if (typeof error?.detail === 'string') {
+      return error.detail;
+    }
+    if (typeof error?.detail?.message_fa === 'string') {
+      return error.detail.message_fa;
+    }
+    if (typeof error?.detail?.message === 'string') {
+      return error.detail.message;
+    }
+    if (typeof error?.error?.message === 'string') {
+      return error.error.message;
+    }
+    return fallback;
   }
 }
 

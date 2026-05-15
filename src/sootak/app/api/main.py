@@ -87,7 +87,7 @@ class BaleCSPMiddleware(BaseHTTPMiddleware):
         # This allows the miniapp to be loaded in an iframe from Bale domains
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://web.bale.ai; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://web.bale.ai https://tapi.bale.ai; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https:; "
             "font-src 'self' data:; "
@@ -98,7 +98,8 @@ class BaleCSPMiddleware(BaseHTTPMiddleware):
 
         # Ensure X-Frame-Options is NOT set (it would block iframe embedding)
         # Remove it if it was set by any other middleware
-        response.headers.pop("X-Frame-Options", None)
+        if "X-Frame-Options" in response.headers:
+            del response.headers["X-Frame-Options"]
 
         return response
 

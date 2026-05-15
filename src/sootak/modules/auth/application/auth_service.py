@@ -241,18 +241,18 @@ class AuthService:
         provider_name = self._adapter.get_provider_name()
         user_id = f"{provider_name}:{provider_user_id}"
 
-        # Check if user exists
-        user = await session.get(UserModel, user_id)
-        if user is None:
-            # Create new user
-            user = UserModel(
-                id=user_id,
-                preferred_language="fa",  # Default to Persian
-                is_active=True,
-            )
-            session.add(user)
-            await session.flush()
+        if user := await session.get(UserModel, user_id):
+            return user.id
 
-            logger.info(f"New user created: user_id={user_id}")
+        # Create new user
+        user = UserModel(
+            id=user_id,
+            preferred_language="fa",  # Default to Persian
+            is_active=True,
+        )
+        session.add(user)
+        await session.flush()
+
+        logger.info(f"New user created: user_id={user_id}")
 
         return user_id

@@ -10,14 +10,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.app.api.dependencies import get_auth_service, get_db_session
+from sootak.app.api.dependencies import (
+    get_auth_service,
+    get_current_auth_payload,
+    get_current_bearer_token,
+    get_db_session,
+)
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.presentation.schemas import (
     AuthExchangeRequest,
     AuthExchangeResponse,
-    TokenRevokeRequest,
     TokenRevokeResponse,
-    TokenValidationRequest,
     TokenValidationResponse,
 )
 
@@ -112,28 +115,9 @@ async def exchange_init_data(
 
 @router.post("/validate", response_model=TokenValidationResponse)
 async def validate_token(
-    request: TokenValidationRequest,
-    session: Annotated[AsyncSession, Depends(get_db_session)],
-    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    payload: Annotated[dict, Depends(get_current_auth_payload)],
 ) -> TokenValidationResponse:
-    """Validate a session token.
-
-    Args:
-        request: Token validation request
-        session: Database session
-        auth_service: Authentication service
-
-    Returns:
-        Token validation result
-    """
-    payload = await auth_service.validate_token(request.token, session)
-
-    if payload is None:
-        return TokenValidationResponse(
-            valid=False,
-            user_id=None,
-            provider=None,
-        )
+    """Validate the bearer session token."""
 
     return TokenValidationResponse(
         valid=True,
@@ -144,22 +128,13 @@ async def validate_token(
 
 @router.post("/revoke", response_model=TokenRevokeResponse)
 async def revoke_token(
-    request: TokenRevokeRequest,
+    token: Annotated[str, Depends(get_current_bearer_token)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> TokenRevokeResponse:
-    """Revoke a session token.
-
-    Args:
-        request: Token revoke request
-        session: Database session
-        auth_service: Authentication service
-
-    Returns:
-        Token revocation result
-    """
+    """Revoke the bearer session token."""
     try:
-        await auth_service.revoke_token(request.token, session)
+        await auth_service.revoke_token(token, session)
         return TokenRevokeResponse(
             success=True,
             message="Token revoked successfully",
@@ -170,4 +145,3 @@ async def revoke_token(
             success=False,
             message=f"Token revocation failed: {exc!s}",
         )
-

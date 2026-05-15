@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { baleWebApp } from './services/baleWebApp';
 import { Layout } from './components/Layout';
@@ -150,21 +150,56 @@ const AppRoutes: React.FC = () => {
   );
 };
 
+function getInitialRoute(): string {
+  const currentPath = window.location.pathname.replace(/^\/miniapp/, '') || '/';
+  const currentSearch = window.location.search || '';
+  const startParam = baleWebApp.getStartParam();
+
+  if (startParam) {
+    const params = new URLSearchParams(startParam);
+    const view = params.get('view');
+    const routeByView: Record<string, string> = {
+      balance: '/balance',
+      usage: '/usage',
+      plans: '/plans',
+      transactions: '/transactions',
+      purchase: '/purchase',
+    };
+    if (view && routeByView[view]) {
+      params.delete('view');
+      const query = params.toString();
+      return query ? `${routeByView[view]}?${query}` : routeByView[view];
+    }
+  }
+
+  if (currentSearch.includes('payment=') || currentSearch.includes('status=')) {
+    return `/purchase${currentSearch}`;
+  }
+
+  if (currentPath !== '/') {
+    return `${currentPath}${currentSearch}`;
+  }
+
+  return currentSearch ? `/balance${currentSearch}` : '/balance';
+}
+
 /**
  * Main App Component
  */
 const App: React.FC = () => {
+  baleWebApp.initialize();
+
   useEffect(() => {
     // Initialize Bale WebApp SDK
     baleWebApp.initialize();
   }, []);
 
   return (
-    <BrowserRouter>
+    <MemoryRouter initialEntries={[getInitialRoute()]}>
       <AuthProvider>
         <AppRoutes />
       </AuthProvider>
-    </BrowserRouter>
+    </MemoryRouter>
   );
 };
 

@@ -166,7 +166,7 @@ export const TransactionView: React.FC = () => {
             <div style={componentStyles.transactionHeader}>
               <div style={componentStyles.transactionInfo}>
                 <p style={componentStyles.transactionType}>
-                  {getTransactionTypeLabel(transaction.transaction_type)}
+                  {getTransactionTypeLabel(transaction.type)}
                 </p>
                 <p style={componentStyles.transactionDate}>
                   {formatDateTime(transaction.created_at)}
@@ -207,11 +207,11 @@ export const TransactionView: React.FC = () => {
                 </span>
               </div>
 
-              {transaction.plan_name && (
+              {transaction.plan && (
                 <div style={componentStyles.detailRow}>
                   <span style={componentStyles.detailLabel}>پلن:</span>
                   <span style={componentStyles.detailValue}>
-                    {transaction.plan_name}
+                    {transaction.plan.name_fa || transaction.plan.name}
                   </span>
                 </div>
               )}

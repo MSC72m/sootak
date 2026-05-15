@@ -82,7 +82,11 @@ class TestJWTTokenGeneration:
         exp_datetime = datetime.fromtimestamp(exp_timestamp, UTC)
 
         # Expiration should be approximately 24 hours from now
-        expected_exp_min = before_generation + timedelta(hours=TEST_JWT_EXPIRATION_HOURS)
+        # PyJWT serializes datetimes as integer Unix seconds, so allow for
+        # sub-second truncation during encode/decode.
+        expected_exp_min = (
+            before_generation + timedelta(hours=TEST_JWT_EXPIRATION_HOURS, seconds=-1)
+        )
         expected_exp_max = after_generation + timedelta(hours=TEST_JWT_EXPIRATION_HOURS)
 
         assert expected_exp_min <= exp_datetime <= expected_exp_max

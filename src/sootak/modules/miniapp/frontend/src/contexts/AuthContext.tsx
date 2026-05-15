@@ -51,32 +51,61 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   }, []);
 
   /**
-   * Check if user is authenticated by validating stored token
+   * Login user by exchanging Bale InitData for JWT token
+   */
+  const applyAuthResponse = React.useCallback((response: AuthResponse): void => {
+    apiClient.setToken(response.token);
+    setUserId(response.user_id);
+    setBaleUserId(response.bale_user_id);
+    setUsername(response.username || null);
+    setFirstName(response.first_name || null);
+    setLastName(response.last_name || null);
+    setIsAuthenticated(true);
+  }, []);
+
+  const exchangeBaleInitData = React.useCallback(async (): Promise<void> => {
+    const initData = baleWebApp.getInitData();
+    if (!initData) {
+      throw new Error('InitData در دسترس نیست');
+    }
+
+    const response: AuthResponse = await apiClient.exchangeInitData(initData);
+    applyAuthResponse(response);
+  }, [applyAuthResponse]);
+
+  const login = React.useCallback(async (): Promise<void> => {
+    try {
+      setIsLoading(true);
+      await exchangeBaleInitData();
+    } catch (error) {
+      console.error('Login failed:', error);
+      clearUserData();
+      setIsAuthenticated(false);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [clearUserData, exchangeBaleInitData]);
+
+  /**
+   * Check stored token first, then silently recover with Bale InitData when possible.
    */
   const checkAuth = React.useCallback(async (): Promise<void> => {
     try {
       setIsLoading(true);
       const token = apiClient.getToken();
-      
-      if (!token) {
-        setIsAuthenticated(false);
-        return;
+
+      if (token) {
+        const result = await apiClient.validateToken();
+        if (result.valid) {
+          setIsAuthenticated(true);
+          setUserId(result.user_id || null);
+          return;
+        }
       }
 
-      // Validate token with backend
-      const result = await apiClient.validateToken();
-      
-      if (result.valid) {
-        setIsAuthenticated(true);
-        setUserId(result.user_id || null);
-        // Note: We don't get full user info from validate endpoint
-        // If needed, we could add a separate endpoint to fetch user profile
-      } else {
-        // Token is invalid, clear it
-        apiClient.clearToken();
-        setIsAuthenticated(false);
-        clearUserData();
-      }
+      apiClient.clearToken();
+      await exchangeBaleInitData();
     } catch (error) {
       console.error('Auth check failed:', error);
       apiClient.clearToken();
@@ -85,50 +114,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     } finally {
       setIsLoading(false);
     }
-  }, [clearUserData]);
+  }, [clearUserData, exchangeBaleInitData]);
 
   // Check authentication status on mount
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
-
-  /**
-   * Login user by exchanging Bale InitData for JWT token
-   */
-  const login = React.useCallback(async (): Promise<void> => {
-    try {
-      setIsLoading(true);
-      
-      // Get InitData from Bale WebApp SDK
-      const initData = baleWebApp.getInitData();
-      
-      if (!initData) {
-        throw new Error('InitData در دسترس نیست');
-      }
-
-      // Exchange InitData for JWT token
-      const response: AuthResponse = await apiClient.exchangeInitData(initData);
-      
-      // Store token
-      apiClient.setToken(response.token);
-      
-      // Update state with user info
-      setUserId(response.user_id);
-      setBaleUserId(response.bale_user_id);
-      setUsername(response.username || null);
-      setFirstName(response.first_name || null);
-      setLastName(response.last_name || null);
-      setIsAuthenticated(true);
-      
-      console.log('Login successful', { userId: response.user_id });
-    } catch (error) {
-      console.error('Login failed:', error);
-      clearUserData();
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [clearUserData]);
 
   /**
    * Logout user by revoking token and clearing state

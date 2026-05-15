@@ -4,12 +4,14 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiClient, type BalanceResponse } from '../services/apiClient';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { formatNumber, formatDecimal } from '../utils/persian';
 
 export const BalanceView: React.FC = () => {
+  const navigate = useNavigate();
   const [balance, setBalance] = useState<BalanceResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,25 +54,25 @@ export const BalanceView: React.FC = () => {
         <div style={styles.grid}>
           <div style={{ ...styles.statCard, ...styles.statCardBlue }}>
             <p style={styles.statLabel}>اعتبار کل</p>
-            <p style={styles.statValue}>{formatNumber(balance.total_credits)}</p>
+            <p style={styles.statValue}>{formatNumber(balance.balance.total_credits)}</p>
             <p style={styles.statUnit}>واحد</p>
           </div>
           
           <div style={{ ...styles.statCard, ...styles.statCardGreen }}>
             <p style={styles.statLabel}>اعتبار قابل استفاده</p>
-            <p style={styles.statValue}>{formatNumber(balance.available_credits)}</p>
+            <p style={styles.statValue}>{formatNumber(balance.balance.available_credits)}</p>
             <p style={styles.statUnit}>واحد</p>
           </div>
           
           <div style={{ ...styles.statCard, ...styles.statCardYellow }}>
             <p style={styles.statLabel}>اعتبار رزرو شده</p>
-            <p style={styles.statValue}>{formatNumber(balance.reserved_credits)}</p>
+            <p style={styles.statValue}>{formatNumber(balance.balance.reserved_credits)}</p>
             <p style={styles.statUnit}>واحد</p>
           </div>
           
           <div style={{ ...styles.statCard, ...styles.statCardPurple }}>
             <p style={styles.statLabel}>معادل دقیقه</p>
-            <p style={styles.statValue}>{formatDecimal(balance.equivalent_minutes, 1)}</p>
+            <p style={styles.statValue}>{formatDecimal(balance.balance.equivalent_minutes, 1)}</p>
             <p style={styles.statUnit}>دقیقه</p>
           </div>
         </div>
@@ -78,7 +80,7 @@ export const BalanceView: React.FC = () => {
         {balance.current_plan ? (
           <div style={styles.planCard}>
             <p style={styles.planLabel}>پلن فعلی</p>
-            <p style={styles.planName}>{balance.current_plan.name}</p>
+            <p style={styles.planName}>{balance.current_plan.name_fa || balance.current_plan.name}</p>
             <p style={styles.planTier}>سطح: {balance.current_plan.tier}</p>
           </div>
         ) : (
@@ -92,7 +94,7 @@ export const BalanceView: React.FC = () => {
             </p>
             <button
               style={styles.noPlanButton}
-              onClick={() => window.location.href = '/plans'}
+              onClick={() => navigate('/plans')}
             >
               مشاهده پلن‌ها
             </button>

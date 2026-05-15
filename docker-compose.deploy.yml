@@ -32,6 +32,9 @@ services:
   app:
     image: ${SOOTAK_IMAGE:-ghcr.io/msc72m/sootak:latest}
     restart: unless-stopped
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     ports:
       - "8000:8000"
     depends_on:
@@ -91,6 +94,9 @@ services:
   worker:
     image: ${SOOTAK_IMAGE:-ghcr.io/msc72m/sootak:latest}
     restart: unless-stopped
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     depends_on:
       - postgres
       - rabbitmq
@@ -162,6 +168,9 @@ services:
   bale-ingress:
     image: ${SOOTAK_IMAGE:-ghcr.io/msc72m/sootak:latest}
     restart: unless-stopped
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     depends_on:
       - app
       - worker

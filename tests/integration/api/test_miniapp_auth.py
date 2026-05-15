@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.api.dependencies import get_bale_auth_adapter
 from sootak.app.main import app
+from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.transcription.infrastructure.models import UserModel
 from tests.factories.auth_factories import create_valid_bale_init_data
 
@@ -21,7 +23,13 @@ TEST_JWT_EXPIRATION_HOURS = 24
 @pytest.fixture
 def client() -> TestClient:
     """Create a test client."""
-    return TestClient(app)
+    app.dependency_overrides[get_bale_auth_adapter] = lambda: BaleAuthAdapter(
+        bot_token=TEST_BOT_TOKEN,
+        max_init_data_age=3600,
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -146,7 +154,7 @@ class TestTokenValidationEndpoint:
         # Validate token
         response = client.post(
             "/v1/miniapp/auth/validate",
-            json={"token": token},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 200
@@ -159,24 +167,20 @@ class TestTokenValidationEndpoint:
         # Validate invalid token
         response = client.post(
             "/v1/miniapp/auth/validate",
-            json={"token": "invalid_token_xyz"},
+            headers={"Authorization": "Bearer invalid_token_xyz"},
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["valid"] is False
+        assert response.status_code == 401
 
     def test_validate_malformed_token(self, client: TestClient) -> None:
         """Test validating a malformed token."""
         # Validate malformed token
         response = client.post(
             "/v1/miniapp/auth/validate",
-            json={"token": "not.a.jwt"},
+            headers={"Authorization": "Bearer not.a.jwt"},
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["valid"] is False
+        assert response.status_code == 401
 
 
 class TestTokenRevokeEndpoint:
@@ -202,7 +206,7 @@ class TestTokenRevokeEndpoint:
         # Revoke token
         response = client.post(
             "/v1/miniapp/auth/revoke",
-            json={"token": token},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 200
@@ -212,19 +216,17 @@ class TestTokenRevokeEndpoint:
         # Verify token is revoked
         validate_response = client.post(
             "/v1/miniapp/auth/validate",
-            json={"token": token},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
-        assert validate_response.status_code == 200
-        validate_data = validate_response.json()
-        assert validate_data["valid"] is False
+        assert validate_response.status_code == 401
 
     def test_revoke_invalid_token(self, client: TestClient) -> None:
         """Test revoking an invalid token."""
         # Revoke invalid token
         response = client.post(
             "/v1/miniapp/auth/revoke",
-            json={"token": "invalid_token_xyz"},
+            headers={"Authorization": "Bearer invalid_token_xyz"},
         )
 
         # Should still return success (idempotent)
@@ -243,7 +245,7 @@ class TestAuthErrorHandling:
             json={"init_data": ""},
         )
 
-        assert response.status_code == 401
+        assert response.status_code == 422
 
     def test_exchange_with_malformed_json(self, client: TestClient) -> None:
         """Test exchanging with malformed JSON."""
@@ -259,16 +261,14 @@ class TestAuthErrorHandling:
         """Test validating without token."""
         response = client.post(
             "/v1/miniapp/auth/validate",
-            json={},
         )
 
-        assert response.status_code in [400, 422]
+        assert response.status_code == 401
 
     def test_revoke_with_missing_token(self, client: TestClient) -> None:
         """Test revoking without token."""
         response = client.post(
             "/v1/miniapp/auth/revoke",
-            json={},
         )
 
-        assert response.status_code in [400, 422]
+        assert response.status_code == 401

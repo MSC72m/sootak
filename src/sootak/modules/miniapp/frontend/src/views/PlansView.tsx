@@ -77,10 +77,8 @@ export const PlansView: React.FC = () => {
 
       {/* Subscription Plans */}
       <div style={styles.plansList}>
-        {plans.subscription_plans
-          .filter(plan => plan.is_active)
-          .map((plan) => {
-            const pricePerCredit = plan.credits > 0 ? plan.price_toman / plan.credits : 0;
+        {plans.plans.map((plan) => {
+            const pricePerCredit = plan.price_per_credit_toman;
             
             return (
               <div key={plan.id} style={styles.planCard}>
@@ -161,10 +159,10 @@ export const PlansView: React.FC = () => {
 
           <div style={styles.topUpList}>
             {plans.top_up_options.map((option) => {
-              const pricePerCredit = option.credits > 0 ? option.price_toman / option.credits : 0;
+              const pricePerCredit = option.price_per_credit_toman;
               
               return (
-                <div key={option.id} style={styles.topUpCard}>
+                <div key={`${option.credits}-${option.price_toman}`} style={styles.topUpCard}>
                   <div style={styles.topUpInfo}>
                     <p style={styles.topUpCredits}>{formatNumber(option.credits)}</p>
                     <p style={styles.topUpLabel}>واحد اعتبار</p>
@@ -176,7 +174,7 @@ export const PlansView: React.FC = () => {
                     </p>
                   </div>
                   <button
-                    onClick={() => handleSelectPlan(option.id)}
+                    onClick={() => navigate(`/purchase?credits=${option.credits}&type=top_up`)}
                     style={styles.topUpButton}
                   >
                     خرید

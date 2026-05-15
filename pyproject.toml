@@ -28,6 +28,7 @@ dependencies = [
     "webrtcvad>=2.0.10",
     "aiopathlib>=0.7.0",
     "redis>=6.4.0",
+    "pyjwt>=2.12.1",
 ]
 
 [project.optional-dependencies]

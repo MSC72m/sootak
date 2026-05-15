@@ -1,7 +1,7 @@
 """add billing tables
 
-Revision ID: 0012
-Revises: 0011
+Revision ID: 0012_add_billing_tables
+Revises: 0011_add_transcription_failure_metadata
 Create Date: 2024-05-02 12:00:00.000000
 
 """
@@ -11,8 +11,8 @@ from sqlalchemy.dialects import postgresql
 
 
 # revision identifiers, used by Alembic.
-revision = '0012'
-down_revision = '0011'
+revision = '0012_add_billing_tables'
+down_revision = '0011_add_transcription_failure_metadata'
 branch_labels = None
 depends_on = None
 

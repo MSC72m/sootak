@@ -99,6 +99,9 @@ interface BaleWebApp {
 
 declare global {
   interface Window {
+    Bale?: {
+      WebApp: BaleWebApp;
+    };
     Telegram?: {
       WebApp: BaleWebApp;
     };
@@ -121,8 +124,10 @@ class BaleWebAppService {
       return;
     }
 
-    if (window.Telegram?.WebApp) {
-      this.webApp = window.Telegram.WebApp;
+    const webApp = window.Bale?.WebApp ?? window.Telegram?.WebApp;
+
+    if (webApp) {
+      this.webApp = webApp;
       this.webApp.ready();
       this.webApp.expand();
       this.isInitialized = true;
@@ -141,9 +146,7 @@ class BaleWebAppService {
    */
   getInitData(): string {
     if (!this.webApp) {
-      // Development mode - return mock data
-      console.warn('Using mock InitData for development');
-      return 'mock_init_data_for_development';
+      return '';
     }
     return this.webApp.initData;
   }

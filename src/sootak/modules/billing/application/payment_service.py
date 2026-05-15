@@ -170,6 +170,76 @@ class PaymentService:
             await self._session.commit()
             raise
 
+    async def initiate_zarinpal_top_up(
+        self, user_id: str, credits: int
+    ) -> dict[str, Any]:
+        """Initiate Zarinpal payment for a fixed top-up option."""
+        top_up_prices = {
+            100: 12000,
+            500: 55000,
+            1000: 100000,
+        }
+        amount_toman = top_up_prices.get(credits)
+        if amount_toman is None:
+            raise ValueError(f"Unsupported top-up credit amount: {credits}")
+
+        transaction_id = new_id("txn")
+        transaction = Transaction(
+            id=transaction_id,
+            user_id=user_id,
+            type=TransactionType.TOP_UP,
+            amount_toman=amount_toman,
+            credits_added=credits,
+            payment_method=PaymentMethod.ZARINPAL,
+            status=TransactionStatus.INITIATED,
+        )
+
+        await self._transaction_repo.create_transaction(transaction)
+        callback_url = f"{self._settings.zarinpal_callback_url}?transaction_id={transaction_id}"
+
+        try:
+            gateway = self._get_gateway("zarinpal")
+            request = PaymentInitiationRequest(
+                amount=amount_toman,
+                description=f"شارژ {credits} اعتبار سوتک",
+                callback_url=callback_url,
+                transaction_id=transaction_id,
+                metadata={
+                    "user_id": user_id,
+                    "credits": credits,
+                    "type": TransactionType.TOP_UP.value,
+                },
+            )
+            result = await gateway.initiate_payment(request)
+
+            if not result.success:
+                raise Exception(result.error_message or "Payment initiation failed")
+
+            await self._transaction_repo.update_transaction(
+                transaction_id=transaction_id,
+                updates={
+                    "status": TransactionStatus.PENDING,
+                    "payment_gateway_id": result.gateway_payment_id,
+                },
+            )
+            await self._session.commit()
+
+            return {
+                "transaction_id": transaction_id,
+                "authority": result.gateway_payment_id,
+                "payment_url": result.payment_url,
+            }
+        except Exception as exc:
+            await self._transaction_repo.update_transaction(
+                transaction_id=transaction_id,
+                updates={
+                    "status": TransactionStatus.FAILED,
+                    "error_message": str(exc),
+                },
+            )
+            await self._session.commit()
+            raise
+
     async def verify_zarinpal_callback(
         self, authority: str, status: str
     ) -> dict[str, Any]:
@@ -463,9 +533,20 @@ class PaymentService:
             },
         )
 
-        # Add credits to user
-        plan = await self._plan_repo.get_plan(transaction.plan_id)
-        if plan:
+        if transaction.type == TransactionType.TOP_UP:
+            await self._billing_service.add_credits(
+                user_id=transaction.user_id,
+                amount=transaction.credits_added,
+                source=CreditSource.TOP_UP,
+                transaction_id=transaction.id,
+                expiration_days=self._settings.billing_topup_credits_expire_days,
+                metadata={"type": TransactionType.TOP_UP.value},
+            )
+        elif transaction.plan_id:
+            plan = await self._plan_repo.get_plan(transaction.plan_id)
+            if plan is None:
+                raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
+
             expiration_days = plan.validity_period_days
 
             await self._billing_service.add_credits(
