@@ -31,7 +31,7 @@ def upgrade() -> None:
     )
 
     # Create indexes for token lookup and cleanup
-    op.create_unique_index('idx_auth_tokens_hash', 'auth_tokens', ['token_hash'])
+    op.create_index('idx_auth_tokens_hash', 'auth_tokens', ['token_hash'], unique=True)
     op.create_index('idx_auth_tokens_user', 'auth_tokens', ['user_id', 'expires_at'])
     op.create_index('idx_auth_tokens_expires', 'auth_tokens', ['expires_at'])
 
