@@ -357,11 +357,13 @@ async def initiate_purchase(
     if request.payment_method == "zarinpal":
         try:
             if request.type == "subscription":
+                assert request.plan_id is not None
                 result = await payment_service.initiate_zarinpal_payment(
                     user_id=user_id,
                     plan_id=request.plan_id,
                 )
             else:
+                assert request.credits is not None
                 result = await payment_service.initiate_zarinpal_top_up(
                     user_id=user_id,
                     credits=request.credits,
@@ -388,6 +390,7 @@ async def initiate_purchase(
         # TODO: Get chat_id from user context
         chat_id = 0  # Placeholder
 
+        assert request.plan_id is not None
         result = await payment_service.initiate_bale_wallet_payment(
             user_id=user_id,
             chat_id=chat_id,
