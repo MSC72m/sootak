@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sootak.common.config import get_settings
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
+from sootak.modules.billing.application.entitlement_service import EntitlementService
+from sootak.modules.intelligence.application.services import SummaryService
+from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.modules.transcription.infrastructure.repositories import (
@@ -51,6 +54,18 @@ def get_upload_service(
     return UploadService(
         repository=repository,
         storage=storage,
+    )
+
+
+def get_summary_service(
+    session: AsyncSession = Depends(get_db_session),
+    queue_publisher = Depends(get_publisher),
+) -> SummaryService:
+    return SummaryService(
+        intelligence_repository=SqlAlchemyIntelligenceRepository(session),
+        transcription_repository=SqlAlchemyTranscriptionRepository(session),
+        queue_publisher=queue_publisher,
+        entitlement_service=EntitlementService(session),
     )
 
 

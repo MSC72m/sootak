@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "0011_add_transcription_failure_metadata"
+revision: str = "0011_failure_metadata"
 down_revision: str | None = "0010_widen_multipart_upload_id"
 branch_labels: Sequence[str] | None = None
 depends_on: Sequence[str] | None = None

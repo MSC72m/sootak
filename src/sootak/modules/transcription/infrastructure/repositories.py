@@ -298,7 +298,10 @@ class SqlAlchemyTranscriptionRepository:
 
         if session.transcription_id:
             transcription = await self._session.get(TranscriptionModel, session.transcription_id)
-            if transcription is not None and status in {UploadStatus.INITIATED, UploadStatus.UPLOADING}:
+            if transcription is not None and status in {
+                UploadStatus.INITIATED,
+                UploadStatus.UPLOADING,
+            }:
                 transcription.status = TranscriptionStatus.UPLOADING
                 base = transcription_progress_for_status(TranscriptionStatus.UPLOADING)
                 queued = transcription_progress_for_status(TranscriptionStatus.QUEUED)
@@ -338,7 +341,9 @@ class SqlAlchemyTranscriptionRepository:
                     if status in {UploadStatus.INITIATED, UploadStatus.UPLOADING}
                     else transcription.status
                 )
-                transcription.progress_percentage = max(0, min(queued_progress, session.progress_percentage))
+                transcription.progress_percentage = max(
+                    0, min(queued_progress, session.progress_percentage)
+                )
 
         await self._session.commit()
 
@@ -543,7 +548,9 @@ class SqlAlchemyTranscriptionRepository:
         chunks = list((await self._session.execute(stmt)).scalars().all())
 
         transcription.chunk_done = sum(1 for chunk in chunks if chunk.status == ChunkStatus.DONE)
-        transcription.chunk_failed = sum(1 for chunk in chunks if chunk.status == ChunkStatus.FAILED)
+        transcription.chunk_failed = sum(
+            1 for chunk in chunks if chunk.status == ChunkStatus.FAILED
+        )
 
         next_index = 0
         assembled_parts: list[str] = []
@@ -558,7 +565,11 @@ class SqlAlchemyTranscriptionRepository:
         assembled_text = " ".join(part for part in assembled_parts if part).strip()
         previous_text = transcription.partial_text or ""
         if assembled_text != previous_text:
-            delta_text = assembled_text[len(previous_text) :].strip() if assembled_text.startswith(previous_text) else assembled_text
+            delta_text = (
+                assembled_text[len(previous_text) :].strip()
+                if assembled_text.startswith(previous_text)
+                else assembled_text
+            )
             transcription.partial_text = assembled_text
             transcription.partial_revision = max(0, transcription.partial_revision or 0) + 1
             self._session.add(
@@ -695,7 +706,8 @@ class SqlAlchemyTranscriptionRepository:
             select(TranscriptionChunkModel)
             .join(
                 IdempotencyRecordModel,
-                IdempotencyRecordModel.scope_key == ("transcription.chunk:" + TranscriptionChunkModel.id),
+                IdempotencyRecordModel.scope_key
+                == ("transcription.chunk:" + TranscriptionChunkModel.id),
             )
             .where(
                 TranscriptionChunkModel.transcription_id == transcription_id,
@@ -719,10 +731,9 @@ class SqlAlchemyTranscriptionRepository:
             age_sec = max(
                 0.0,
                 (
-                    now - (
-                        chunk.processing_started_at
-                        or chunk.updated_at
-                        or chunk.created_at
+                    now
+                    - (
+                        chunk.processing_started_at or chunk.updated_at or chunk.created_at
                     ).astimezone(UTC)
                 ).total_seconds(),
             )

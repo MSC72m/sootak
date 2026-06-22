@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from sootak.common.config import get_settings
+from sootak.modules.billing.application.services import BillingService
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
@@ -11,6 +12,9 @@ from sootak.modules.clients.bale.worker_services import (
     BaleOrchestrateWorkerService,
 )
 from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
+from sootak.modules.intelligence.application.generators import SummaryGenerator, TasksGenerator
+from sootak.modules.intelligence.application.worker_services import IntelligenceRunWorkerService
+from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
 from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
@@ -20,6 +24,7 @@ from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
 from sootak.platform.container.providers import (
+    get_ai_client,
     get_asr_adapter,
     get_asr_call_limiter,
     get_chunking,
@@ -34,6 +39,7 @@ from sootak.platform.queue.contracts import (
     AdapterBaleMediaIngestPayload,
     AdapterBaleOrchestratePayload,
     ChunkPayload,
+    IntelligenceRunPayload,
     MessageEnvelope,
     MessageType,
     PreparePayload,
@@ -166,3 +172,20 @@ async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
         filename=payload.filename,
         file_size_bytes=payload.file_size_bytes,
     )
+
+
+@broker.task(task_name=MessageType.INTELLIGENCE_RUN_V1)
+async def intelligence_run_task(message: dict[str, Any]) -> None:
+    envelope = MessageEnvelope.model_validate(message)
+    payload = IntelligenceRunPayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_intelligence_run)
+
+    async with SessionFactory() as session:
+        service = IntelligenceRunWorkerService(
+            intelligence_repository=SqlAlchemyIntelligenceRepository(session),
+            transcription_repository=SqlAlchemyTranscriptionRepository(session),
+            summary_generator=SummaryGenerator(ai_client=get_ai_client()),
+            tasks_generator=TasksGenerator(ai_client=get_ai_client()),
+            billing_service=BillingService(session),
+        )
+        await service.handle(envelope, payload)

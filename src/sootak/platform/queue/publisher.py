@@ -4,6 +4,7 @@ from taskiq.kicker import AsyncKicker
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import RequestStage
+from sootak.modules.intelligence.domain.enums import IntelligenceOutputType
 from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import (
@@ -12,6 +13,7 @@ from sootak.platform.queue.contracts import (
     build_adapter_bale_media_ingest_message,
     build_adapter_bale_orchestrate_message,
     build_chunk_message,
+    build_intelligence_run_message,
     build_prepare_message,
 )
 from sootak.platform.storage.chunk_config import default_chunk_config
@@ -180,3 +182,28 @@ class QueuePublisher:
             labels={"queue_name": self._settings.queue_name_billing_usage},
         )
         await kicker.kiq(message)
+
+    async def publish_intelligence_run(
+        self,
+        *,
+        ai_run_id: str,
+        transcription_id: str,
+        user_id: str,
+        output_type: IntelligenceOutputType,
+        mode: str,
+        trace_id: str,
+    ) -> None:
+        message = build_intelligence_run_message(
+            ai_run_id=ai_run_id,
+            transcription_id=transcription_id,
+            user_id=user_id,
+            output_type=output_type,
+            mode=mode,
+            trace_id=trace_id,
+        )
+        kicker: Any = AsyncKicker(
+            task_name=MessageType.INTELLIGENCE_RUN_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_intelligence_run},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))

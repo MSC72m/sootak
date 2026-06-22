@@ -8,6 +8,7 @@ from sootak.modules.transcription.application.services import TranscriptionServi
 from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.platform.asr.call_limiter import AsrCallLimiter, AsrLimitConfigProvider
 from sootak.platform.asr.factory import build_asr_adapter
+from sootak.platform.ai_client import build_ai_client
 from sootak.platform.queue.publisher import QueuePublisher
 from sootak.platform.storage.s3 import S3Storage
 
@@ -57,6 +58,11 @@ def get_bale_backend_http_client() -> httpx.AsyncClient:
 @lru_cache(maxsize=1)
 def get_bale_backend_api_client() -> BaleBackendApiClient:
     return BaleBackendApiClient(http_client=get_bale_backend_http_client())
+
+
+@lru_cache(maxsize=1)
+def get_ai_client():
+    return build_ai_client()
 
 
 @lru_cache(maxsize=1)

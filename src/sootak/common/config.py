@@ -148,6 +148,7 @@ class Settings(BaseSettings):
     queue_name_billing_usage: str = "q.billing.usage"
     queue_name_billing_process: str = "q.billing.process"
     queue_name_billing_notifications: str = "q.billing.notifications"
+    queue_name_intelligence_run: str = "q.intelligence.run"
     billing_worker_concurrency: int = 10
     billing_worker_retry_max: int = 3
     billing_worker_retry_delay_sec: float = 1.0
@@ -162,6 +163,14 @@ class Settings(BaseSettings):
     retention_chunks_days: int = 3
     retention_outputs_days: int = 30
     ffmpeg_binary: str = "ffmpeg"
+
+    # AI client configuration
+    ai_api_key: str = ""
+    ai_api_base_url: str = "https://api.openai.com/v1"
+    ai_model: str = "gpt-4o-mini"
+    ai_timeout_sec: int = 120
+    ai_max_retries: int = 3
+    ai_max_tool_turns: int = 8
 
 
 @lru_cache(maxsize=1)

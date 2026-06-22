@@ -26,3 +26,9 @@ broker.with_queue(
         routing_key=settings.queue_name_adapter_bale_media_ingest,
     )
 )
+broker.with_queue(
+    Queue(
+        name=settings.queue_name_intelligence_run,
+        routing_key=settings.queue_name_intelligence_run,
+    )
+)

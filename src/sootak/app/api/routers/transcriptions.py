@@ -9,7 +9,11 @@ from fastapi import (
     status,
 )
 
-from sootak.app.api.dependencies import get_transcription_service
+from sootak.app.api.dependencies import (
+    get_current_user_id,
+    get_summary_service,
+    get_transcription_service,
+)
 from sootak.app.api.schemas import (
     CancelTranscriptionResponse,
     CreateTranscriptionRequest,
@@ -19,6 +23,13 @@ from sootak.app.api.schemas import (
     PartialResponse,
     ResultResponse,
 )
+from sootak.modules.intelligence.application.schemas import (
+    CreateSummaryRequest,
+    CreateSummaryResponse,
+    SummaryResultResponse,
+)
+from sootak.modules.intelligence.application.services import SummaryService
+from sootak.modules.intelligence.domain.enums import SummaryMode
 from sootak.modules.transcription.application.services import TranscriptionService
 
 
@@ -79,6 +90,41 @@ async def get_transcription_result(
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
 ) -> ResultResponse:
     return await service.get_result(transcription_id)
+
+
+@router.post(
+    "/{transcription_id}/summary",
+    response_model=CreateSummaryResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_transcription_summary(
+    transcription_id: str,
+    body: Annotated[CreateSummaryRequest, Body(...)],
+    service: Annotated[SummaryService, Depends(get_summary_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> CreateSummaryResponse:
+    return await service.create_summary(
+        user_id=user_id,
+        transcription_id=transcription_id,
+        style=SummaryMode(body.style),
+        source=body.source,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.get("/{transcription_id}/summary", response_model=SummaryResultResponse)
+async def get_transcription_summary(
+    transcription_id: str,
+    service: Annotated[SummaryService, Depends(get_summary_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    style: SummaryMode = SummaryMode.SHORT,
+) -> SummaryResultResponse:
+    return await service.get_summary(
+        user_id=user_id,
+        transcription_id=transcription_id,
+        style=style,
+    )
 
 
 @router.post("/{transcription_id}/cancel", response_model=CancelTranscriptionResponse, status_code=status.HTTP_202_ACCEPTED)

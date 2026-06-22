@@ -181,7 +181,7 @@ class BillingRepository:
             source=reason,
             reference_id=metadata.get("transcription_id") if metadata else None,
             idempotency_key=idempotency_key,
-            metadata=metadata,
+            extra_data=metadata,
         )
         self._session.add(ledger)
 

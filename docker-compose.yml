@@ -9,6 +9,11 @@ services:
       POSTGRES_DB: sootak
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   rabbitmq:
     image: ${RABBITMQ_IMAGE:-rabbitmq:3-management}
@@ -18,6 +23,11 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: admin
       RABBITMQ_DEFAULT_PASS: admin
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
 
   redis:
     image: redis:7
@@ -25,6 +35,11 @@ services:
       - "6379:6379"
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   app:
     build:
@@ -39,9 +54,12 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      - postgres
-      - rabbitmq
-      - redis
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -105,10 +123,14 @@ services:
         PYPI_MIRROR: ${PYPI_MIRROR:-https://package-mirror.liara.ir/repository/pypi/}
         PYPI_EXTRA_MIRROR: ${PYPI_EXTRA_MIRROR:-https://pypi.org/simple}
     depends_on:
-      - postgres
-      - rabbitmq
-      - redis
-      - app
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      app:
+        condition: service_started
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"
@@ -185,10 +207,14 @@ services:
         PYPI_MIRROR: ${PYPI_MIRROR:-https://package-mirror.liara.ir/repository/pypi/}
         PYPI_EXTRA_MIRROR: ${PYPI_EXTRA_MIRROR:-https://pypi.org/simple}
     depends_on:
-      - app
-      - worker
-      - rabbitmq
-      - redis
+      app:
+        condition: service_started
+      worker:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       APP_ENV: dev
       APP_DEBUG: "true"

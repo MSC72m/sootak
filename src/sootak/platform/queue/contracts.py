@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from sootak.modules.clients.base.contracts import RequestStage
+from sootak.modules.intelligence.domain.enums import IntelligenceOutputType
 from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.modules.transcription.domain.events import QueueMessageEnvelope
 
@@ -15,6 +16,7 @@ class MessageType(StrEnum):
     ADAPTER_BALE_ORCHESTRATE_V1 = "adapter.bale.orchestrate.v1"
     ADAPTER_BALE_DELIVERY_V1 = "adapter.bale.delivery.v1"
     ADAPTER_BALE_MEDIA_INGEST_V1 = "adapter.bale.media.ingest.v1"
+    INTELLIGENCE_RUN_V1 = "intelligence.run.v1"
 
 
 class MessageEnvelope(BaseModel):
@@ -110,6 +112,46 @@ class AdapterBaleMediaIngestPayload(BaseModel):
     file_id: str
     filename: str
     file_size_bytes: int
+
+
+class IntelligenceRunPayload(BaseModel):
+    ai_run_id: str
+    transcription_id: str
+    user_id: str
+    output_type: IntelligenceOutputType
+    mode: str
+
+
+def build_intelligence_run_message(
+    *,
+    ai_run_id: str,
+    transcription_id: str,
+    user_id: str,
+    output_type: IntelligenceOutputType,
+    mode: str,
+    trace_id: str,
+) -> MessageEnvelope:
+    payload = IntelligenceRunPayload(
+        ai_run_id=ai_run_id,
+        transcription_id=transcription_id,
+        user_id=user_id,
+        output_type=output_type,
+        mode=mode,
+    )
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.INTELLIGENCE_RUN_V1.value,
+        trace_id=trace_id,
+        idempotency_key=f"intelligence.run:{ai_run_id}",
+        payload=payload.model_dump(mode="json"),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
+    )
 
 
 def build_adapter_bale_orchestrate_message(

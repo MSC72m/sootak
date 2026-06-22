@@ -29,6 +29,7 @@ Key distinction:
 - `partial` is for incremental UI updates and can be polled frequently.
 - `result` is terminal and should be polled less often (or after status indicates completion).
 
+
 ## Deep E2E Investigation (3-4 minute audio)
 
 Test file:

@@ -12,7 +12,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = '0012_add_billing_tables'
-down_revision = '0011_add_transcription_failure_metadata'
+down_revision = '0011_failure_metadata'
 branch_labels = None
 depends_on = None
 

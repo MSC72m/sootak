@@ -1,9 +1,11 @@
 from sootak.modules.clients.base.contracts import RequestStage
+from sootak.modules.intelligence.domain.enums import IntelligenceOutputType
 from sootak.platform.queue.contracts import (
     build_adapter_bale_delivery_message,
     build_adapter_bale_media_ingest_message,
     build_adapter_bale_orchestrate_message,
     build_chunk_message,
+    build_intelligence_run_message,
     build_prepare_message,
 )
 
@@ -90,3 +92,19 @@ def test_build_adapter_bale_media_ingest_message_contract_fields() -> None:
     assert message.type == "adapter.bale.media.ingest.v1"
     assert message.payload["chat_id"] == "chat_10"
     assert message.payload["file_id"] == "file_10"
+
+
+def test_build_intelligence_run_message_contract_fields() -> None:
+    message = build_intelligence_run_message(
+        ai_run_id="air_1",
+        transcription_id="trn_1",
+        user_id="usr_1",
+        output_type=IntelligenceOutputType.SUMMARY,
+        mode="short",
+        trace_id="trc_1",
+    )
+
+    assert message.type == "intelligence.run.v1"
+    assert message.idempotency_key == "intelligence.run:air_1"
+    assert message.payload["output_type"] == "summary"
+    assert message.payload["mode"] == "short"

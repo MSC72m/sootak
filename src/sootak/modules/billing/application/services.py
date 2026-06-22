@@ -139,12 +139,16 @@ class BillingService:
             ValueError: If insufficient credits
         """
         # Deduct credits
+        ledger_metadata = dict(metadata or {})
+        if reference_id is not None:
+            ledger_metadata.setdefault("reference_id", reference_id)
+
         balance = await self._repository.deduct_credits(
             user_id=user_id,
             amount=amount,
             reason=reason.value,
             idempotency_key=idempotency_key,
-            metadata=metadata,
+            metadata=ledger_metadata,
         )
 
         # Emit domain event
