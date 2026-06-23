@@ -45,12 +45,14 @@ class SubscriptionStatus(StrEnum):
 
 
 class CreditSource(StrEnum):
-    """Source of credit addition."""
+    """Source of credit addition (or deduction reason stored in same column)."""
 
     SUBSCRIPTION = "subscription"
     TOP_UP = "top_up"
     WELCOME = "welcome"
     REFUND = "refund"
+    TRANSCRIPTION = "transcription"
+    AI_FEATURE = "ai_feature"
 
 
 class DeductionReason(StrEnum):

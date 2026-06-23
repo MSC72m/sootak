@@ -68,7 +68,7 @@ class BaleStatusFormatter(BaseStatusFormatter):
                     [DeliveryMarkupButton(label="متن کامل", action=f"result:{view.transcription_id}")],
                     [DeliveryMarkupButton(label="خلاصه", action=f"summary:{view.transcription_id}")],
                     [DeliveryMarkupButton(label="وظایف", action=f"tasks:{view.transcription_id}")],
-                    [DeliveryMarkupButton(label="ترجمه", action=f"translation_lang:{view.transcription_id}")],
+                    [DeliveryMarkupButton(label="ترجمه", action=f"translation:{view.transcription_id}")],
                 ]
             )
 

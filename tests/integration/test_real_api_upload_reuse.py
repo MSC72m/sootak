@@ -80,16 +80,22 @@ def _json_ok(status: int, payload: dict, expected_status: int) -> dict:
     return payload
 
 
-def _ensure_uploaded_fixture() -> str:
-    assert FIXTURE_PATH.exists(), f"fixture not found: {FIXTURE_PATH}"
-    fixture_hash = _fixture_hash(FIXTURE_PATH)
-    fixture_name = FIXTURE_PATH.name
-    fixture_size = FIXTURE_PATH.stat().st_size
+def _validate_cache(upload_id: str) -> bool:
+    """Return True if the upload session still exists on the server."""
+    try:
+        _http_json(
+            "POST", f"{API_BASE_URL}/v1/uploads/{upload_id}/progress",
+            payload={"uploaded_parts": 0},
+            timeout=15,
+        )
+        return True
+    except AssertionError:
+        return False
 
-    cache = _load_cache()
-    if cache and cache.get("fixture_hash") == fixture_hash and cache.get("upload_id"):
-        return str(cache["upload_id"])
 
+def _upload_and_cache(
+    fixture_hash: str, fixture_name: str, fixture_size: int
+) -> str:
     status, payload = _http_json(
         "POST",
         f"{API_BASE_URL}/v1/uploads/initiate",
@@ -156,6 +162,21 @@ def _ensure_uploaded_fixture() -> str:
         }
     )
     return upload_id
+
+
+def _ensure_uploaded_fixture() -> str:
+    assert FIXTURE_PATH.exists(), f"fixture not found: {FIXTURE_PATH}"
+    fixture_hash = _fixture_hash(FIXTURE_PATH)
+    fixture_name = FIXTURE_PATH.name
+    fixture_size = FIXTURE_PATH.stat().st_size
+
+    cache = _load_cache()
+    if cache and cache.get("fixture_hash") == fixture_hash and cache.get("upload_id"):
+        cached_id = str(cache["upload_id"])
+        if _validate_cache(cached_id):
+            return cached_id
+
+    return _upload_and_cache(fixture_hash, fixture_name, fixture_size)
 
 
 def test_real_api_upload_and_reuse_flow() -> None:

@@ -14,7 +14,10 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from sootak.common.config import get_settings
-from sootak.modules.transcription.infrastructure.models import Base
+from sootak.platform.db.base import Base
+import sootak.modules.transcription.infrastructure.models  # noqa: F401 — register tables on Base.metadata
+import sootak.modules.billing.infrastructure.models  # noqa: F401
+import sootak.modules.intelligence.infrastructure.models  # noqa: F401
 
 
 # Configure logging for tests
@@ -41,7 +44,7 @@ def event_loop_policy():
     return asyncio.get_event_loop_policy()
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture
 async def test_engine():
     """Create a test database engine.
 

@@ -261,7 +261,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error showing summary for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در تولید خلاصه")
             await command_service.send_error_message(
@@ -282,7 +282,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error showing tasks for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در استخراج وظایف")
             await command_service.send_error_message(
@@ -290,8 +290,8 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 text="خطا در استخراج وظایف. لطفاً دوباره تلاش کنید.",
             )
 
-    @dp.callback_query(F.data.startswith("translation_lang:"))
-    async def on_translation_lang(callback: CallbackQuery) -> None:
+    @dp.callback_query(F.data.startswith("translation:"))
+    async def on_translation(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
             return
         await _safe_callback_answer(callback, "در حال بارگذاری")
@@ -303,7 +303,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error showing translation languages for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در نمایش زبان‌ها")
             await command_service.send_error_message(
@@ -325,7 +325,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 lang=lang,
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error handling translation language for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در انتخاب زبان")
             await command_service.send_error_message(
@@ -352,7 +352,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 chat_id=chat_id,
                 confirmation_id=confirmation_id,
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error handling AI confirm for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در ایجاد درخواست")
             await command_service.send_error_message(
@@ -372,7 +372,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 chat_id=chat_id,
                 confirmation_id=confirmation_id,
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error handling AI cancel for chat_id={chat_id}")
 
     @dp.callback_query(F.data.startswith("check_ai:"))
@@ -391,7 +391,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 feature_type=feature_type,
                 target_language=target_language,
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error checking AI result for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در بررسی نتیجه")
             await command_service.send_error_message(
@@ -431,7 +431,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 file_size_bytes=max(1, file_size),
                 update_key=f"msg:{chat_id}:{message.message_id}:media",
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Error enqueueing media ingest for chat_id={chat_id}")
             await command_service.send_error_message(
                 chat_id=chat_id,

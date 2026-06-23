@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, datetime
 import hashlib
+import inspect
 import io
 import logging
 import os
@@ -117,7 +118,8 @@ async def _check_balance(
     async for session in get_async_session():
         try:
             billing_service = BillingService(session)
-            estimated_cost = await cost_calculator(billing_service)
+            cost_result = cost_calculator(billing_service)
+            estimated_cost = await cost_result if inspect.isawaitable(cost_result) else cost_result
             balance = await billing_service.get_credit_balance(user_id)
             current_balance = int(balance["available_credits"])
             return estimated_cost, current_balance, current_balance - estimated_cost
@@ -1151,12 +1153,50 @@ class BaleCommandService:
         )
 
         text = (
-            f"هزینه {feature_label}: {estimated_cost:,} واحد اعتبار\n"
+            f"گزارش هزینه {feature_label}:\n"
+            f"هزینه نهایی پس از تکمیل: {estimated_cost:,} واحد اعتبار\n"
             f"موجودی فعلی: {current_balance:,} واحد\n"
             f"موجودی پس از پردازش: {remaining_balance:,} واحد\n\n"
+            "بعد از تایید، نتیجه به صورت خودکار ارسال می‌شود.\n"
             "آیا ادامه می‌دهید؟"
         )
         await self._adapter.delivery.send_message(chat_id=chat_id, text=text, markup=markup)
+
+    def _ai_result_check_action(
+        self,
+        *,
+        transcription_id: str,
+        feature_type: str,
+        target_language: str | None = None,
+    ) -> str:
+        action = f"check_ai:{transcription_id}:{feature_type}"
+        if target_language:
+            action += f":{target_language}"
+        return action
+
+    async def _poll_and_send_ai_result(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        feature_type: str,
+        target_language: str | None = None,
+    ) -> bool:
+        deadline = asyncio.get_running_loop().time() + max(1.0, self._settings.bale_ai_result_poll_timeout_sec)
+        interval = max(0.5, self._settings.bale_ai_result_poll_interval_sec)
+        while True:
+            delivered = await self.check_ai_result(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                feature_type=feature_type,
+                target_language=target_language,
+                send_pending=False,
+            )
+            if delivered:
+                return True
+            if asyncio.get_running_loop().time() >= deadline:
+                return False
+            await asyncio.sleep(interval)
 
     async def handle_ai_confirm(
         self,
@@ -1189,18 +1229,18 @@ class BaleCommandService:
 
         try:
             if feature_type == "summary":
-                status = await self._adapter.backend_api.create_summary(
+                await self._adapter.backend_api.create_summary(
                     transcription_id=transcription_id,
                     chat_id=chat_id,
                     style="short",
                 )
             elif feature_type == "tasks":
-                status = await self._adapter.backend_api.create_tasks(
+                await self._adapter.backend_api.create_tasks(
                     transcription_id=transcription_id,
                     chat_id=chat_id,
                 )
             elif feature_type == "translation":
-                status = await self._adapter.backend_api.create_translation(
+                await self._adapter.backend_api.create_translation(
                     transcription_id=transcription_id,
                     chat_id=chat_id,
                     target_language=target_language or "en",
@@ -1212,7 +1252,7 @@ class BaleCommandService:
                     markup=None,
                 )
                 return
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Failed to create AI run for chat_id={chat_id}")
             await self._adapter.delivery.send_message(
                 chat_id=chat_id,
@@ -1224,18 +1264,28 @@ class BaleCommandService:
         feature_labels = {"summary": "خلاصه", "tasks": "وظایف", "translation": "ترجمه"}
         label = feature_labels.get(feature_type, "درخواست")
         lang_suffix = f" به {target_language}" if target_language else ""
-        check_action = f"check_ai:{transcription_id}:{feature_type}"
-        if target_language:
-            check_action += f":{target_language}"
-
-        markup = DeliveryMarkup(
-            rows=[
-                [DeliveryMarkupButton(label="بررسی نتیجه", action=check_action)],
-            ]
-        )
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text=f"{label}{lang_suffix} در صف تولید قرار گرفت. چند لحظه بعد نتیجه را بررسی کنید.",
+            text=f"{label}{lang_suffix} در صف تولید قرار گرفت. نتیجه را همینجا خودکار ارسال می‌کنم...",
+            markup=None,
+        )
+        delivered = await self._poll_and_send_ai_result(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            feature_type=feature_type,
+            target_language=target_language,
+        )
+        if delivered:
+            return
+        check_action = self._ai_result_check_action(
+            transcription_id=transcription_id,
+            feature_type=feature_type,
+            target_language=target_language,
+        )
+        markup = DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی نتیجه", action=check_action)]])
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=f"{label}{lang_suffix} هنوز آماده نشده است. تا آماده شدن، می‌توانید با دکمه زیر نتیجه را بررسی کنید.",
             markup=markup,
         )
 
@@ -1258,7 +1308,8 @@ class BaleCommandService:
         transcription_id: str,
         feature_type: str,
         target_language: str | None = None,
-    ) -> None:
+        send_pending: bool = True,
+    ) -> bool:
         handlers = {
             "summary": ("get_summary_text", {"style": "short"}, "خلاصه", "خلاصه هنوز آماده نشده است."),
             "tasks": ("get_tasks", {}, "وظایف استخراج شده", "وظایف هنوز استخراج نشده است."),
@@ -1267,18 +1318,18 @@ class BaleCommandService:
         entry = handlers.get(feature_type)
         if not entry:
             await self._adapter.delivery.send_message(chat_id=chat_id, text="نوع درخواست نامعتبر است.", markup=None)
-            return
+            return True
 
         method_name, extra_kwargs, label_done, label_pending = entry
         try:
             api_method = getattr(self._adapter.backend_api, method_name)
             result = await api_method(transcription_id=transcription_id, chat_id=chat_id, **extra_kwargs)
-        except Exception as exc:
+        except Exception:
             logger.exception(f"Failed to check AI result for chat_id={chat_id}")
             await self._adapter.delivery.send_message(
                 chat_id=chat_id, text="خطا در بررسی نتیجه. لطفاً دوباره تلاش کنید.", markup=None,
             )
-            return
+            return True
 
         if feature_type == "tasks":
             tasks_status, tasks, tasks_text = result
@@ -1287,24 +1338,40 @@ class BaleCommandService:
                 await self._adapter.delivery.send_message(
                     chat_id=chat_id, text=f"{label_done}:\n\n{rendered or 'موردی پیدا نشد.'}", markup=None,
                 )
-                return
+                return True
+            if tasks_status == "failed":
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id, text="استخراج وظایف ناموفق بود. لطفاً دوباره تلاش کنید.", markup=None,
+                )
+                return True
         else:
             status, text = result if isinstance(result, tuple) else (result, None)
             if status == "completed" and text:
                 await self._adapter.delivery.send_message(
                     chat_id=chat_id, text=f"{label_done}:\n\n{text}", markup=None,
                 )
-                return
+                return True
+            if status == "failed":
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id, text=f"{label_done} ناموفق بود. لطفاً دوباره تلاش کنید.", markup=None,
+                )
+                return True
 
-        check_action = f"check_ai:{transcription_id}:{feature_type}"
-        if target_language:
-            check_action += f":{target_language}"
+        if not send_pending:
+            return False
+
+        check_action = self._ai_result_check_action(
+            transcription_id=transcription_id,
+            feature_type=feature_type,
+            target_language=target_language,
+        )
         markup = DeliveryMarkup(
             rows=[[DeliveryMarkupButton(label="بررسی دوباره", action=check_action)]]
         )
         await self._adapter.delivery.send_message(
             chat_id=chat_id, text=label_pending, markup=markup,
         )
+        return False
 
     async def handle_translation_language_selected(
         self,

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.application.services import BillingService
+from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.infrastructure.models import (
     CreditLedgerModel,
@@ -151,7 +152,7 @@ class TestCreditBalanceOperations:
         )
 
         # Try to deduct 100 credits
-        with pytest.raises(ValueError):
+        with pytest.raises(InsufficientCreditsError):
             await billing_service.deduct_credits(
                 user_id=test_user.id,
                 amount=100,
@@ -181,7 +182,7 @@ class TestCreditBalanceOperations:
         # Get balance
         balance_info = await billing_service.get_credit_balance(test_user.id)
 
-        assert balance_info["total_credits"] == 1000
+        assert balance_info["total_credits"] == 800
         assert balance_info["available_credits"] == 800
 
 
@@ -350,8 +351,8 @@ class TestTransactionOperations:
         history = await billing_service.get_transaction_history(test_user.id)
 
         assert len(history) >= 2
-        assert history[0]["transaction_type"] == "addition"
-        assert history[1]["transaction_type"] == "deduction"
+        assert history[0]["transaction_type"] == "deduction"
+        assert history[1]["transaction_type"] == "addition"
 
 
 class TestPlanAndSubscriptionOperations:

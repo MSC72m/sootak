@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     bale_media_download_retries: int = 4
     bale_payment_provider_token: str = ""
     bale_confirmation_timeout_sec: int = 300  # 5 minutes default for cost confirmation
+    bale_ai_result_poll_interval_sec: float = 2.0
+    bale_ai_result_poll_timeout_sec: float = 45.0
 
     # Billing configuration
     billing_enabled: bool = True

@@ -116,20 +116,17 @@ class TestSQLInjectionPrevention:
     @pytest.mark.security
     def test_sql_injection_in_token_rejected(self, client: TestClient):
         """Verify SQL injection attempts in token are rejected."""
-        # Try SQL injection in token
+        # Try SQL injection in token — the /validate endpoint reads the token
+        # from the Authorization: Bearer header, not the JSON body.
         malicious_token = "'; DROP TABLE auth_tokens; --"
 
         response = client.post(
             "/v1/miniapp/auth/validate",
-            json={"token": malicious_token},
+            headers={"Authorization": f"Bearer {malicious_token}"},
         )
 
-        # Should fail with 200 (invalid token), not 500 (server error)
-        assert response.status_code == 200
-
-        # Response should indicate invalid token
-        data = response.json()
-        assert data.get("valid") is False
+        # Should fail with 401 (invalid token), not 500 (server error)
+        assert response.status_code == 401
 
         # Response should not contain SQL error messages
         response_text = response.text.lower()

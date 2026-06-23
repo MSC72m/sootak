@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.common.ids import new_id
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.billing.infrastructure.models import AuthTokenModel
@@ -106,15 +107,28 @@ class TestJWTTokenGeneration:
         assert payload1["jti"] != payload2["jti"]
 
 
+@pytest.fixture
+async def test_user(db_session: AsyncSession) -> UserModel:
+    """Create a test user."""
+    user = UserModel(
+        id="bale:123456",
+        preferred_language="fa",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    return user
+
+
 class TestJWTTokenValidation:
     """Test JWT token validation with valid and invalid tokens."""
 
     async def test_validate_valid_token(
-        self, auth_service: AuthService, db_session: AsyncSession
+        self, auth_service: AuthService, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test validation of a valid JWT token."""
         # Generate token
-        user_id = "bale:123456"
+        user_id = test_user.id
         provider_user_id = "123456"
         provider_name = "bale"
         token = auth_service._generate_jwt(user_id, provider_user_id, provider_name)
@@ -123,6 +137,7 @@ class TestJWTTokenValidation:
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         expires_at = datetime.now(UTC) + timedelta(hours=TEST_JWT_EXPIRATION_HOURS)
         auth_token = AuthTokenModel(
+            id=new_id("tok"),
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,
@@ -139,7 +154,7 @@ class TestJWTTokenValidation:
         assert payload["provider_name"] == provider_name
 
     async def test_validate_expired_token(
-        self, db_session: AsyncSession, bale_adapter: BaleAuthAdapter
+        self, db_session: AsyncSession, bale_adapter: BaleAuthAdapter, test_user: UserModel
     ) -> None:
         """Test validation of an expired JWT token."""
         # Create auth service with very short expiration
@@ -150,7 +165,7 @@ class TestJWTTokenValidation:
         )
 
         # Generate token that expires immediately
-        user_id = "bale:123456"
+        user_id = test_user.id
         provider_user_id = "123456"
         provider_name = "bale"
         token = short_expiration_service._generate_jwt(
@@ -161,6 +176,7 @@ class TestJWTTokenValidation:
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         expires_at = datetime.now(UTC)  # Already expired
         auth_token = AuthTokenModel(
+            id=new_id("tok"),
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,
@@ -174,11 +190,11 @@ class TestJWTTokenValidation:
         assert payload is None
 
     async def test_validate_invalid_signature(
-        self, auth_service: AuthService, db_session: AsyncSession
+        self, auth_service: AuthService, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test validation of a token with invalid signature."""
         # Generate token with different secret
-        user_id = "bale:123456"
+        user_id = test_user.id
         provider_user_id = "123456"
         provider_name = "bale"
         expires_at = datetime.now(UTC) + timedelta(hours=TEST_JWT_EXPIRATION_HOURS)
@@ -198,6 +214,7 @@ class TestJWTTokenValidation:
         # Store token hash (even though signature is wrong)
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         auth_token = AuthTokenModel(
+            id=new_id("tok"),
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,
@@ -211,11 +228,11 @@ class TestJWTTokenValidation:
         assert result is None
 
     async def test_validate_revoked_token(
-        self, auth_service: AuthService, db_session: AsyncSession
+        self, auth_service: AuthService, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test validation of a revoked token."""
         # Generate token
-        user_id = "bale:123456"
+        user_id = test_user.id
         provider_user_id = "123456"
         provider_name = "bale"
         token = auth_service._generate_jwt(user_id, provider_user_id, provider_name)
@@ -224,6 +241,7 @@ class TestJWTTokenValidation:
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         expires_at = datetime.now(UTC) + timedelta(hours=TEST_JWT_EXPIRATION_HOURS)
         auth_token = AuthTokenModel(
+            id=new_id("tok"),
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,

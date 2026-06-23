@@ -79,6 +79,13 @@ class BillingRepository:
         idempotency_key: str | None = None,
     ) -> CreditBalance:
         """Add credits to user balance with expiration tracking."""
+        # Idempotency check
+        if idempotency_key and await self.event_already_processed(idempotency_key):
+            balance = await self.get_credit_balance(user_id)
+            if balance is None:
+                raise ValueError(f"User {user_id} has no credit balance")
+            return balance
+
         # Get or create balance
         balance = await self.get_credit_balance(user_id)
         if balance is None:
