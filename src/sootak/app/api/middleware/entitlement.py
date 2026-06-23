@@ -12,9 +12,9 @@ from sootak.modules.billing.application.entitlement_service import (
     EntitlementError,
     EntitlementService,
     FeatureNotAvailableError,
-    InsufficientCreditsError,
     RateLimitExceededError,
 )
+from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import AIFeatureType
 
 

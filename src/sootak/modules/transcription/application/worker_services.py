@@ -270,7 +270,7 @@ class PrepareTranscriptionWorkerService:
             if payload.source_channel == SourceChannel.BALE:
                 await self._publisher.publish_adapter_bale_orchestrate(
                     transcription_id=payload.transcription_id,
-                    chat_id=payload.user_id,
+                    chat_id=payload.user_id.removeprefix("bale:"),
                     trace_id=envelope.trace_id,
                     force=False,
                 )
@@ -492,7 +492,7 @@ class TranscribeChunkWorkerService:
             ):
                 await self._publisher.publish_adapter_bale_orchestrate(
                     transcription_id=payload.transcription_id,
-                    chat_id=entity.user_id,
+                    chat_id=entity.user_id.removeprefix("bale:"),
                     trace_id=envelope.trace_id,
                     force=False,
                 )
@@ -561,7 +561,7 @@ class TranscribeChunkWorkerService:
             ):
                 await self._publisher.publish_adapter_bale_orchestrate(
                     transcription_id=payload.transcription_id,
-                    chat_id=entity.user_id,
+                    chat_id=entity.user_id.removeprefix("bale:"),
                     trace_id=envelope.trace_id,
                     force=False,
                 )

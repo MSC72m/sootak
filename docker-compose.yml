@@ -107,6 +107,9 @@ services:
       BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
       BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
       BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-https://miniapp.sootakai.ir/}
+      AI_API_BASE_URL: ${AI_API_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
@@ -191,6 +194,9 @@ services:
       BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
       BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
       BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-https://miniapp.sootakai.ir/}
+      AI_API_BASE_URL: ${AI_API_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
@@ -249,6 +255,9 @@ services:
       BALE_ORCHESTRATE_POLL_INTERVAL_SEC: ${BALE_ORCHESTRATE_POLL_INTERVAL_SEC:-2.5}
       BALE_STATUS_MIN_EDIT_INTERVAL_SEC: ${BALE_STATUS_MIN_EDIT_INTERVAL_SEC:-0.75}
       BALE_MINIAPP_URL: ${BALE_MINIAPP_URL:-https://miniapp.sootakai.ir/}
+      AI_API_BASE_URL: ${AI_API_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       PYTHONPATH: /app/src
     volumes:
       - .:/app

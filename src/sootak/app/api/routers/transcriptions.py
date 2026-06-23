@@ -12,7 +12,9 @@ from fastapi import (
 from sootak.app.api.dependencies import (
     get_current_user_id,
     get_summary_service,
+    get_tasks_service,
     get_transcription_service,
+    get_translation_service,
 )
 from sootak.app.api.schemas import (
     CancelTranscriptionResponse,
@@ -26,9 +28,19 @@ from sootak.app.api.schemas import (
 from sootak.modules.intelligence.application.schemas import (
     CreateSummaryRequest,
     CreateSummaryResponse,
+    CreateTasksRequest,
+    CreateTasksResponse,
+    CreateTranslationRequest,
+    CreateTranslationResponse,
     SummaryResultResponse,
+    TasksResultResponse,
+    TranslationResultResponse,
 )
-from sootak.modules.intelligence.application.services import SummaryService
+from sootak.modules.intelligence.application.services import (
+    SummaryService,
+    TasksService,
+    TranslationService,
+)
 from sootak.modules.intelligence.domain.enums import SummaryMode
 from sootak.modules.transcription.application.services import TranscriptionService
 
@@ -124,6 +136,73 @@ async def get_transcription_summary(
         user_id=user_id,
         transcription_id=transcription_id,
         style=style,
+    )
+
+
+@router.post(
+    "/{transcription_id}/tasks",
+    response_model=CreateTasksResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_transcription_tasks(
+    transcription_id: str,
+    body: Annotated[CreateTasksRequest, Body(...)],
+    service: Annotated[TasksService, Depends(get_tasks_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> CreateTasksResponse:
+    return await service.create_tasks(
+        user_id=user_id,
+        transcription_id=transcription_id,
+        source=body.source,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.get("/{transcription_id}/tasks", response_model=TasksResultResponse)
+async def get_transcription_tasks(
+    transcription_id: str,
+    service: Annotated[TasksService, Depends(get_tasks_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+) -> TasksResultResponse:
+    return await service.get_tasks(
+        user_id=user_id,
+        transcription_id=transcription_id,
+    )
+
+
+@router.post(
+    "/{transcription_id}/translation",
+    response_model=CreateTranslationResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_transcription_translation(
+    transcription_id: str,
+    body: Annotated[CreateTranslationRequest, Body(...)],
+    service: Annotated[TranslationService, Depends(get_translation_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> CreateTranslationResponse:
+    return await service.create_translation(
+        user_id=user_id,
+        transcription_id=transcription_id,
+        target_language=body.target_language,
+        source=body.source,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.get("/{transcription_id}/translation", response_model=TranslationResultResponse)
+async def get_transcription_translation(
+    transcription_id: str,
+    service: Annotated[TranslationService, Depends(get_translation_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    target_language: str = "en",
+) -> TranslationResultResponse:
+    return await service.get_translation(
+        user_id=user_id,
+        transcription_id=transcription_id,
+        target_language=target_language,
     )
 
 

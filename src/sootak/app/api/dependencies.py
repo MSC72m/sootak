@@ -9,7 +9,11 @@ from sootak.common.config import get_settings
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.billing.application.entitlement_service import EntitlementService
-from sootak.modules.intelligence.application.services import SummaryService
+from sootak.modules.intelligence.application.services import (
+    SummaryService,
+    TasksService,
+    TranslationService,
+)
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.application.upload_service import UploadService
@@ -62,6 +66,30 @@ def get_summary_service(
     queue_publisher = Depends(get_publisher),
 ) -> SummaryService:
     return SummaryService(
+        intelligence_repository=SqlAlchemyIntelligenceRepository(session),
+        transcription_repository=SqlAlchemyTranscriptionRepository(session),
+        queue_publisher=queue_publisher,
+        entitlement_service=EntitlementService(session),
+    )
+
+
+def get_tasks_service(
+    session: AsyncSession = Depends(get_db_session),
+    queue_publisher = Depends(get_publisher),
+) -> TasksService:
+    return TasksService(
+        intelligence_repository=SqlAlchemyIntelligenceRepository(session),
+        transcription_repository=SqlAlchemyTranscriptionRepository(session),
+        queue_publisher=queue_publisher,
+        entitlement_service=EntitlementService(session),
+    )
+
+
+def get_translation_service(
+    session: AsyncSession = Depends(get_db_session),
+    queue_publisher = Depends(get_publisher),
+) -> TranslationService:
+    return TranslationService(
         intelligence_repository=SqlAlchemyIntelligenceRepository(session),
         transcription_repository=SqlAlchemyTranscriptionRepository(session),
         queue_publisher=queue_publisher,

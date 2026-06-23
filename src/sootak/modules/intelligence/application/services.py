@@ -3,8 +3,8 @@ from sootak.common.ids import new_id
 from sootak.modules.billing.application.entitlement_service import (
     EntitlementService,
     FeatureNotAvailableError,
-    InsufficientCreditsError,
 )
+from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import AIFeatureType
 from sootak.modules.intelligence.application.contracts import (
     IntelligenceQueuePublisher,
@@ -14,8 +14,10 @@ from sootak.modules.intelligence.application.contracts import (
 from sootak.modules.intelligence.application.schemas import (
     CreateSummaryResponse,
     CreateTasksResponse,
+    CreateTranslationResponse,
     SummaryResultResponse,
     TasksResultResponse,
+    TranslationResultResponse,
 )
 from sootak.modules.intelligence.domain.entities import IntelligenceRun
 from sootak.modules.intelligence.domain.enums import (
@@ -24,11 +26,12 @@ from sootak.modules.intelligence.domain.enums import (
     IntelligenceRunStatus,
     SummaryMode,
     TasksMode,
+    TRANSLATION_LANGUAGES,
 )
 from sootak.modules.transcription.domain.enums import TranscriptionStatus
 
 
-class SummaryService:
+class IntelligenceServiceBase:
     def __init__(
         self,
         *,
@@ -42,43 +45,49 @@ class SummaryService:
         self._queue_publisher = queue_publisher
         self._entitlement_service = entitlement_service
 
-    async def create_summary(
-        self,
-        *,
-        user_id: str,
-        transcription_id: str,
-        style: SummaryMode,
-        source: IntelligenceRunSource,
-        idempotency_key: str | None,
-        chat_id: str | None = None,
-    ) -> CreateSummaryResponse:
+    async def _validate_transcript(
+        self, *, user_id: str, transcription_id: str, feature_name: str = "process"
+    ) -> None:
         transcription = await self._transcription_repository.get_by_id(transcription_id)
         if transcription is None:
             raise NotFoundError("transcription not found")
         if transcription.user_id != user_id:
             raise ForbiddenError("transcription does not belong to requester")
         if transcription.status != TranscriptionStatus.COMPLETED:
-            raise ConflictError("transcription must be completed before summary generation")
+            raise ConflictError(f"transcription must be completed before {feature_name}")
         if not (transcription.raw_complete_text or "").strip():
             raise ConflictError("transcript text is empty")
 
+    async def _check_entitlement(self, *, user_id: str, feature_type: AIFeatureType) -> int:
         try:
             entitlement = await self._entitlement_service.check_ai_feature_entitlement(
                 user_id=user_id,
-                feature_type=AIFeatureType.SUMMARY,
+                feature_type=feature_type,
             )
         except FeatureNotAvailableError as exc:
             raise ForbiddenError(str(exc)) from exc
         except InsufficientCreditsError as exc:
             raise ConflictError(str(exc)) from exc
-        credits_estimated = int(entitlement["required_credits"])
+        return int(entitlement["required_credits"])
 
+    async def _create_and_enqueue(
+        self,
+        *,
+        user_id: str,
+        transcription_id: str,
+        output_type: IntelligenceOutputType,
+        mode: str,
+        source: IntelligenceRunSource,
+        chat_id: str | None,
+        idempotency_key: str | None,
+        credits_estimated: int,
+    ) -> IntelligenceRun:
         run = await self._intelligence_repository.create_or_get_run(
             run_id=new_id("air"),
             user_id=user_id,
             transcription_id=transcription_id,
-            output_type=IntelligenceOutputType.SUMMARY,
-            mode=style.value,
+            output_type=output_type,
+            mode=mode,
             source=source,
             chat_id=chat_id,
             idempotency_key=idempotency_key,
@@ -89,11 +98,66 @@ class SummaryService:
                 ai_run_id=run.id,
                 transcription_id=transcription_id,
                 user_id=user_id,
-                output_type=IntelligenceOutputType.SUMMARY,
-                mode=style.value,
+                output_type=output_type,
+                mode=mode,
                 trace_id=new_id("trc"),
             )
+        return run
 
+    async def _get_run_for_output(
+        self,
+        *,
+        user_id: str,
+        transcription_id: str,
+        output_type: IntelligenceOutputType,
+        mode: str,
+        feature_name: str,
+    ) -> tuple[IntelligenceRun, object]:
+        transcription = await self._transcription_repository.get_by_id(transcription_id)
+        if transcription is None:
+            raise NotFoundError("transcription not found")
+        if transcription.user_id != user_id:
+            raise ForbiddenError("transcription does not belong to requester")
+
+        run = await self._intelligence_repository.get_run_for_output(
+            user_id=user_id,
+            transcription_id=transcription_id,
+            output_type=output_type,
+            mode=mode,
+        )
+        if run is None:
+            raise NotFoundError(f"{feature_name} not found")
+        output = await self._intelligence_repository.get_output_for_run(run.id)
+        return run, output
+
+
+class SummaryService(IntelligenceServiceBase):
+    async def create_summary(
+        self,
+        *,
+        user_id: str,
+        transcription_id: str,
+        style: SummaryMode,
+        source: IntelligenceRunSource,
+        idempotency_key: str | None,
+        chat_id: str | None = None,
+    ) -> CreateSummaryResponse:
+        await self._validate_transcript(
+            user_id=user_id, transcription_id=transcription_id, feature_name="summary generation"
+        )
+        credits_estimated = await self._check_entitlement(
+            user_id=user_id, feature_type=AIFeatureType.SUMMARY
+        )
+        run = await self._create_and_enqueue(
+            user_id=user_id,
+            transcription_id=transcription_id,
+            output_type=IntelligenceOutputType.SUMMARY,
+            mode=style.value,
+            source=source,
+            chat_id=chat_id,
+            idempotency_key=idempotency_key,
+            credits_estimated=credits_estimated,
+        )
         return CreateSummaryResponse(
             ai_run_id=run.id,
             transcription_id=run.transcription_id,
@@ -110,25 +174,28 @@ class SummaryService:
         transcription_id: str,
         style: SummaryMode,
     ) -> SummaryResultResponse:
-        transcription = await self._transcription_repository.get_by_id(transcription_id)
-        if transcription is None:
-            raise NotFoundError("transcription not found")
-        if transcription.user_id != user_id:
-            raise ForbiddenError("transcription does not belong to requester")
-
-        run = await self._intelligence_repository.get_run_for_output(
+        run, output = await self._get_run_for_output(
             user_id=user_id,
             transcription_id=transcription_id,
             output_type=IntelligenceOutputType.SUMMARY,
             mode=style.value,
+            feature_name="summary",
         )
-        if run is None:
-            raise NotFoundError("summary not found")
-        output = await self._intelligence_repository.get_output_for_run(run.id)
-        return _summary_response(run=run, text=output.text if output is not None else None)
+        return SummaryResultResponse(
+            ai_run_id=run.id,
+            transcription_id=run.transcription_id,
+            output_type="summary",
+            style=SummaryMode(run.mode).value,
+            status=run.status,
+            text=output.text if output is not None else None,
+            error_code=run.error_code,
+            error_message=run.error_message,
+            created_at=run.created_at,
+            completed_at=run.completed_at,
+        )
 
 
-class TasksService:
+class TasksService(IntelligenceServiceBase):
     def __init__(
         self,
         *,
@@ -208,22 +275,15 @@ class TasksService:
         user_id: str,
         transcription_id: str,
     ) -> TasksResultResponse:
-        transcription = await self._transcription_repository.get_by_id(transcription_id)
-        if transcription is None:
-            raise NotFoundError("transcription not found")
-        if transcription.user_id != user_id:
-            raise ForbiddenError("transcription does not belong to requester")
-
-        run = await self._intelligence_repository.get_run_for_output(
+        run, output = await self._get_run_for_output(
             user_id=user_id,
             transcription_id=transcription_id,
             output_type=IntelligenceOutputType.TASKS,
             mode=TasksMode.DEFAULT.value,
+            feature_name="tasks",
         )
-        if run is None:
-            raise NotFoundError("tasks not found")
-        output = await self._intelligence_repository.get_output_for_run(run.id)
         tasks = None
+        text = output.text if output is not None else None
         if output is not None:
             raw_tasks = output.payload.get("tasks")
             if isinstance(raw_tasks, list):
@@ -235,6 +295,75 @@ class TasksService:
             mode="default",
             status=run.status,
             tasks=tasks,
+            text=text,
+            error_code=run.error_code,
+            error_message=run.error_message,
+            created_at=run.created_at,
+            completed_at=run.completed_at,
+        )
+
+
+class TranslationService(IntelligenceServiceBase):
+    async def create_translation(
+        self,
+        *,
+        user_id: str,
+        transcription_id: str,
+        target_language: str,
+        source: IntelligenceRunSource,
+        idempotency_key: str | None,
+        chat_id: str | None = None,
+    ) -> CreateTranslationResponse:
+        if target_language not in TRANSLATION_LANGUAGES:
+            raise ConflictError(
+                f"unsupported target language: {target_language}. "
+                f"Supported: {', '.join(sorted(TRANSLATION_LANGUAGES.keys()))}"
+            )
+        await self._validate_transcript(
+            user_id=user_id, transcription_id=transcription_id, feature_name="translation"
+        )
+        credits_estimated = await self._check_entitlement(
+            user_id=user_id, feature_type=AIFeatureType.TRANSLATION
+        )
+        run = await self._create_and_enqueue(
+            user_id=user_id,
+            transcription_id=transcription_id,
+            output_type=IntelligenceOutputType.TRANSLATION,
+            mode=target_language,
+            source=source,
+            chat_id=chat_id,
+            idempotency_key=idempotency_key,
+            credits_estimated=credits_estimated,
+        )
+        return CreateTranslationResponse(
+            ai_run_id=run.id,
+            transcription_id=run.transcription_id,
+            output_type="translation",
+            target_language=run.mode,
+            status=run.status,
+            result_url=f"/v1/transcriptions/{run.transcription_id}/translation?target_language={run.mode}",
+        )
+
+    async def get_translation(
+        self,
+        *,
+        user_id: str,
+        transcription_id: str,
+        target_language: str,
+    ) -> TranslationResultResponse:
+        run, output = await self._get_run_for_output(
+            user_id=user_id,
+            transcription_id=transcription_id,
+            output_type=IntelligenceOutputType.TRANSLATION,
+            mode=target_language,
+            feature_name="translation",
+        )
+        return TranslationResultResponse(
+            ai_run_id=run.id,
+            transcription_id=run.transcription_id,
+            output_type="translation",
+            target_language=run.mode,
+            status=run.status,
             text=output.text if output is not None else None,
             error_code=run.error_code,
             error_message=run.error_message,
@@ -243,16 +372,4 @@ class TasksService:
         )
 
 
-def _summary_response(*, run: IntelligenceRun, text: str | None) -> SummaryResultResponse:
-    return SummaryResultResponse(
-        ai_run_id=run.id,
-        transcription_id=run.transcription_id,
-        output_type="summary",
-        style=SummaryMode(run.mode).value,
-        status=run.status,
-        text=text,
-        error_code=run.error_code,
-        error_message=run.error_message,
-        created_at=run.created_at,
-        completed_at=run.completed_at,
-    )
+

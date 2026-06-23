@@ -1,47 +1,97 @@
-from sootak.modules.intelligence.application.schemas import SummaryModelOutput, TasksModelOutput
+from pydantic import BaseModel
+
+from sootak.modules.intelligence.application.schemas import (
+    SummaryModelOutput,
+    TasksModelOutput,
+    TaskItem,
+    TranslationModelOutput,
+)
 from sootak.modules.intelligence.domain.enums import SummaryMode
 from sootak.platform.ai_client import AIClient, ChatMessage, PromptManager
 
 
-class SummaryGenerator:
+class FeatureGenerator:
+    """Generic AI feature generator that avoids code duplication across features.
+
+    Each feature provides its own prompt key, response model, and user-prompt
+    template variables.  The generation loop (system prompt → user prompt →
+    LLM call → structured parse) is shared.
+    """
+
     def __init__(self, *, ai_client: AIClient, prompts: PromptManager | None = None) -> None:
         self._ai_client = ai_client
         self._prompts = prompts or PromptManager()
 
+    async def generate(
+        self,
+        *,
+        prompt_key: str,
+        response_model: type[BaseModel],
+        transcript: str,
+        **template_vars: object,
+    ) -> BaseModel:
+        system = self._prompts.get_system(prompt_key)
+        user = self._prompts.get_user(prompt_key, transcript=transcript, **template_vars)
+        turn = await self._ai_client.run(
+            messages=(
+                ChatMessage(role="system", content=system),
+                ChatMessage(role="user", content=user),
+            ),
+            response_format=response_model,
+        )
+        if turn.content is None:
+            raise ValueError(f"model returned no content for prompt_key={prompt_key}")
+        return response_model.model_validate_json(turn.content.strip())
+
+
+class SummaryGenerator:
+    def __init__(self, *, ai_client: AIClient, prompts: PromptManager | None = None) -> None:
+        self._gen = FeatureGenerator(ai_client=ai_client, prompts=prompts)
+
     async def generate(self, *, transcript: str, mode: SummaryMode) -> SummaryModelOutput:
-        system_prompt = self._prompts.get_system("summarize")
-        user_prompt = self._prompts.get_user(
-            "summarize",
+        result = await self._gen.generate(
+            prompt_key="summarize",
+            response_model=SummaryModelOutput,
             transcript=transcript,
             style=mode.value,
         )
-        turn = await self._ai_client.run(
-            messages=(
-                ChatMessage(role="system", content=system_prompt),
-                ChatMessage(role="user", content=user_prompt),
-            ),
-            response_format=SummaryModelOutput,
-        )
-        if turn.content is None:
-            raise ValueError("model returned no summary content")
-        return SummaryModelOutput.model_validate_json(turn.content.strip())
+        if not isinstance(result, SummaryModelOutput):
+            raise ValueError(f"unexpected model output type: {type(result).__name__}")
+        return result
 
 
 class TasksGenerator:
     def __init__(self, *, ai_client: AIClient, prompts: PromptManager | None = None) -> None:
-        self._ai_client = ai_client
-        self._prompts = prompts or PromptManager()
+        self._gen = FeatureGenerator(ai_client=ai_client, prompts=prompts)
 
     async def generate(self, *, transcript: str) -> TasksModelOutput:
-        system_prompt = self._prompts.get_system("tasks")
-        user_prompt = self._prompts.get_user("tasks", transcript=transcript)
-        turn = await self._ai_client.run(
-            messages=(
-                ChatMessage(role="system", content=system_prompt),
-                ChatMessage(role="user", content=user_prompt),
-            ),
-            response_format=TasksModelOutput,
+        result = await self._gen.generate(
+            prompt_key="tasks",
+            response_model=TasksModelOutput,
+            transcript=transcript,
         )
-        if turn.content is None:
-            raise ValueError("model returned no tasks content")
-        return TasksModelOutput.model_validate_json(turn.content.strip())
+        if not isinstance(result, TasksModelOutput):
+            raise ValueError(f"unexpected model output type: {type(result).__name__}")
+        return result
+
+    @staticmethod
+    def tasks_from_output(output: TasksModelOutput) -> tuple[list[str], list[dict[str, object]]]:
+        flat = [t.title for t in output.tasks]
+        structured = [t.model_dump() for t in output.tasks]
+        return flat, structured
+
+
+class TranslationGenerator:
+    def __init__(self, *, ai_client: AIClient, prompts: PromptManager | None = None) -> None:
+        self._gen = FeatureGenerator(ai_client=ai_client, prompts=prompts)
+
+    async def generate(self, *, transcript: str, target_language: str) -> TranslationModelOutput:
+        result = await self._gen.generate(
+            prompt_key="translate",
+            response_model=TranslationModelOutput,
+            transcript=transcript,
+            target_language=target_language,
+        )
+        if not isinstance(result, TranslationModelOutput):
+            raise ValueError(f"unexpected model output type: {type(result).__name__}")
+        return result

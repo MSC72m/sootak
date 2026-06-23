@@ -3,13 +3,20 @@ from datetime import UTC, datetime
 import hashlib
 import io
 import logging
+import os
+import tempfile
 from typing import cast
+
+from sqlalchemy import select
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
+from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
+from sootak.modules.billing.application.payment_service import PaymentService
+from sootak.modules.billing.application.services import BillingService
 from sootak.modules.clients.bale.delivery import BaleDelivery
 from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.bale.service import BaleAdapterService
@@ -19,16 +26,20 @@ from sootak.modules.clients.base.contracts import (
     DeliveryMarkupButton,
     RequestStage,
     RequestStatusView,
+    display_progress,
 )
 from sootak.modules.clients.base.ingest import BaseAdapterIngestService
 from sootak.modules.clients.base.state_store import RedisAdapterStateStore
+from sootak.modules.intelligence import TRANSLATION_LANGUAGES
 from sootak.modules.transcription.application.contracts import (
     QueuePublisherPort,
     TranscriptionRepository,
 )
 from sootak.modules.transcription.domain.enums import TranscriptionStatus
 from sootak.modules.transcription.domain.failures import FailureCause
+from sootak.modules.transcription.infrastructure.models import UserModel
 from sootak.platform.container.providers import get_publisher
+from sootak.platform.db.session import get_async_session
 from sootak.platform.metrics.store import get_metrics_store
 
 
@@ -62,9 +73,64 @@ _STREAM_PLACEHOLDERS = {
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
 
+_CHUNK_SIZE = 3500
+
+
+async def send_chunked_text(
+    delivery: "BaleDelivery",  # noqa: F821
+    *,
+    chat_id: str,
+    result_text: str,
+    max_chunk: int = _CHUNK_SIZE,
+) -> None:
+    chunks = [result_text[i : i + max_chunk] for i in range(0, len(result_text), max_chunk)]
+    if not chunks:
+        return
+    if len(chunks) == 1:
+        await delivery.send_message(chat_id=chat_id, text=chunks[0], markup=None)
+        return
+    for idx, part in enumerate(chunks, start=1):
+        await delivery.send_message(
+            chat_id=chat_id,
+            text=f"بخش {idx}/{len(chunks)}\n\n{part}",
+            markup=None,
+        )
+
+
+def _bale_user_id(chat_id: str) -> str:
+    return f"bale:{chat_id}"
+
 
 def _is_pending_transcription_id(value: str | None) -> bool:
     return bool(value and value.startswith(_PENDING_TRANSCRIPTION_PREFIX))
+
+
+async def _check_balance(
+    *,
+    delivery: object,
+    chat_id: str,
+    cost_calculator: object,
+    on_error: str = "return",
+) -> tuple[int, int, int] | None:
+    """Returns (estimated_cost, current_balance, remaining_balance) or None on error."""
+    user_id = _bale_user_id(chat_id)
+    async for session in get_async_session():
+        try:
+            billing_service = BillingService(session)
+            estimated_cost = await cost_calculator(billing_service)
+            balance = await billing_service.get_credit_balance(user_id)
+            current_balance = int(balance["available_credits"])
+            return estimated_cost, current_balance, current_balance - estimated_cost
+        except Exception as exc:
+            logger.error(f"Error checking feature cost: {exc}")
+            await delivery.send_message(
+                chat_id=chat_id,
+                text="خطا در بررسی اعتبار. لطفاً دوباره تلاش کنید.",
+                markup=None,
+            )
+            if on_error == "raise":
+                raise RuntimeError(f"Billing check failed: {exc}")
+            return None
 
 
 class BaleOrchestrateWorkerService:
@@ -188,7 +254,7 @@ class BaleDeliveryWorkerService:
         view = RequestStatusView(
             transcription_id=transcription_id,
             stage=stage,
-            progress_percentage=self._display_progress(
+            progress_percentage=display_progress(
                 stage=stage,
                 raw_progress=progress_percentage,
                 chunk_total=chunk_total,
@@ -214,26 +280,6 @@ class BaleDeliveryWorkerService:
                 state_store=state_store,
             )
         return message_id
-
-    @staticmethod
-    def _display_progress(
-        *,
-        stage: RequestStage,
-        raw_progress: int,
-        chunk_total: int,
-        chunk_done: int,
-        chunk_failed: int,
-    ) -> int:
-        if stage == RequestStage.UPLOADING:
-            return 0
-        if stage in {RequestStage.QUEUED, RequestStage.PROCESSING, RequestStage.PARTIAL_AVAILABLE}:
-            if chunk_total > 0:
-                processed = min(chunk_total, max(0, chunk_done + chunk_failed))
-                return min(99, 50 + int((processed / chunk_total) * 50))
-            return 50
-        if stage in {RequestStage.COMPLETED, RequestStage.FAILED, RequestStage.CANCELED}:
-            return 100
-        return max(0, min(100, raw_progress))
 
     async def _upsert_stream_message(
         self,
@@ -560,19 +606,7 @@ class BaleDeliveryWorkerService:
             remaining = remaining[len(chunk_body) :].strip()
 
     async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
-        max_chunk = 3500
-        chunks = [result_text[i : i + max_chunk] for i in range(0, len(result_text), max_chunk)]
-        if not chunks:
-            return
-        if len(chunks) == 1:
-            await self._adapter.delivery.send_message(chat_id=chat_id, text=chunks[0], markup=None)
-            return
-        for idx, part in enumerate(chunks, start=1):
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text=f"بخش {idx}/{len(chunks)}\n\n{part}",
-                markup=None,
-            )
+        await send_chunked_text(self._adapter.delivery, chat_id=chat_id, result_text=result_text)
 
 
 class BaleCommandService:
@@ -595,29 +629,11 @@ class BaleCommandService:
         ))
 
     async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
-        max_chunk = 3500
-        chunks = [result_text[i : i + max_chunk] for i in range(0, len(result_text), max_chunk)]
-        if not chunks:
-            return
-        if len(chunks) == 1:
-            await self._adapter.delivery.send_message(chat_id=chat_id, text=chunks[0], markup=None)
-            return
-        for idx, part in enumerate(chunks, start=1):
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text=f"بخش {idx}/{len(chunks)}\n\n{part}",
-                markup=None,
-            )
+        await send_chunked_text(self._adapter.delivery, chat_id=chat_id, result_text=result_text)
 
     async def _grant_welcome_credits_if_needed(self, *, chat_id: str) -> None:
         """Grant welcome credits to user if not already granted."""
-        from sqlalchemy import select
-
-        from sootak.modules.billing.application.services import BillingService
-        from sootak.modules.transcription.infrastructure.models import UserModel
-        from sootak.platform.db.session import get_async_session
-
-        user_id = chat_id  # Using chat_id as user_id
+        user_id = _bale_user_id(chat_id)
 
         async for session in get_async_session():
             try:
@@ -842,13 +858,12 @@ class BaleCommandService:
     async def balance(self, *, chat_id: str) -> None:
         """Handle /balance command."""
         from sootak.modules.clients.bale.commands.balance import handle_balance_command
-        from sootak.platform.db.session import get_async_session
 
         async for session in get_async_session():
             try:
                 await handle_balance_command(
                     chat_id=chat_id,
-                    user_id=chat_id,  # Using chat_id as user_id for now
+                    user_id=_bale_user_id(chat_id),
                     delivery=self._adapter.delivery,
                     session=session,
                 )
@@ -863,13 +878,12 @@ class BaleCommandService:
     async def plans(self, *, chat_id: str) -> None:
         """Handle /plans command."""
         from sootak.modules.clients.bale.commands.plans import handle_plans_command
-        from sootak.platform.db.session import get_async_session
 
         async for session in get_async_session():
             try:
                 await handle_plans_command(
                     chat_id=chat_id,
-                    user_id=chat_id,  # Using chat_id as user_id for now
+                    user_id=_bale_user_id(chat_id),
                     delivery=self._adapter.delivery,
                     session=session,
                 )
@@ -888,7 +902,7 @@ class BaleCommandService:
         try:
             await handle_app_command(
                 chat_id=chat_id,
-                user_id=chat_id,  # Using chat_id as user_id for now
+                user_id=_bale_user_id(chat_id),
                 delivery=self._adapter.delivery,
                 state_store=self._adapter.state_store,
                 view=None,
@@ -998,6 +1012,318 @@ class BaleCommandService:
             )
             return
         await self._send_full_result_text(chat_id=chat_id, result_text=text)
+
+    async def _resolve_transcription_id(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None,
+        update_key: str | None,
+    ) -> str | None:
+        if not await self._claim_update(update_key=update_key):
+            return None
+        if transcription_id is None:
+            transcription_id = await self._resolve_active_transcription_id(chat_id=chat_id)
+        if not transcription_id:
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="درخواستی پیدا نشد.", markup=None)
+            return None
+        return transcription_id
+
+    async def show_summary(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None = None,
+        update_key: str | None = None,
+    ) -> None:
+        transcription_id = await self._resolve_transcription_id(
+            chat_id=chat_id, transcription_id=transcription_id, update_key=update_key,
+        )
+        if not transcription_id:
+            return
+        await self._show_ai_confirmation(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            feature_type="summary",
+            feature_label="خلاصه‌سازی",
+        )
+
+    async def show_tasks(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None = None,
+        update_key: str | None = None,
+    ) -> None:
+        transcription_id = await self._resolve_transcription_id(
+            chat_id=chat_id, transcription_id=transcription_id, update_key=update_key,
+        )
+        if not transcription_id:
+            return
+        await self._show_ai_confirmation(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            feature_type="tasks",
+            feature_label="استخراج وظایف",
+        )
+
+    async def show_translation_languages(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str | None = None,
+        update_key: str | None = None,
+    ) -> None:
+        transcription_id = await self._resolve_transcription_id(
+            chat_id=chat_id, transcription_id=transcription_id, update_key=update_key,
+        )
+        if not transcription_id:
+            return
+        rows = []
+        row = []
+        for code, name in TRANSLATION_LANGUAGES.items():
+            row.append(DeliveryMarkupButton(label=name, action=f"translate_lang:{transcription_id}:{code}"))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        rows.append([DeliveryMarkupButton(label="❌ انصراف", action=f"translate_cancel:{transcription_id}")])
+
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text="زبان مقصد را انتخاب کنید:",
+            markup=DeliveryMarkup(rows=rows),
+        )
+
+    async def _show_ai_confirmation(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        feature_type: str,
+        feature_label: str,
+        target_language: str | None = None,
+    ) -> None:
+        result = await _check_balance(
+            delivery=self._adapter.delivery,
+            chat_id=chat_id,
+            cost_calculator=lambda bs: bs.calculate_ai_feature_cost(feature_type),
+        )
+        if result is None:
+            return
+        estimated_cost, current_balance, remaining_balance = result
+
+        if remaining_balance < 0:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"هزینه {feature_label}: {estimated_cost:,} واحد اعتبار\n"
+                    f"موجودی فعلی: {current_balance:,} واحد\n\n"
+                    "⚠️ اعتبار کافی ندارید!\n"
+                    "لطفاً ابتدا اعتبار خریداری کنید: /balance"
+                ),
+                markup=None,
+            )
+            return
+
+        confirmation_id = new_id("aic")
+
+        await self._adapter.state_store.set_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+            data={
+                "feature_type": feature_type,
+                "transcription_id": transcription_id,
+                "target_language": target_language,
+                "estimated_cost": estimated_cost,
+            },
+        )
+
+        markup = DeliveryMarkup(
+            rows=[
+                [
+                    DeliveryMarkupButton(label="✅ تایید", action=f"ai_confirm:{confirmation_id}"),
+                    DeliveryMarkupButton(label="❌ لغو", action=f"ai_cancel:{confirmation_id}"),
+                ],
+            ]
+        )
+
+        text = (
+            f"هزینه {feature_label}: {estimated_cost:,} واحد اعتبار\n"
+            f"موجودی فعلی: {current_balance:,} واحد\n"
+            f"موجودی پس از پردازش: {remaining_balance:,} واحد\n\n"
+            "آیا ادامه می‌دهید؟"
+        )
+        await self._adapter.delivery.send_message(chat_id=chat_id, text=text, markup=markup)
+
+    async def handle_ai_confirm(
+        self,
+        *,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None:
+        data = await self._adapter.state_store.get_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        if not data:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="درخواست منقضی شده است. لطفاً دوباره تلاش کنید.",
+                markup=None,
+            )
+            return
+
+        await self._adapter.state_store.delete_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+
+        transcription_id = data["transcription_id"]
+        feature_type = data["feature_type"]
+        target_language = data.get("target_language")
+
+        try:
+            if feature_type == "summary":
+                status = await self._adapter.backend_api.create_summary(
+                    transcription_id=transcription_id,
+                    chat_id=chat_id,
+                    style="short",
+                )
+            elif feature_type == "tasks":
+                status = await self._adapter.backend_api.create_tasks(
+                    transcription_id=transcription_id,
+                    chat_id=chat_id,
+                )
+            elif feature_type == "translation":
+                status = await self._adapter.backend_api.create_translation(
+                    transcription_id=transcription_id,
+                    chat_id=chat_id,
+                    target_language=target_language or "en",
+                )
+            else:
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="نوع درخواست نامعتبر است.",
+                    markup=None,
+                )
+                return
+        except Exception as exc:
+            logger.exception(f"Failed to create AI run for chat_id={chat_id}")
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="خطا در ایجاد درخواست. لطفاً دوباره تلاش کنید.",
+                markup=None,
+            )
+            return
+
+        feature_labels = {"summary": "خلاصه", "tasks": "وظایف", "translation": "ترجمه"}
+        label = feature_labels.get(feature_type, "درخواست")
+        lang_suffix = f" به {target_language}" if target_language else ""
+        check_action = f"check_ai:{transcription_id}:{feature_type}"
+        if target_language:
+            check_action += f":{target_language}"
+
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="بررسی نتیجه", action=check_action)],
+            ]
+        )
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=f"{label}{lang_suffix} در صف تولید قرار گرفت. چند لحظه بعد نتیجه را بررسی کنید.",
+            markup=markup,
+        )
+
+    async def handle_ai_cancel(
+        self,
+        *,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None:
+        await self._adapter.state_store.delete_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+
+    async def check_ai_result(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        feature_type: str,
+        target_language: str | None = None,
+    ) -> None:
+        handlers = {
+            "summary": ("get_summary_text", {"style": "short"}, "خلاصه", "خلاصه هنوز آماده نشده است."),
+            "tasks": ("get_tasks", {}, "وظایف استخراج شده", "وظایف هنوز استخراج نشده است."),
+            "translation": ("get_translation_text", {"target_language": target_language or "en"}, "ترجمه", "ترجمه هنوز آماده نشده است."),
+        }
+        entry = handlers.get(feature_type)
+        if not entry:
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="نوع درخواست نامعتبر است.", markup=None)
+            return
+
+        method_name, extra_kwargs, label_done, label_pending = entry
+        try:
+            api_method = getattr(self._adapter.backend_api, method_name)
+            result = await api_method(transcription_id=transcription_id, chat_id=chat_id, **extra_kwargs)
+        except Exception as exc:
+            logger.exception(f"Failed to check AI result for chat_id={chat_id}")
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id, text="خطا در بررسی نتیجه. لطفاً دوباره تلاش کنید.", markup=None,
+            )
+            return
+
+        if feature_type == "tasks":
+            tasks_status, tasks, tasks_text = result
+            if tasks_status == "completed":
+                rendered = tasks_text or "\n".join(f"- {task}" for task in (tasks or []))
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id, text=f"{label_done}:\n\n{rendered or 'موردی پیدا نشد.'}", markup=None,
+                )
+                return
+        else:
+            status, text = result if isinstance(result, tuple) else (result, None)
+            if status == "completed" and text:
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id, text=f"{label_done}:\n\n{text}", markup=None,
+                )
+                return
+
+        check_action = f"check_ai:{transcription_id}:{feature_type}"
+        if target_language:
+            check_action += f":{target_language}"
+        markup = DeliveryMarkup(
+            rows=[[DeliveryMarkupButton(label="بررسی دوباره", action=check_action)]]
+        )
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id, text=label_pending, markup=markup,
+        )
+
+    async def handle_translation_language_selected(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        lang: str,
+    ) -> None:
+        lang_name = TRANSLATION_LANGUAGES.get(lang, lang)
+        await self._show_ai_confirmation(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            feature_type="translation",
+            feature_label=f"ترجمه به {lang_name}",
+            target_language=lang,
+        )
+
+    async def send_error_message(self, *, chat_id: str, text: str) -> None:
+        await self._adapter.delivery.send_message(chat_id=chat_id, text=text, markup=None)
 
     async def open_app(self, *, chat_id: str, update_key: str | None = None) -> None:
         if not await self._claim_update(update_key=update_key):
@@ -1138,11 +1464,6 @@ class BaleCommandService:
         )
 
         # Extract audio duration for cost estimation
-        import os
-        import tempfile
-
-        from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
-
         duration_sec = 0.0
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as tmp_file:
@@ -1159,35 +1480,18 @@ class BaleCommandService:
             # Continue without duration - will use default estimation
 
         # Calculate estimated cost and get user balance
-        from sootak.modules.billing.application.services import BillingService
-        from sootak.modules.transcription.infrastructure.models import UserModel
-        from sootak.platform.db.session import get_async_session
-
-        user_id = chat_id  # Using chat_id as user_id
         _ = UserModel  # Ensure the shared users table is registered in SQLAlchemy metadata.
-        estimated_cost = 0
-        current_balance = 0
-        remaining_balance = 0
-
-        async for session in get_async_session():
-            try:
-                billing_service = BillingService(session)
-
-                # Calculate estimated cost
-                if duration_sec > 0:
-                    estimated_cost = await billing_service.calculate_transcription_cost(duration_sec)
-                else:
-                    # Default estimation if duration extraction failed
-                    estimated_cost = 10  # Assume ~1 minute
-
-                # Get current balance
-                balance = await billing_service.get_credit_balance(user_id)
-                current_balance = int(balance["available_credits"])
-                remaining_balance = current_balance - estimated_cost
-
-            except Exception as exc:
-                logger.error(f"Error calculating cost estimation: {exc}")
-                # Continue without cost estimation
+        result = await _check_balance(
+            delivery=self._adapter.delivery,
+            chat_id=chat_id,
+            cost_calculator=(
+                lambda bs: bs.calculate_transcription_cost(duration_sec)
+                if duration_sec > 0 else 10
+            ),
+            on_error="raise",
+        )
+        assert result is not None  # on_error="raise" guarantees non-None
+        estimated_cost, current_balance, remaining_balance = result
 
         # Send confirmation message with cost breakdown
         estimated_minutes = duration_sec / 60.0 if duration_sec > 0 else 1.0
@@ -1214,7 +1518,6 @@ class BaleCommandService:
         confirmation_text += "آیا می‌خواهید ادامه دهید؟"
 
         # Generate confirmation ID
-        from sootak.common.ids import new_id
         confirmation_id = new_id("cnf")
 
         # Store pending confirmation in state store
@@ -1240,8 +1543,6 @@ class BaleCommandService:
         )
 
         # Send confirmation message with inline buttons
-        from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
-
         markup = DeliveryMarkup(
             rows=[
                 [
@@ -1394,144 +1695,40 @@ class BaleCommandService:
         transcription_id: str,
     ) -> None:
         state_store = self._adapter.state_store
-        pending_status_message = await state_store.get_status_message_id(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=pending_transcription_id,
-        )
-        if pending_status_message:
-            await state_store.set_status_message_id(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                message_id=pending_status_message,
-            )
+        platform = "bale"
 
-        pending_render_hash = await state_store.get_last_render_hash(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=pending_transcription_id,
-        )
-        if pending_render_hash:
-            await state_store.set_last_render_hash(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                render_hash=pending_render_hash,
+        async def _migrate(getter: str, setter: str, param: str, **extra) -> None:
+            value = await getattr(state_store, getter)(
+                platform=platform, chat_id=chat_id, transcription_id=pending_transcription_id, **extra
             )
+            if value is not None:
+                await getattr(state_store, setter)(
+                    platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+                    **{param: value, **extra},
+                )
 
-        pending_last_edit_ts = await state_store.get_last_edit_ts(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=pending_transcription_id,
-        )
-        if pending_last_edit_ts is not None:
-            await state_store.set_last_edit_ts(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                timestamp_sec=pending_last_edit_ts,
-            )
-
-        pending_stream_message = await state_store.get_stream_message_id(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=pending_transcription_id,
-        )
-        if pending_stream_message:
-            await state_store.set_stream_message_id(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                message_id=pending_stream_message,
-            )
-
-        pending_last_stream_revision = await state_store.get_last_stream_revision(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=pending_transcription_id,
-        )
-        if pending_last_stream_revision is not None:
-            await state_store.set_last_stream_revision(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                revision=pending_last_stream_revision,
-            )
-
-        pending_last_stream_hash = await state_store.get_last_stream_hash(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=pending_transcription_id,
-        )
-        if pending_last_stream_hash:
-            await state_store.set_last_stream_hash(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                stream_hash=pending_last_stream_hash,
-            )
+        await _migrate("get_status_message_id", "set_status_message_id", "message_id")
+        await _migrate("get_last_render_hash", "set_last_render_hash", "render_hash")
+        await _migrate("get_last_edit_ts", "set_last_edit_ts", "timestamp_sec")
+        await _migrate("get_stream_message_id", "set_stream_message_id", "message_id")
+        await _migrate("get_last_stream_revision", "set_last_stream_revision", "revision")
+        await _migrate("get_last_stream_hash", "set_last_stream_hash", "stream_hash")
 
         segment_count = int(
             await state_store.get_stream_segment_count(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=pending_transcription_id,
-            )
-            or 0
+                platform=platform, chat_id=chat_id, transcription_id=pending_transcription_id,
+            ) or 0
         )
         if segment_count <= 0:
             return
 
         await state_store.set_stream_segment_count(
-            platform="bale",
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-            count=segment_count,
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, count=segment_count,
         )
         for segment_index in range(segment_count):
-            segment_message_id = await state_store.get_stream_segment_message_id(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=pending_transcription_id,
-                segment_index=segment_index,
-            )
-            if segment_message_id:
-                await state_store.set_stream_segment_message_id(
-                    platform="bale",
-                    chat_id=chat_id,
-                    transcription_id=transcription_id,
-                    segment_index=segment_index,
-                    message_id=segment_message_id,
-                )
-            segment_chars = await state_store.get_stream_segment_chars(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=pending_transcription_id,
-                segment_index=segment_index,
-            )
-            if segment_chars is not None:
-                await state_store.set_stream_segment_chars(
-                    platform="bale",
-                    chat_id=chat_id,
-                    transcription_id=transcription_id,
-                    segment_index=segment_index,
-                    char_count=segment_chars,
-                )
-            segment_text = await state_store.get_stream_segment_text(
-                platform="bale",
-                chat_id=chat_id,
-                transcription_id=pending_transcription_id,
-                segment_index=segment_index,
-            )
-            if segment_text is not None:
-                await state_store.set_stream_segment_text(
-                    platform="bale",
-                    chat_id=chat_id,
-                    transcription_id=transcription_id,
-                    segment_index=segment_index,
-                    text=segment_text,
-                )
+            await _migrate("get_stream_segment_message_id", "set_stream_segment_message_id", "message_id", segment_index=segment_index)
+            await _migrate("get_stream_segment_chars", "set_stream_segment_chars", "char_count", segment_index=segment_index)
+            await _migrate("get_stream_segment_text", "set_stream_segment_text", "text", segment_index=segment_index)
 
     async def _publish_current_status(
         self,
@@ -1614,9 +1811,6 @@ class BaleCommandService:
 
     async def handle_pre_checkout_query(self, pre_checkout_query) -> None:
         """Handle pre-checkout query for Bale Wallet payments."""
-        from sootak.modules.billing.application.payment_service import PaymentService
-        from sootak.platform.db.session import get_async_session
-
         query_data = {
             "id": pre_checkout_query.id,
             "from_user": pre_checkout_query.from_user,
@@ -1629,16 +1823,23 @@ class BaleCommandService:
             payment_service = PaymentService(session)
             try:
                 approved = await payment_service.handle_pre_checkout_query(query_data)
+                if not approved:
+                    await pre_checkout_query.answer(
+                        ok=False,
+                        error_message="پرداخت تأیید نشد. لطفاً دوباره تلاش کنید.",
+                    )
+                else:
+                    await pre_checkout_query.answer(ok=True)
                 logger.info(f"Pre-checkout query handled: approved={approved}")
             except Exception as exc:
                 logger.error(f"Error in pre-checkout handler: {exc}")
-                raise
+                await pre_checkout_query.answer(
+                    ok=False,
+                    error_message="خطا در پردازش پرداخت",
+                )
 
     async def handle_successful_payment(self, chat_id: str, payment) -> None:
         """Handle successful payment from Bale Wallet."""
-        from sootak.modules.billing.application.payment_service import PaymentService
-        from sootak.platform.db.session import get_async_session
-
         payment_data = {
             "invoice_payload": payment.invoice_payload,
             "telegram_payment_charge_id": payment.telegram_payment_charge_id,
@@ -1668,7 +1869,8 @@ class BaleCommandService:
                     text="❌ خطا در ثبت پرداخت. لطفا با پشتیبانی تماس بگیرید.",
                     markup=None,
                 )
-                raise
+                # Do NOT re-raise — the user already saw the error message,
+                # and re-raising causes double-logging and false error propagation.
 
 class BaleMediaIngestWorkerService:
     def __init__(

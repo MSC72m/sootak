@@ -45,7 +45,7 @@ class BaseAdapterIngestService:
         init = await self._backend_api.initiate_upload(
             filename=filename,
             size_bytes=max(1, len(audio_bytes)),
-            user_id=chat_id,
+            user_id=f"{self._platform}:{chat_id}",
         )
         initiate_upload_ms = max(0.0, (time.monotonic() - started) * 1000.0)
         upload_id = str(init.upload_id)

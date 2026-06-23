@@ -4,12 +4,17 @@ from pydantic import ValidationError as PydanticValidationError
 
 from sootak.common.ids import new_id
 from sootak.modules.billing.application.services import BillingService
+from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import DeductionReason
 from sootak.modules.intelligence.application.contracts import (
     IntelligenceRepository,
     TranscriptionReader,
 )
-from sootak.modules.intelligence.application.generators import SummaryGenerator, TasksGenerator
+from sootak.modules.intelligence.application.generators import (
+    SummaryGenerator,
+    TasksGenerator,
+    TranslationGenerator,
+)
 from sootak.modules.intelligence.domain.enums import (
     IntelligenceOutputType,
     IntelligenceRunStatus,
@@ -34,14 +39,16 @@ class IntelligenceRunWorkerService:
         *,
         intelligence_repository: IntelligenceRepository,
         transcription_repository: TranscriptionReader,
-        summary_generator: SummaryGenerator,
-        tasks_generator: TasksGenerator,
+        summary_generator: SummaryGenerator | None = None,
+        tasks_generator: TasksGenerator | None = None,
+        translation_generator: TranslationGenerator | None = None,
         billing_service: BillingService,
     ) -> None:
         self._intelligence_repository = intelligence_repository
         self._transcription_repository = transcription_repository
         self._summary_generator = summary_generator
         self._tasks_generator = tasks_generator
+        self._translation_generator = translation_generator
         self._billing_service = billing_service
 
     async def handle(self, envelope: MessageEnvelope, payload: IntelligenceRunPayload) -> None:
@@ -97,50 +104,78 @@ class IntelligenceRunWorkerService:
         if not transcript:
             raise ValueError("transcript text is empty")
 
-        if payload.output_type == IntelligenceOutputType.SUMMARY:
-            output = await self._summary_generator.generate(
-                transcript=transcript,
-                mode=SummaryMode(payload.mode),
-            )
-            return output.text.strip(), {
-                "schema_version": 1,
-                "output_type": payload.output_type.value,
-                "mode": payload.mode,
-                "run_id": run_id,
-            }
-        if payload.output_type == IntelligenceOutputType.TASKS:
+        async def _summary() -> tuple[str, dict[str, object]]:
+            if self._summary_generator is None:
+                raise ValueError("summary generator not configured")
+            output = await self._summary_generator.generate(transcript=transcript, mode=SummaryMode(payload.mode))
+            return output.text.strip(), {}
+
+        async def _tasks() -> tuple[str, dict[str, object]]:
+            if self._tasks_generator is None:
+                raise ValueError("tasks generator not configured")
             output = await self._tasks_generator.generate(transcript=transcript)
-            text = "\n".join(f"- {task}" for task in output.tasks)
-            return text, {
-                "schema_version": 1,
-                "output_type": payload.output_type.value,
-                "mode": payload.mode,
-                "run_id": run_id,
-                "tasks": output.tasks,
-            }
-        raise ValueError(f"unsupported intelligence output type: {payload.output_type}")
+            flat, structured = TasksGenerator.tasks_from_output(output)
+            text = "\n".join(f"- {task}" for task in flat)
+            return text, {"tasks": flat, "structured_tasks": structured}
+
+        async def _translation() -> tuple[str, dict[str, object]]:
+            if self._translation_generator is None:
+                raise ValueError("translation generator not configured")
+            output = await self._translation_generator.generate(transcript=transcript, target_language=payload.mode)
+            return output.text.strip(), {}
+
+        _HANDLERS: dict[IntelligenceOutputType, object] = {
+            IntelligenceOutputType.SUMMARY: _summary,
+            IntelligenceOutputType.TASKS: _tasks,
+            IntelligenceOutputType.TRANSLATION: _translation,
+        }
+        handler = _HANDLERS.get(payload.output_type)
+        if handler is None:
+            raise ValueError(f"unsupported intelligence output type: {payload.output_type}")
+        text, extra_meta = await handler()
+
+        metadata = {
+            "schema_version": 2,
+            "output_type": payload.output_type.value,
+            "mode": payload.mode,
+            "run_id": run_id,
+        }
+        metadata.update(extra_meta)
+        return text, metadata
 
     async def _bill_completed_run(self, run_id: str) -> None:
         run = await self._intelligence_repository.get_run(run_id)
         if run is None or run.billed_at is not None or run.credits_estimated <= 0:
             return
         event_id = new_id("evt")
-        await self._billing_service.deduct_credits(
-            user_id=run.user_id,
-            amount=run.credits_estimated,
-            reason=DeductionReason.AI_FEATURE,
-            idempotency_key=f"ai_feature:{run.output_type.value}:{run.id}",
-            reference_id=run.id,
-            metadata={
-                "event_id": event_id,
-                "feature_type": run.output_type.value,
-                "transcription_id": run.transcription_id,
-                "ai_run_id": run.id,
-                "mode": run.mode,
-            },
-        )
-        await self._intelligence_repository.mark_billed(
-            run_id=run.id,
-            event_id=event_id,
-            credits_charged=run.credits_estimated,
-        )
+        try:
+            await self._billing_service.deduct_credits(
+                user_id=run.user_id,
+                amount=run.credits_estimated,
+                reason=DeductionReason.AI_FEATURE,
+                idempotency_key=f"ai_feature:{run.output_type.value}:{run.id}",
+                reference_id=run.id,
+                metadata={
+                    "event_id": event_id,
+                    "feature_type": run.output_type.value,
+                    "transcription_id": run.transcription_id,
+                    "ai_run_id": run.id,
+                    "mode": run.mode,
+                },
+            )
+            await self._intelligence_repository.mark_billed(
+                run_id=run.id,
+                event_id=event_id,
+                credits_charged=run.credits_estimated,
+            )
+        except InsufficientCreditsError as exc:
+            logger.warning(
+                f"Insufficient credits for AI run {run.id}: {exc}"
+            )
+            await self._intelligence_repository.mark_failed(
+                run_id=run.id,
+                error_code="insufficient_credits",
+                error_message=str(exc),
+            )
+        except Exception as exc:
+            logger.error(f"Failed to bill AI run {run.id}: {exc}")

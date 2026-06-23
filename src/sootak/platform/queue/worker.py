@@ -12,7 +12,7 @@ from sootak.modules.clients.bale.worker_services import (
     BaleOrchestrateWorkerService,
 )
 from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
-from sootak.modules.intelligence.application.generators import SummaryGenerator, TasksGenerator
+from sootak.modules.intelligence.application.generators import SummaryGenerator, TasksGenerator, TranslationGenerator
 from sootak.modules.intelligence.application.worker_services import IntelligenceRunWorkerService
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
 from sootak.modules.transcription.application.worker_services import (
@@ -181,11 +181,13 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
     await _record_queue_lag(envelope, queue_name=settings.queue_name_intelligence_run)
 
     async with SessionFactory() as session:
+        ai_client = get_ai_client()
         service = IntelligenceRunWorkerService(
             intelligence_repository=SqlAlchemyIntelligenceRepository(session),
             transcription_repository=SqlAlchemyTranscriptionRepository(session),
-            summary_generator=SummaryGenerator(ai_client=get_ai_client()),
-            tasks_generator=TasksGenerator(ai_client=get_ai_client()),
+            summary_generator=SummaryGenerator(ai_client=ai_client),
+            tasks_generator=TasksGenerator(ai_client=ai_client),
+            translation_generator=TranslationGenerator(ai_client=ai_client),
             billing_service=BillingService(session),
         )
         await service.handle(envelope, payload)

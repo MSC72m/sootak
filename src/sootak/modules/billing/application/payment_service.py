@@ -520,18 +520,13 @@ class PaymentService:
     async def _complete_transaction(
         self, transaction: Transaction, gateway_response: dict[str, Any]
     ) -> None:
-        """Internal method to complete a transaction."""
-        from datetime import UTC
+        """Internal method to complete a transaction.
 
-        # Update transaction
-        await self._transaction_repo.update_transaction(
-            transaction_id=transaction.id,
-            updates={
-                "status": TransactionStatus.COMPLETED,
-                "completed_at": datetime.now(UTC),
-                "payment_gateway_response": gateway_response,
-            },
-        )
+        Credits and subscription are added BEFORE marking the transaction as
+        COMPLETED so that a failure leaves the transaction in PENDING state
+        (retryable) instead of a paid-but-no-credits state.
+        """
+        from datetime import UTC
 
         if transaction.type == TransactionType.TOP_UP:
             await self._billing_service.add_credits(
@@ -568,7 +563,16 @@ class PaymentService:
                 transaction_id=transaction.id,
             )
 
-        await self._session.commit()
+        # Mark transaction completed LAST — if credits/subscription failed,
+        # the exception propagates and the transaction stays PENDING (retryable).
+        await self._transaction_repo.update_transaction(
+            transaction_id=transaction.id,
+            updates={
+                "status": TransactionStatus.COMPLETED,
+                "completed_at": datetime.now(UTC),
+                "payment_gateway_response": gateway_response,
+            },
+        )
 
         logger.info(
             f"Transaction completed: transaction_id={transaction.id}, "

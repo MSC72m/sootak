@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.config import get_settings
+from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import AIFeatureType
 from sootak.modules.billing.infrastructure.repositories import (
     BillingRepository,
@@ -24,21 +25,6 @@ class EntitlementError(Exception):
         super().__init__(message)
         self.error_code = error_code
         self.details = details or {}
-
-
-class InsufficientCreditsError(EntitlementError):
-    """Raised when user has insufficient credits."""
-
-    def __init__(self, required: int, available: int, minutes_required: float):
-        super().__init__(
-            message=f"اعتبار کافی نیست. نیاز: {required} اعتبار (~{minutes_required:.1f} دقیقه)",
-            error_code="insufficient_credits",
-            details={
-                "required_credits": required,
-                "available_credits": available,
-                "minutes_required": round(minutes_required, 2),
-            },
-        )
 
 
 class FeatureNotAvailableError(EntitlementError):
@@ -107,9 +93,12 @@ class EntitlementService:
         # Check sufficient credits
         if available_credits < required_credits:
             raise InsufficientCreditsError(
-                required=required_credits,
-                available=available_credits,
-                minutes_required=duration_minutes,
+                f"اعتبار کافی نیست. نیاز: {required_credits} اعتبار (~{duration_minutes:.1f} دقیقه)",
+                details={
+                    "required_credits": required_credits,
+                    "available_credits": available_credits,
+                    "minutes_required": round(duration_minutes, 2),
+                },
             )
 
         # Get user's plan for rate limits
@@ -168,9 +157,12 @@ class EntitlementService:
             cost_per_minute = self._settings.billing_transcription_cost_per_minute
             minutes_required = required_credits / cost_per_minute if cost_per_minute > 0 else 0
             raise InsufficientCreditsError(
-                required=required_credits,
-                available=available_credits,
-                minutes_required=minutes_required,
+                f"اعتبار کافی نیست. نیاز: {required_credits} اعتبار (~{minutes_required:.1f} دقیقه)",
+                details={
+                    "required_credits": required_credits,
+                    "available_credits": available_credits,
+                    "minutes_required": round(minutes_required, 2),
+                },
             )
 
         return {

@@ -128,7 +128,7 @@ class TranscriptionService:
         if session_source_channel == SourceChannel.BALE:
             await self._queue_publisher.publish_adapter_bale_orchestrate(
                 transcription_id=entity.id,
-                chat_id=upload_context.user_id,
+                chat_id=upload_context.user_id.removeprefix("bale:"),
                 trace_id=trace_id,
                 force=True,
             )
@@ -289,7 +289,7 @@ class TranscriptionService:
         if entity.source_channel == SourceChannel.BALE:
             await self._queue_publisher.publish_adapter_bale_orchestrate(
                 transcription_id=entity.id,
-                chat_id=entity.user_id,
+                chat_id=entity.user_id.removeprefix("bale:"),
                 trace_id=trace_id,
                 force=True,
             )

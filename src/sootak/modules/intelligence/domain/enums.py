@@ -4,6 +4,7 @@ from enum import StrEnum
 class IntelligenceOutputType(StrEnum):
     SUMMARY = "summary"
     TASKS = "tasks"
+    TRANSLATION = "translation"
 
 
 class IntelligenceRunStatus(StrEnum):
@@ -27,3 +28,17 @@ class SummaryMode(StrEnum):
 
 class TasksMode(StrEnum):
     DEFAULT = "default"
+
+
+TRANSLATION_LANGUAGES: dict[str, str] = {
+    "en": "English",
+    "fa": "فارسی",
+    "ar": "العربية",
+    "tr": "Türkçe",
+    "fr": "Français",
+    "de": "Deutsch",
+    "es": "Español",
+    "ru": "Русский",
+    "zh": "中文",
+    "ja": "日本語",
+}

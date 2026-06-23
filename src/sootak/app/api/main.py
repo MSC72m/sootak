@@ -13,6 +13,7 @@ from sootak.app.api.error_handlers import register_error_handlers
 from sootak.app.api.routers.admin import router as admin_router
 from sootak.app.api.routers.bale_payment import router as bale_payment_router
 from sootak.app.api.routers.health import router as health_router
+from sootak.app.api.routers.internal_auth import router as internal_auth_router
 from sootak.app.api.routers.miniapp_auth import router as miniapp_auth_router
 from sootak.app.api.routers.miniapp_billing import router as miniapp_billing_router
 from sootak.app.api.routers.transcriptions import router as transcriptions_router
@@ -109,6 +110,7 @@ app.add_middleware(BaleCSPMiddleware)
 register_error_handlers(app)
 
 app.include_router(health_router)
+app.include_router(internal_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_billing_router, prefix=settings.api_v1_prefix)
 app.include_router(bale_payment_router, prefix=settings.api_v1_prefix)

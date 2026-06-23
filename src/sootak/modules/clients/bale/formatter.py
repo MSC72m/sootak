@@ -62,6 +62,15 @@ class BaleStatusFormatter(BaseStatusFormatter):
             rows.append(
                 [DeliveryMarkupButton(label=self.cancel_label, action=f"cancel:{view.transcription_id}")]
             )
+        elif view.stage == RequestStage.COMPLETED:
+            rows.extend(
+                [
+                    [DeliveryMarkupButton(label="متن کامل", action=f"result:{view.transcription_id}")],
+                    [DeliveryMarkupButton(label="خلاصه", action=f"summary:{view.transcription_id}")],
+                    [DeliveryMarkupButton(label="وظایف", action=f"tasks:{view.transcription_id}")],
+                    [DeliveryMarkupButton(label="ترجمه", action=f"translation_lang:{view.transcription_id}")],
+                ]
+            )
 
         return text, DeliveryMarkup(rows=rows)
 

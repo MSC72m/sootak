@@ -248,6 +248,157 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             update_key=f"cb:{callback.id}",
         )
 
+    @dp.callback_query(F.data.startswith("summary:"))
+    async def on_summary_for_task(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال آماده سازی خلاصه")
+        chat_id = str(callback.message.chat.id)
+        transcription_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.show_summary(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                update_key=f"cb:{callback.id}",
+            )
+        except Exception as exc:
+            logger.exception(f"Error showing summary for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در تولید خلاصه")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در تولید خلاصه. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.callback_query(F.data.startswith("tasks:"))
+    async def on_tasks_for_task(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال استخراج وظایف")
+        chat_id = str(callback.message.chat.id)
+        transcription_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.show_tasks(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                update_key=f"cb:{callback.id}",
+            )
+        except Exception as exc:
+            logger.exception(f"Error showing tasks for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در استخراج وظایف")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در استخراج وظایف. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.callback_query(F.data.startswith("translation_lang:"))
+    async def on_translation_lang(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال بارگذاری")
+        chat_id = str(callback.message.chat.id)
+        transcription_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.show_translation_languages(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                update_key=f"cb:{callback.id}",
+            )
+        except Exception as exc:
+            logger.exception(f"Error showing translation languages for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در نمایش زبان‌ها")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در نمایش زبان‌ها. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.callback_query(F.data.startswith("translate_lang:"))
+    async def on_translate_lang_selected(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال بررسی")
+        chat_id = str(callback.message.chat.id)
+        parts = callback.data.split(":", 2)
+        transcription_id, lang = parts[1], parts[2]
+        try:
+            await command_service.handle_translation_language_selected(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                lang=lang,
+            )
+        except Exception as exc:
+            logger.exception(f"Error handling translation language for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در انتخاب زبان")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در انتخاب زبان. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.callback_query(F.data.startswith("translate_cancel:"))
+    async def on_translate_cancel(callback: CallbackQuery) -> None:
+        if callback.message is None:
+            return
+        await _safe_callback_answer(callback, "لغو شد")
+        # Translation language picker dismissed, no further action needed
+
+    @dp.callback_query(F.data.startswith("ai_confirm:"))
+    async def on_ai_confirm(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال ایجاد درخواست...")
+        chat_id = str(callback.message.chat.id)
+        confirmation_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.handle_ai_confirm(
+                chat_id=chat_id,
+                confirmation_id=confirmation_id,
+            )
+        except Exception as exc:
+            logger.exception(f"Error handling AI confirm for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در ایجاد درخواست")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در ایجاد درخواست. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.callback_query(F.data.startswith("ai_cancel:"))
+    async def on_ai_cancel(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "لغو شد")
+        chat_id = str(callback.message.chat.id)
+        confirmation_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.handle_ai_cancel(
+                chat_id=chat_id,
+                confirmation_id=confirmation_id,
+            )
+        except Exception as exc:
+            logger.exception(f"Error handling AI cancel for chat_id={chat_id}")
+
+    @dp.callback_query(F.data.startswith("check_ai:"))
+    async def on_check_ai_result(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال بررسی")
+        chat_id = str(callback.message.chat.id)
+        parts = callback.data.split(":")
+        transcription_id, feature_type = parts[1], parts[2]
+        target_language = parts[3] if len(parts) > 3 else None
+        try:
+            await command_service.check_ai_result(
+                chat_id=chat_id,
+                transcription_id=transcription_id,
+                feature_type=feature_type,
+                target_language=target_language,
+            )
+        except Exception as exc:
+            logger.exception(f"Error checking AI result for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در بررسی نتیجه")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در بررسی نتیجه. لطفاً دوباره تلاش کنید.",
+            )
+
     @dp.message(F.voice | F.audio | F.document)
     async def on_media(message: Message) -> None:
         chat_id = str(message.chat.id)
@@ -272,13 +423,20 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 "message_id": str(message.message_id),
             },
         )
-        await command_service.enqueue_media_ingest(
-            chat_id=chat_id,
-            file_id=file_id,
-            filename=file_name,
-            file_size_bytes=max(1, file_size),
-            update_key=f"msg:{chat_id}:{message.message_id}:media",
-        )
+        try:
+            await command_service.enqueue_media_ingest(
+                chat_id=chat_id,
+                file_id=file_id,
+                filename=file_name,
+                file_size_bytes=max(1, file_size),
+                update_key=f"msg:{chat_id}:{message.message_id}:media",
+            )
+        except Exception as exc:
+            logger.exception(f"Error enqueueing media ingest for chat_id={chat_id}")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در پردازش فایل صوتی. لطفاً دوباره ارسال کنید.",
+            )
 
     @dp.pre_checkout_query()
     async def on_pre_checkout_query(pre_checkout_query: PreCheckoutQuery) -> None:

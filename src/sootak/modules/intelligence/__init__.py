@@ -4,6 +4,7 @@ from sootak.modules.intelligence.domain.enums import (
     IntelligenceRunStatus,
     SummaryMode,
     TasksMode,
+    TRANSLATION_LANGUAGES,
 )
 
 
@@ -13,4 +14,5 @@ __all__ = [
     "IntelligenceRunStatus",
     "SummaryMode",
     "TasksMode",
+    "TRANSLATION_LANGUAGES",
 ]

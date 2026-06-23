@@ -76,6 +76,7 @@ class BillingRepository:
         source: CreditSource,
         transaction_id: str | None,
         expiration: datetime | None,
+        idempotency_key: str | None = None,
     ) -> CreditBalance:
         """Add credits to user balance with expiration tracking."""
         # Get or create balance
@@ -100,7 +101,7 @@ class BillingRepository:
 
         # Create ledger entry
         ledger_id = new_id("cld")
-        idempotency_key = transaction_id or new_id("idem")
+        effective_idempotency_key = idempotency_key or transaction_id or new_id("idem")
         ledger = CreditLedgerModel(
             id=ledger_id,
             user_id=user_id,
@@ -109,7 +110,7 @@ class BillingRepository:
             balance_after=balance.total_credits,
             source=source.value,
             reference_id=transaction_id,
-            idempotency_key=idempotency_key,
+            idempotency_key=effective_idempotency_key,
             metadata={"expiration": expiration.isoformat() if expiration else None},
         )
         self._session.add(ledger)

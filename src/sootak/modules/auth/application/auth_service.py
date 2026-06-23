@@ -179,6 +179,35 @@ class AuthService:
             logger.warning(f"Invalid token: {exc}")
             return None
 
+    async def issue_token_for_user(
+        self,
+        *,
+        provider_user_id: str,
+        provider_name: str,
+        session: AsyncSession,
+    ) -> tuple[str, str]:
+        user_id = f"{provider_name}:{provider_user_id}"
+        if await session.get(UserModel, user_id) is None:
+            user = UserModel(
+                id=user_id,
+                preferred_language="fa",
+                is_active=True,
+            )
+            session.add(user)
+            await session.flush()
+
+        token = self._generate_jwt(user_id, provider_user_id, provider_name)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        expires_at = datetime.now(UTC) + timedelta(hours=self._jwt_expiration_hours)
+        auth_repo = AuthRepository(session)
+        await auth_repo.store_token(
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+        await session.commit()
+        return user_id, token
+
     async def revoke_token(self, token: str, session: AsyncSession) -> None:
         """Revoke a session token.
 

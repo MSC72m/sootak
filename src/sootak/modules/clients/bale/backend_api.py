@@ -13,6 +13,7 @@ from sootak.modules.clients.base.contracts import (
     AdapterSignedPartPort,
     RequestStage,
     RequestStatusView,
+    display_progress,
 )
 from sootak.platform.metrics.store import get_metrics_store
 
@@ -93,6 +94,49 @@ class TranscriptionPartialDeltaPayload(BaseModel):
     full_text: str | None = None
 
 
+class CreateSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ai_run_id: str
+    status: str
+
+
+class SummaryResultPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    status: str
+    text: str | None = None
+
+
+class CreateTasksResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ai_run_id: str
+    status: str
+
+
+class TasksResultPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    status: str
+    tasks: list[str] | None = None
+    text: str | None = None
+
+
+class CreateTranslationResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ai_run_id: str
+    status: str
+
+
+class TranslationResultPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    status: str
+    text: str | None = None
+
+
 _STATUS_TO_STAGE: dict[str, RequestStage] = {
     "uploading": RequestStage.UPLOADING,
     "queued": RequestStage.QUEUED,
@@ -103,26 +147,6 @@ _STATUS_TO_STAGE: dict[str, RequestStage] = {
     "canceled": RequestStage.CANCELED,
 }
 _PARTIAL_TEXT_MAX_CHARS = 12000
-
-
-def _display_progress(
-    *,
-    stage: RequestStage,
-    raw_progress: int,
-    chunk_total: int,
-    chunk_done: int,
-    chunk_failed: int,
-) -> int:
-    if stage == RequestStage.UPLOADING:
-        return 0
-    if stage in {RequestStage.QUEUED, RequestStage.PROCESSING, RequestStage.PARTIAL_AVAILABLE}:
-        if chunk_total > 0:
-            processed = min(chunk_total, max(0, chunk_done + chunk_failed))
-            return min(99, 50 + int((processed / chunk_total) * 50))
-        return 50
-    if stage in {RequestStage.COMPLETED, RequestStage.FAILED, RequestStage.CANCELED}:
-        return 100
-    return max(0, min(100, raw_progress))
 
 
 class BaleBackendApiClient:
@@ -141,6 +165,7 @@ class BaleBackendApiClient:
             base_delay_sec=max(0.05, settings.bale_backend_retry_base_delay_sec),
             max_delay_sec=max(0.05, settings.bale_backend_retry_max_delay_sec),
         )
+        self._auth_cache: dict[str, str] = {}
 
     async def aclose(self) -> None:
         # Shared lifecycle container owns the injected HTTP client.
@@ -211,7 +236,7 @@ class BaleBackendApiClient:
         return RequestStatusView(
             transcription_id=transcription_id,
             stage=stage,
-            progress_percentage=_display_progress(
+            progress_percentage=display_progress(
                 stage=stage,
                 raw_progress=int(payload.progress.progress_percentage),
                 chunk_total=int(payload.progress.chunk_total),
@@ -269,6 +294,65 @@ class BaleBackendApiClient:
             return body.revision, None
         return body.revision, text[:_PARTIAL_TEXT_MAX_CHARS]
 
+    async def create_summary(self, *, transcription_id: str, chat_id: str, style: str = "short") -> str:
+        response = await self._request(
+            "POST",
+            f"/v1/transcriptions/{transcription_id}/summary",
+            json={"style": style, "source": "chatbot"},
+            headers=await self._auth_headers(chat_id),
+        )
+        body = CreateSummaryResponse.model_validate(response.json())
+        return body.status
+
+    async def get_summary_text(self, *, transcription_id: str, chat_id: str, style: str = "short") -> tuple[str, str | None]:
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}/summary",
+            params={"style": style},
+            headers=await self._auth_headers(chat_id),
+        )
+        body = SummaryResultPayload.model_validate(response.json())
+        return body.status, body.text
+
+    async def create_tasks(self, *, transcription_id: str, chat_id: str) -> str:
+        response = await self._request(
+            "POST",
+            f"/v1/transcriptions/{transcription_id}/tasks",
+            json={"source": "chatbot"},
+            headers=await self._auth_headers(chat_id),
+        )
+        body = CreateTasksResponse.model_validate(response.json())
+        return body.status
+
+    async def get_tasks(self, *, transcription_id: str, chat_id: str) -> tuple[str, list[str] | None, str | None]:
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}/tasks",
+            headers=await self._auth_headers(chat_id),
+        )
+        body = TasksResultPayload.model_validate(response.json())
+        return body.status, body.tasks, body.text
+
+    async def create_translation(self, *, transcription_id: str, chat_id: str, target_language: str = "en") -> str:
+        response = await self._request(
+            "POST",
+            f"/v1/transcriptions/{transcription_id}/translation",
+            json={"target_language": target_language, "source": "chatbot"},
+            headers=await self._auth_headers(chat_id),
+        )
+        body = CreateTranslationResponse.model_validate(response.json())
+        return body.status
+
+    async def get_translation_text(self, *, transcription_id: str, chat_id: str, target_language: str = "en") -> tuple[str, str | None]:
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}/translation",
+            params={"target_language": target_language},
+            headers=await self._auth_headers(chat_id),
+        )
+        body = TranslationResultPayload.model_validate(response.json())
+        return body.status, body.text
+
     async def get_transcription_partial_delta(
         self,
         *,
@@ -320,6 +404,7 @@ class BaleBackendApiClient:
         *,
         json: dict[str, object] | None = None,
         params: dict[str, str | int | float | bool | None] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         delay_sec = self._retry_policy.base_delay_sec
         last_error: Exception | None = None
@@ -332,6 +417,7 @@ class BaleBackendApiClient:
                     url,
                     json=json,
                     params=params,
+                    headers=headers,
                     timeout=self._timeout,
                 )
             except httpx.RequestError as exc:
@@ -367,3 +453,16 @@ class BaleBackendApiClient:
         if last_error is not None:
             raise RuntimeError(f"bale backend request failed: {method} {path}") from last_error
         raise RuntimeError(f"bale backend request failed without context: {method} {path}")
+
+    async def _auth_headers(self, chat_id: str) -> dict[str, str]:
+        token = self._auth_cache.get(chat_id)
+        if token is None:
+            response = await self._request(
+                "POST",
+                "/v1/internal/auth/bale-token",
+                json={"bale_user_id": chat_id},
+                headers={"X-Internal-Bale-Token": get_settings().bale_bot_token},
+            )
+            token = str(response.json()["token"])
+            self._auth_cache[chat_id] = token
+        return {"Authorization": f"Bearer {token}"}

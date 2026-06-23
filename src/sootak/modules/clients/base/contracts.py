@@ -3,6 +3,26 @@ from enum import StrEnum
 from typing import Protocol
 
 
+def display_progress(
+    *,
+    stage: "RequestStage",
+    raw_progress: int,
+    chunk_total: int,
+    chunk_done: int,
+    chunk_failed: int,
+) -> int:
+    if stage == RequestStage.UPLOADING:
+        return 0
+    if stage in {RequestStage.QUEUED, RequestStage.PROCESSING, RequestStage.PARTIAL_AVAILABLE}:
+        if chunk_total > 0:
+            processed = min(chunk_total, max(0, chunk_done + chunk_failed))
+            return min(99, 50 + int((processed / chunk_total) * 50))
+        return 50
+    if stage in {RequestStage.COMPLETED, RequestStage.FAILED, RequestStage.CANCELED}:
+        return 100
+    return max(0, min(100, raw_progress))
+
+
 class AdapterDeliveryPermanentError(RuntimeError):
     pass
 

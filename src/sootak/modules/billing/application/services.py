@@ -83,7 +83,7 @@ class BillingService:
             expiration = datetime.now(UTC) + timedelta(days=expiration_days)
 
         # Generate idempotency key
-        f"credit_add:{user_id}:{source.value}:{transaction_id or new_id('add')}"
+        idempotency_key = f"credit_add:{user_id}:{source.value}:{transaction_id or new_id('add')}"
 
         # Add credits
         balance = await self._repository.add_credits(
@@ -92,6 +92,7 @@ class BillingService:
             source=source,
             transaction_id=transaction_id,
             expiration=expiration,
+            idempotency_key=idempotency_key,
         )
 
         # Emit domain event
@@ -109,7 +110,6 @@ class BillingService:
             f"balance={balance.total_credits}"
         )
 
-        await self._session.commit()
         return balance
 
     async def deduct_credits(
@@ -136,7 +136,7 @@ class BillingService:
             Updated credit balance
 
         Raises:
-            ValueError: If insufficient credits
+            InsufficientCreditsError: If insufficient credits
         """
         # Deduct credits
         ledger_metadata = dict(metadata or {})
@@ -168,7 +168,6 @@ class BillingService:
         # Check for low balance
         await self._check_low_balance_internal(user_id, balance)
 
-        await self._session.commit()
         return balance
 
     async def get_transaction_history(
@@ -208,6 +207,8 @@ class BillingService:
 
     async def process_usage_event(self, event: dict[str, Any]) -> None:
         """Process a usage event and deduct credits."""
+        from sootak.modules.billing.domain.entities import InsufficientCreditsError
+
         user_id = event["user_id"]
         event_type = event["event_type"]
         credits_to_deduct = event["credits_deducted"]
@@ -232,8 +233,11 @@ class BillingService:
                 reference_id=reference_id,
                 metadata=event.get("metadata"),
             )
-        except ValueError as exc:
-            logger.error(f"Failed to deduct credits for usage event: {exc}")
+        except InsufficientCreditsError as exc:
+            logger.error(f"Insufficient credits for usage event: {exc}")
+            raise
+        except Exception as exc:
+            logger.error(f"Failed to process usage event: {exc}")
             raise
 
     async def check_low_balance(self, user_id: str) -> dict[str, Any] | None:

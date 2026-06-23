@@ -18,7 +18,16 @@ from sootak.modules.billing.domain.value_objects import Price
 class InsufficientCreditsError(Exception):
     """Raised when attempting to deduct more credits than available."""
 
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "insufficient_credits",
+        details: dict[str, Any] | None = None,
+    ):
+        super().__init__(message)
+        self.error_code = error_code
+        self.details = details or {}
 
 
 @dataclass
@@ -136,7 +145,11 @@ class CreditBalance:
         if not self.can_deduct(amount):
             raise InsufficientCreditsError(
                 f"Insufficient credits: available={self.available_credits}, "
-                f"required={amount}"
+                f"required={amount}",
+                details={
+                    "available_credits": self.available_credits,
+                    "required_credits": amount,
+                },
             )
         self.total_credits -= amount
         self.last_deduction_at = datetime.now(UTC)
