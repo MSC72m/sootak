@@ -30,12 +30,12 @@ class Settings(BaseSettings):
     queue_name_adapter_bale_media_ingest: str = "q.adapter.bale.media.ingest"
     queue_broker_qos: int = 100
 
-    worker_processes: int = 4
-    worker_max_async_tasks: int = 25
-    worker_max_prefetch: int = 100
-    worker_prepare_io_fanout: int = 20
-    worker_prepare_upload_fanout: int = 6
-    worker_prepare_export_workers: int = 4
+    worker_processes: int = 8
+    worker_max_async_tasks: int = 50
+    worker_max_prefetch: int = 200
+    worker_prepare_io_fanout: int = 40
+    worker_prepare_upload_fanout: int = 12
+    worker_prepare_export_workers: int = 8
     worker_chunk_order_enforced: bool = False
     worker_chunk_turn_wait_timeout_sec: float = 240.0
     worker_chunk_turn_poll_interval_sec: float = 0.25
@@ -62,8 +62,8 @@ class Settings(BaseSettings):
     s3_presign_expire_sec: int = 3600
     s3_bootstrap_bucket_on_startup: bool = False
 
-    chunk_min_sec: float = 15.0
-    chunk_target_sec: float = 25.0
+    chunk_min_sec: float = 10.0
+    chunk_target_sec: float = 15.0
     chunk_max_sec: float = 40.0
     chunk_search_radius_sec: float = 7.0
     chunk_silence_noise_db: float = -38.0
@@ -71,9 +71,9 @@ class Settings(BaseSettings):
 
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
-    asr_model: str = "whisper-1"
+asr_model: str = "scribe_v2"
     asr_timeout_sec: int = 120
-    asr_provider: Literal["openai_whisper"] = "openai_whisper"
+    asr_provider: Literal["openai_whisper", "scribe_v2"] = "scribe_v2"
     asr_fallback_on_error: bool = False
     asr_rate_limit_enabled: bool = True
     asr_rate_limit_refresh_sec: int = 3

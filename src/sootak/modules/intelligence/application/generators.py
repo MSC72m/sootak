@@ -1,9 +1,11 @@
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, ValidationError
 
 from sootak.modules.intelligence.application.schemas import (
     SummaryModelOutput,
-    TasksModelOutput,
     TaskItem,
+    TasksModelOutput,
     TranslationModelOutput,
 )
 from sootak.modules.intelligence.domain.enums import SummaryMode
@@ -21,6 +23,17 @@ class FeatureGenerator:
     def __init__(self, *, ai_client: AIClient, prompts: PromptManager | None = None) -> None:
         self._ai_client = ai_client
         self._prompts = prompts or PromptManager()
+
+    @staticmethod
+    def _repair_json(content: str) -> str | None:
+        fence_pattern = re.compile(r'^```(?:json)?\s*\n?(.*?)\n?```\s*$', re.DOTALL)
+        match = fence_pattern.search(content)
+        if match:
+            return match.group(1).strip()
+        obj_match = re.search(r'\{.*\}', content, re.DOTALL)
+        if obj_match:
+            return obj_match.group(0)
+        return None
 
     async def generate(
         self,
@@ -41,7 +54,14 @@ class FeatureGenerator:
         )
         if turn.content is None:
             raise ValueError(f"model returned no content for prompt_key={prompt_key}")
-        return response_model.model_validate_json(turn.content.strip())
+        content = turn.content.strip()
+        try:
+            return response_model.model_validate_json(content)
+        except ValidationError:
+            repaired = self._repair_json(content)
+            if repaired is not None and repaired != content:
+                return response_model.model_validate_json(repaired)
+            raise
 
 
 class SummaryGenerator:

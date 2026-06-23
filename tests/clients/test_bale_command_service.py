@@ -261,6 +261,12 @@ async def test_media_ingest_worker_runs_download_upload_create_flow(monkeypatch:
         monkeypatch.setenv("BALE_BACKEND_API_BASE_URL", backend.base_url)
         get_settings.cache_clear()
 
+        async def _fake_check_balance(**kwargs: object) -> tuple[int, int, int]:
+            del kwargs
+            return 10, 100, 90
+
+        monkeypatch.setattr("sootak.modules.clients.bale.worker_services._check_balance", _fake_check_balance)
+
         state_store = InMemoryAdapterStateStore()
         backend_api = BaleBackendApiClient(http_client=httpx.AsyncClient(timeout=10.0))
         adapter = BaleAdapterService(
@@ -281,6 +287,11 @@ async def test_media_ingest_worker_runs_download_upload_create_flow(monkeypatch:
             file_id="voice-file-1",
             filename="voice.ogg",
             file_size_bytes=123,
+        )
+        confirmation_id = transcription_id.removeprefix("pending:")
+        transcription_id = await worker_service._command_service.handle_confirmation_proceed(
+            chat_id="555111",
+            confirmation_id=confirmation_id,
         )
 
         active_id = await state_store.get_active_transcription_id(platform="bale", chat_id="555111")
@@ -340,11 +351,21 @@ async def test_ingest_voice_migrates_pending_delivery_state(monkeypatch: pytest.
     monkeypatch.setattr(service._ingest_service, "create_transcription_from_audio_bytes", _fake_create)
     monkeypatch.setattr(service, "_publish_current_status", _fake_publish)
 
-    transcription_id = await service.ingest_voice(
+    async def _fake_check_balance(**kwargs: object) -> tuple[int, int, int]:
+        del kwargs
+        return 10, 100, 90
+
+    monkeypatch.setattr("sootak.modules.clients.bale.worker_services._check_balance", _fake_check_balance)
+
+    pending_confirmation_id = await service.ingest_voice(
         chat_id="555111",
         file_id="voice-file-1",
         filename="voice.ogg",
         file_size_bytes=123,
+    )
+    transcription_id = await service.handle_confirmation_proceed(
+        chat_id="555111",
+        confirmation_id=pending_confirmation_id.removeprefix("pending:"),
     )
 
     assert transcription_id == "trn_1"

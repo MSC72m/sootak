@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 import base64
+import json
 
 from sootak.modules.clients.base.contracts import AdapterStateStorePort
 from sootak.platform.redis.client import RedisClient
@@ -492,6 +493,93 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
             return False
         await self._set_value(key=key, value="1", ttl_sec=max(1, ttl_sec))
         return True
+
+    async def set_pending_confirmation(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+        data: dict,
+    ) -> None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
+        await self._set_value(key=key, value=json.dumps(data), ttl_sec=600)
+
+    async def get_pending_confirmation(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> dict | None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
+        value = await self._get_value(key=key)
+        if not value:
+            return None
+        try:
+            decoded = json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return decoded if isinstance(decoded, dict) else None
+
+    async def delete_pending_confirmation(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
+        await self._set_value(key=key, value="", ttl_sec=1)
+
+    async def set_pending_audio_bytes(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+        audio_bytes: bytes,
+    ) -> None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
+        encoded_audio = base64.b64encode(audio_bytes).decode("ascii")
+        await self._set_value(key=key, value=encoded_audio, ttl_sec=600)
+
+    async def get_pending_audio_bytes(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> bytes | None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
+        value = await self._get_value(key=key)
+        if not value:
+            return None
+        try:
+            return base64.b64decode(value.encode("ascii"), validate=True)
+        except ValueError:
+            return value.encode("latin-1")
+
+    async def delete_pending_audio_bytes(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
+        await self._set_value(key=key, value="", ttl_sec=1)
+
+    async def set_confirmation_timeout(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+        timeout_sec: int,
+    ) -> None:
+        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:timeout"
+        await self._set_value(key=key, value="1", ttl_sec=max(1, timeout_sec))
 
 
 class RedisAdapterStateStore(BaseAdapterStateStore):

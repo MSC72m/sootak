@@ -106,6 +106,8 @@ class SummaryResultPayload(BaseModel):
 
     status: str
     text: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 class CreateTasksResponse(BaseModel):
@@ -121,6 +123,8 @@ class TasksResultPayload(BaseModel):
     status: str
     tasks: list[str] | None = None
     text: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 class CreateTranslationResponse(BaseModel):
@@ -135,6 +139,8 @@ class TranslationResultPayload(BaseModel):
 
     status: str
     text: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 _STATUS_TO_STAGE: dict[str, RequestStage] = {
@@ -304,7 +310,9 @@ class BaleBackendApiClient:
         body = CreateSummaryResponse.model_validate(response.json())
         return body.status
 
-    async def get_summary_text(self, *, transcription_id: str, chat_id: str, style: str = "short") -> tuple[str, str | None]:
+    async def get_summary_text(
+        self, *, transcription_id: str, chat_id: str, style: str = "short"
+    ) -> tuple[str, str | None, str | None, str | None]:
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/summary",
@@ -312,7 +320,7 @@ class BaleBackendApiClient:
             headers=await self._auth_headers(chat_id),
         )
         body = SummaryResultPayload.model_validate(response.json())
-        return body.status, body.text
+        return body.status, body.text, body.error_code, body.error_message
 
     async def create_tasks(self, *, transcription_id: str, chat_id: str) -> str:
         response = await self._request(
@@ -324,14 +332,16 @@ class BaleBackendApiClient:
         body = CreateTasksResponse.model_validate(response.json())
         return body.status
 
-    async def get_tasks(self, *, transcription_id: str, chat_id: str) -> tuple[str, list[str] | None, str | None]:
+    async def get_tasks(
+        self, *, transcription_id: str, chat_id: str
+    ) -> tuple[str, list[str] | None, str | None, str | None, str | None]:
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/tasks",
             headers=await self._auth_headers(chat_id),
         )
         body = TasksResultPayload.model_validate(response.json())
-        return body.status, body.tasks, body.text
+        return body.status, body.tasks, body.text, body.error_code, body.error_message
 
     async def create_translation(self, *, transcription_id: str, chat_id: str, target_language: str = "en") -> str:
         response = await self._request(
@@ -343,7 +353,9 @@ class BaleBackendApiClient:
         body = CreateTranslationResponse.model_validate(response.json())
         return body.status
 
-    async def get_translation_text(self, *, transcription_id: str, chat_id: str, target_language: str = "en") -> tuple[str, str | None]:
+    async def get_translation_text(
+        self, *, transcription_id: str, chat_id: str, target_language: str = "en"
+    ) -> tuple[str, str | None, str | None, str | None]:
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/translation",
@@ -351,7 +363,7 @@ class BaleBackendApiClient:
             headers=await self._auth_headers(chat_id),
         )
         body = TranslationResultPayload.model_validate(response.json())
-        return body.status, body.text
+        return body.status, body.text, body.error_code, body.error_message
 
     async def get_transcription_partial_delta(
         self,

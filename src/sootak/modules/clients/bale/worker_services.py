@@ -6,19 +6,17 @@ import io
 import logging
 import os
 import tempfile
-from typing import cast
-
-from sqlalchemy import select
+from typing import TYPE_CHECKING, cast
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
+from sqlalchemy import select
 
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.clients.bale.delivery import BaleDelivery
 from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.base.contracts import (
@@ -76,9 +74,12 @@ metrics_store = get_metrics_store()
 
 _CHUNK_SIZE = 3500
 
+if TYPE_CHECKING:
+    from sootak.modules.clients.bale.delivery import BaleDelivery
+
 
 async def send_chunked_text(
-    delivery: "BaleDelivery",  # noqa: F821
+    delivery: "BaleDelivery",
     *,
     chat_id: str,
     result_text: str,
@@ -133,6 +134,7 @@ async def _check_balance(
             if on_error == "raise":
                 raise RuntimeError(f"Billing check failed: {exc}")
             return None
+    return None
 
 
 class BaleOrchestrateWorkerService:
@@ -1174,6 +1176,45 @@ class BaleCommandService:
             action += f":{target_language}"
         return action
 
+    def _ai_feature_result_label(self, *, feature_type: str, target_language: str | None = None) -> str:
+        if feature_type == "summary":
+            return "خلاصه"
+        if feature_type == "tasks":
+            return "وظایف"
+        if feature_type == "translation":
+            if target_language:
+                lang_name = TRANSLATION_LANGUAGES.get(target_language, target_language)
+                return f"ترجمه به {lang_name}"
+            return "ترجمه"
+        return "درخواست"
+
+    def _result_receipt_markup(self, *, transcription_id: str, feature_type: str) -> DeliveryMarkup:
+        redo_action = f"{feature_type}:{transcription_id}"
+        return DeliveryMarkup(
+            rows=[
+                [
+                    DeliveryMarkupButton(label="🔄 درخواست دوباره", action=redo_action),
+                    DeliveryMarkupButton(label="🔙 بازگشت به متن", action=f"status:{transcription_id}"),
+                ],
+            ]
+        )
+
+    def _render_ai_failure_text(
+        self,
+        *,
+        feature_label: str,
+        error_code: str | None,
+        error_message: str | None,
+    ) -> str:
+        if error_code == "invalid_model_output":
+            return (
+                f"{feature_label} این بار با خطای پردازش مدل روبه‌رو شد. "
+                "لطفاً دوباره تلاش کنید."
+            )
+        if error_message:
+            return f"{feature_label} ناموفق بود.\n\nجزئیات: {error_message}"
+        return f"{feature_label} ناموفق بود. لطفاً دوباره تلاش کنید."
+
     async def _poll_and_send_ai_result(
         self,
         *,
@@ -1184,6 +1225,13 @@ class BaleCommandService:
     ) -> bool:
         deadline = asyncio.get_running_loop().time() + max(1.0, self._settings.bale_ai_result_poll_timeout_sec)
         interval = max(0.5, self._settings.bale_ai_result_poll_interval_sec)
+        feature_label = self._ai_feature_result_label(feature_type=feature_type, target_language=target_language)
+        progress_msg_id = await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=f"⏳ {feature_label} در حال پردازش...",
+            markup=None,
+        )
+        dot_count = 0
         while True:
             delivered = await self.check_ai_result(
                 chat_id=chat_id,
@@ -1193,9 +1241,44 @@ class BaleCommandService:
                 send_pending=False,
             )
             if delivered:
+                try:
+                    await self._adapter.delivery.edit_message(
+                        chat_id=chat_id,
+                        message_id=progress_msg_id,
+                        text=f"✅ {feature_label} آماده شد.",
+                    )
+                except Exception:
+                    pass
                 return True
             if asyncio.get_running_loop().time() >= deadline:
+                check_action = self._ai_result_check_action(
+                    transcription_id=transcription_id,
+                    feature_type=feature_type,
+                    target_language=target_language,
+                )
+                markup = DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی نتیجه", action=check_action)]])
+                try:
+                    await self._adapter.delivery.edit_message(
+                        chat_id=chat_id,
+                        message_id=progress_msg_id,
+                        text=(
+                            f"{feature_label} هنوز آماده نشده است.\n"
+                            "اگر خواستید، با دکمه زیر دوباره بررسی می‌کنم."
+                        ),
+                        markup=markup,
+                    )
+                except Exception:
+                    pass
                 return False
+            dot_count = (dot_count + 1) % 4
+            try:
+                await self._adapter.delivery.edit_message(
+                    chat_id=chat_id,
+                    message_id=progress_msg_id,
+                    text=f"⏳ {feature_label} در حال پردازش{'.' * dot_count}",
+                )
+            except Exception:
+                pass
             await asyncio.sleep(interval)
 
     async def handle_ai_confirm(
@@ -1261,32 +1344,19 @@ class BaleCommandService:
             )
             return
 
-        feature_labels = {"summary": "خلاصه", "tasks": "وظایف", "translation": "ترجمه"}
-        label = feature_labels.get(feature_type, "درخواست")
-        lang_suffix = f" به {target_language}" if target_language else ""
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text=f"{label}{lang_suffix} در صف تولید قرار گرفت. نتیجه را همینجا خودکار ارسال می‌کنم...",
+            text=(
+                f"{self._ai_feature_result_label(feature_type=feature_type, target_language=target_language)} ثبت شد.\n"
+                "در حال پردازش هستم و نتیجه را خودکار همینجا می‌فرستم."
+            ),
             markup=None,
         )
-        delivered = await self._poll_and_send_ai_result(
+        await self._poll_and_send_ai_result(
             chat_id=chat_id,
             transcription_id=transcription_id,
             feature_type=feature_type,
             target_language=target_language,
-        )
-        if delivered:
-            return
-        check_action = self._ai_result_check_action(
-            transcription_id=transcription_id,
-            feature_type=feature_type,
-            target_language=target_language,
-        )
-        markup = DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی نتیجه", action=check_action)]])
-        await self._adapter.delivery.send_message(
-            chat_id=chat_id,
-            text=f"{label}{lang_suffix} هنوز آماده نشده است. تا آماده شدن، می‌توانید با دکمه زیر نتیجه را بررسی کنید.",
-            markup=markup,
         )
 
     async def handle_ai_cancel(
@@ -1311,9 +1381,24 @@ class BaleCommandService:
         send_pending: bool = True,
     ) -> bool:
         handlers = {
-            "summary": ("get_summary_text", {"style": "short"}, "خلاصه", "خلاصه هنوز آماده نشده است."),
-            "tasks": ("get_tasks", {}, "وظایف استخراج شده", "وظایف هنوز استخراج نشده است."),
-            "translation": ("get_translation_text", {"target_language": target_language or "en"}, "ترجمه", "ترجمه هنوز آماده نشده است."),
+            "summary": (
+                "get_summary_text",
+                {"style": "short"},
+                "خلاصه",
+                "خلاصه هنوز آماده نشده است.",
+            ),
+            "tasks": (
+                "get_tasks",
+                {},
+                "وظایف استخراج شده",
+                "وظایف هنوز آماده نشده است.",
+            ),
+            "translation": (
+                "get_translation_text",
+                {"target_language": target_language or "en"},
+                self._ai_feature_result_label(feature_type="translation", target_language=target_language),
+                f"{self._ai_feature_result_label(feature_type='translation', target_language=target_language)} هنوز آماده نشده است.",
+            ),
         }
         entry = handlers.get(feature_type)
         if not entry:
@@ -1332,28 +1417,54 @@ class BaleCommandService:
             return True
 
         if feature_type == "tasks":
-            tasks_status, tasks, tasks_text = result
+            tasks_status, tasks, tasks_text, error_code, error_message = result
             if tasks_status == "completed":
                 rendered = tasks_text or "\n".join(f"- {task}" for task in (tasks or []))
                 await self._adapter.delivery.send_message(
-                    chat_id=chat_id, text=f"{label_done}:\n\n{rendered or 'موردی پیدا نشد.'}", markup=None,
+                    chat_id=chat_id,
+                    text=f"{label_done}:\n\n{rendered or 'موردی پیدا نشد.'}",
+                    markup=self._result_receipt_markup(transcription_id=transcription_id, feature_type=feature_type),
                 )
                 return True
             if tasks_status == "failed":
+                retry_action = self._ai_result_check_action(
+                    transcription_id=transcription_id,
+                    feature_type=feature_type,
+                    target_language=target_language,
+                )
                 await self._adapter.delivery.send_message(
-                    chat_id=chat_id, text="استخراج وظایف ناموفق بود. لطفاً دوباره تلاش کنید.", markup=None,
+                    chat_id=chat_id,
+                    text=self._render_ai_failure_text(
+                        feature_label=label_done,
+                        error_code=error_code,
+                        error_message=error_message,
+                    ),
+                    markup=DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی دوباره", action=retry_action)]]),
                 )
                 return True
         else:
-            status, text = result if isinstance(result, tuple) else (result, None)
+            status, text, error_code, error_message = result
             if status == "completed" and text:
                 await self._adapter.delivery.send_message(
-                    chat_id=chat_id, text=f"{label_done}:\n\n{text}", markup=None,
+                    chat_id=chat_id,
+                    text=f"{label_done}:\n\n{text}",
+                    markup=self._result_receipt_markup(transcription_id=transcription_id, feature_type=feature_type),
                 )
                 return True
             if status == "failed":
+                retry_action = self._ai_result_check_action(
+                    transcription_id=transcription_id,
+                    feature_type=feature_type,
+                    target_language=target_language,
+                )
                 await self._adapter.delivery.send_message(
-                    chat_id=chat_id, text=f"{label_done} ناموفق بود. لطفاً دوباره تلاش کنید.", markup=None,
+                    chat_id=chat_id,
+                    text=self._render_ai_failure_text(
+                        feature_label=label_done,
+                        error_code=error_code,
+                        error_message=error_message,
+                    ),
+                    markup=DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی دوباره", action=retry_action)]]),
                 )
                 return True
 
@@ -1521,9 +1632,7 @@ class BaleCommandService:
         file_size_bytes: int,
     ) -> str:
         delivery = self._adapter.delivery
-        if not isinstance(delivery, BaleDelivery):
-            raise RuntimeError("bale delivery implementation does not expose bot transport")
-        bot = delivery.bot
+        bot = getattr(delivery, "bot", None)
         audio_bytes = await self._download_file_bytes(
             bot=bot,
             file_id=file_id,
@@ -1810,10 +1919,12 @@ class BaleCommandService:
     async def _download_file_bytes(
         self,
         *,
-        bot: Bot,
+        bot: Bot | None,
         file_id: str,
         file_size_bytes: int,
     ) -> bytes:
+        if bot is None:
+            raise RuntimeError("bale delivery implementation does not expose bot transport")
         settings = get_settings()
         attempts = max(1, settings.bale_media_download_retries)
         delay_sec = 0.6

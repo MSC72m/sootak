@@ -5,5 +5,7 @@ Rules:
 - Do not invent tasks not supported by the transcript
 - Keep tasks short and concrete
 - Write task titles and context in the same language as the transcript. If the transcript mixes languages, use the dominant language.
+- Prefer fewer, higher-confidence tasks over speculative ones.
+- If a field is not clearly present, leave it null or omit it instead of guessing.
 - Include owner or due date only when explicitly present
 - If there are no actionable tasks, return an empty task list
