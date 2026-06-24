@@ -57,12 +57,17 @@ Out of scope:
 Reference:
 - `docs/adaptors/cancellation-consistency-v1.md`
 
-## UX Work Package
+## UX Work Package (Updated: Matsurify-Inspired Page Navigation)
 
 - implement command and button set from shared UX contract,
 - implement single editable status card policy,
 - implement 2-3 second edit throttle + force terminal edit,
-- implement error action mapping and recovery copy.
+- implement error action mapping and recovery copy,
+- Nav card: post-completion category entry points instead of flat concrete actions,
+- Nav card: paged inline subpages (text, AI, export, details) with back/home,
+- History: list page with per-item entry points, not command dump,
+- Billing: separate from result delivery,
+- Reply keyboard: top-level sections only.
 
 Reference:
 - `docs/adaptors/adapter-ux-contract-v1.md`

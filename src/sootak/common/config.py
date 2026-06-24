@@ -71,9 +71,9 @@ class Settings(BaseSettings):
 
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
-asr_model: str = "scribe_v2"
+    asr_model: str = "scribe_v2"
     asr_timeout_sec: int = 120
-    asr_provider: Literal["openai_whisper", "scribe_v2"] = "scribe_v2"
+    asr_provider: Literal["openai_whisper", "scribe_v2"] = "openai_whisper"
     asr_fallback_on_error: bool = False
     asr_rate_limit_enabled: bool = True
     asr_rate_limit_refresh_sec: int = 3

@@ -42,6 +42,18 @@ class AdapterCommandType(StrEnum):
     UNKNOWN = "unknown"
 
 
+class NavPageType(StrEnum):
+    ROOT = "root"
+    TEXT = "text"
+    AI = "ai"
+    EXPORT = "export"
+    DETAILS = "details"
+    BILLING = "billing"
+    HISTORY_ROOT = "history_root"
+    HISTORY_ITEM = "history_item"
+    HOME = "home"
+
+
 class RequestStage(StrEnum):
     UPLOADING = "uploading"
     QUEUED = "queued"
@@ -94,8 +106,41 @@ class DeliveryMarkup:
     rows: list[list[DeliveryMarkupButton]]
 
 
+@dataclass(slots=True, frozen=True)
+class NavPageRender:
+    text: str
+    markup: DeliveryMarkup
+    page_type: NavPageType
+
+
+@dataclass(slots=True, frozen=True)
+class HistoryItemSummary:
+    transcription_id: str
+    stage_label: str
+    progress: str
+    snippet: str
+
+
 class AdapterFormatterPort(Protocol):
     def render_status_card(self, *, view: RequestStatusView) -> tuple[str, DeliveryMarkup]: ...
+
+
+class AdapterNavFormatterPort(Protocol):
+    def render_result_root(self, *, transcription_id: str) -> NavPageRender: ...
+
+    def render_text_page(self, *, transcription_id: str) -> NavPageRender: ...
+
+    def render_ai_page(self, *, transcription_id: str) -> NavPageRender: ...
+
+    def render_export_page(self, *, transcription_id: str) -> NavPageRender: ...
+
+    def render_details_page(self, *, transcription_id: str) -> NavPageRender: ...
+
+    def render_billing_page(self) -> NavPageRender: ...
+
+    def render_history_root(self, *, items: list[HistoryItemSummary]) -> NavPageRender: ...
+
+    def render_history_item(self, *, transcription_id: str, item: HistoryItemSummary) -> NavPageRender: ...
 
 
 class AdapterDeliveryPort(Protocol):
@@ -322,6 +367,16 @@ class AdapterStateStorePort(Protocol):
         update_key: str,
         ttl_sec: int = 86400,
     ) -> bool: ...
+
+    async def get_nav_message_id(self, *, platform: str, chat_id: str) -> str | None: ...
+
+    async def set_nav_message_id(self, *, platform: str, chat_id: str, message_id: str) -> None: ...
+
+    async def get_nav_transcription_id(self, *, platform: str, chat_id: str) -> str | None: ...
+
+    async def set_nav_transcription_id(self, *, platform: str, chat_id: str, transcription_id: str) -> None: ...
+
+    async def clear_nav_state(self, *, platform: str, chat_id: str) -> None: ...
 
 
 class AdapterInitiateUploadPort(Protocol):

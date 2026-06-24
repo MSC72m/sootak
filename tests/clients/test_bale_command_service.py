@@ -251,8 +251,7 @@ async def test_start_command_dispatch_sends_real_message_to_bale_api() -> None:
         await dp.feed_update(bale.bot, update)
 
         assert bale.sent_messages, "no Bale sendMessage call captured"
-        assert "/status" in bale.sent_messages[-1]["text"]
-        assert "/help" in bale.sent_messages[-1]["text"]
+        assert "سلام" in bale.sent_messages[-1]["text"]
 
 
 @pytest.mark.asyncio

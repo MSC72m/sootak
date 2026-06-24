@@ -8,7 +8,7 @@ from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramNetworkError
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import (
@@ -218,6 +218,39 @@ class BaleDelivery(AdapterDeliveryPort):
                 chat_id=chat_id,
                 text=text,
                 reply_markup=inline_markup,
+            )
+
+        message = await self._run_with_retry(operation="send_message", call=_call, chat_id=chat_id)
+        message_id = getattr(message, "message_id", None)
+        if message_id is None:
+            raise RuntimeError("bale send_message did not return message_id")
+        return str(message_id)
+
+    async def send_message_with_reply_keyboard(
+        self,
+        *,
+        chat_id: str,
+        text: str,
+        keyboard_labels: list[list[str]],
+        markup: DeliveryMarkup | None = None,
+        resize_keyboard: bool = True,
+        one_time_keyboard: bool = False,
+    ) -> str:
+        reply_keyboard = ReplyKeyboardMarkup(
+            keyboard=[
+                [KeyboardButton(text=label) for label in row]
+                for row in keyboard_labels
+            ],
+            resize_keyboard=resize_keyboard,
+            one_time_keyboard=one_time_keyboard,
+        )
+        inline_markup = self._to_inline_markup(markup)
+
+        async def _call() -> Any:
+            return await self._bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_markup=reply_keyboard if not inline_markup else inline_markup,
             )
 
         message = await self._run_with_retry(operation="send_message", call=_call, chat_id=chat_id)

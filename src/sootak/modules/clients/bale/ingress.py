@@ -399,6 +399,44 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 text="خطا در بررسی نتیجه. لطفاً دوباره تلاش کنید.",
             )
 
+    @dp.callback_query(F.data.startswith("nav:"))
+    async def on_nav(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        chat_id = str(callback.message.chat.id)
+        parts = callback.data.split(":", 2)
+        prefix = parts[0]
+        nav_type = parts[1] if len(parts) > 1 else ""
+        transcription_id = parts[2] if len(parts) > 2 else None
+
+        if prefix != "nav":
+            return
+
+        if nav_type == "home":
+            await _safe_callback_answer(callback, "خانه")
+            await command_service.handle_nav(chat_id=chat_id, nav_type="home")
+        elif nav_type == "history_root":
+            await _safe_callback_answer(callback, "تاریخچه")
+            await command_service.handle_nav(chat_id=chat_id, nav_type="history_root")
+        elif nav_type == "history_item" and transcription_id:
+            await _safe_callback_answer(callback, "در حال بررسی")
+            await command_service.handle_nav_history_item(
+                chat_id=chat_id, transcription_id=transcription_id
+            )
+        elif transcription_id:
+            labels = {
+                "root": "صفحه اصلی",
+                "text": "متن",
+                "ai": "پردازش",
+                "export": "خروجی",
+                "details": "جزئیات",
+            }
+            label = labels.get(nav_type, "در حال انتقال")
+            await _safe_callback_answer(callback, label)
+            await command_service.handle_nav(
+                chat_id=chat_id, nav_type=nav_type, transcription_id=transcription_id
+            )
+
     @dp.message(F.voice | F.audio | F.document)
     async def on_media(message: Message) -> None:
         chat_id = str(message.chat.id)

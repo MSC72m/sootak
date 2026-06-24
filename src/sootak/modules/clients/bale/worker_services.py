@@ -17,12 +17,15 @@ from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.clients.bale.formatter import BaleStatusFormatter
+from sootak.modules.clients.bale.formatter import BaleNavFormatter, BaleStatusFormatter
+from sootak.modules.clients.bale.nav_service import BaleNavService
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.base.contracts import (
     AdapterStateStorePort,
     DeliveryMarkup,
     DeliveryMarkupButton,
+    HistoryItemSummary,
+    NavPageType,
     RequestStage,
     RequestStatusView,
     display_progress,
@@ -617,6 +620,12 @@ class BaleCommandService:
     def __init__(self, *, adapter: BaleAdapterService | None = None) -> None:
         self._adapter = adapter or BaleAdapterService()
         self._settings = get_settings()
+        self._nav_formatter = BaleNavFormatter()
+        self._nav_service = BaleNavService(
+            platform="bale",
+            delivery=self._adapter.delivery,
+            state_store=self._adapter.state_store,
+        )
         self._ingest_service = BaseAdapterIngestService(
             platform="bale",
             backend_api=self._adapter.backend_api,
@@ -694,24 +703,41 @@ class BaleCommandService:
         # Grant welcome credits on first interaction
         await self._grant_welcome_credits_if_needed(chat_id=chat_id)
 
-        await self._adapter.delivery.send_message(
-            chat_id=chat_id,
-            text=(
-                "سلام! به سو‌تک خوش آمدید.\n"
-                "یک فایل صوتی بفرستید تا پردازش شروع شود.\n\n"
-                "راهنمای سریع:\n"
-                "/balance - مشاهده موجودی اعتبار\n"
-                "/plans - مشاهده پلن‌های موجود\n"
-                "/new - شروع درخواست جدید\n"
-                "/status - مشاهده آخرین وضعیت\n"
-                "/cancel - لغو درخواست فعال\n"
-                "/history - نمایش آخرین درخواست ثبت‌شده\n"
-                "/settings - تنظیمات (نسخه ساده)\n"
-                "/privacy - سیاست حریم خصوصی\n"
-                "/help - نمایش راهنما"
-            ),
-            markup=None,
-        )
+        from sootak.modules.clients.bale.delivery import BaleDelivery
+        delivery = self._adapter.delivery
+        if isinstance(delivery, BaleDelivery):
+            await delivery.send_message_with_reply_keyboard(
+                chat_id=chat_id,
+                text=(
+                    "سلام! به سو‌تک خوش آمدید.\n"
+                    "یک فایل صوتی بفرستید تا پردازش شروع شود."
+                ),
+                keyboard_labels=[
+                    ["🎙 رونویسی جدید", "📂 فایل‌های من"],
+                    ["✨ ابزارهای متن", "💳 اعتبار و پلن"],
+                    ["❓ راهنما", "⚙️ تنظیمات"],
+                ],
+                markup=None,
+            )
+        else:
+            await delivery.send_message(
+                chat_id=chat_id,
+                text=(
+                    "سلام! به سو‌تک خوش آمدید.\n"
+                    "یک فایل صوتی بفرستید تا پردازش شروع شود.\n\n"
+                    "راهنمای سریع:\n"
+                    "/balance - مشاهده موجودی اعتبار\n"
+                    "/plans - مشاهده پلن‌های موجود\n"
+                    "/new - شروع درخواست جدید\n"
+                    "/status - مشاهده آخرین وضعیت\n"
+                    "/cancel - لغو درخواست فعال\n"
+                    "/history - نمایش آخرین درخواست ثبت‌شده\n"
+                    "/settings - تنظیمات (نسخه ساده)\n"
+                    "/privacy - سیاست حریم خصوصی\n"
+                    "/help - نمایش راهنما"
+                ),
+                markup=None,
+            )
 
     async def help(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
@@ -919,6 +945,48 @@ class BaleCommandService:
                 text="خطا در باز کردن داشبورد. لطفا بعدا تلاش کنید.",
                 markup=None,
             )
+
+    async def handle_nav(self, *, chat_id: str, nav_type: str, transcription_id: str | None = None) -> None:
+        if nav_type == "root" and transcription_id:
+            await self._nav_service.show_result_root(chat_id=chat_id, transcription_id=transcription_id)
+        elif nav_type == "text" and transcription_id:
+            await self._nav_service.show_text_page(chat_id=chat_id, transcription_id=transcription_id)
+        elif nav_type == "ai" and transcription_id:
+            await self._nav_service.show_ai_page(chat_id=chat_id, transcription_id=transcription_id)
+        elif nav_type == "export" and transcription_id:
+            await self._nav_service.show_export_page(chat_id=chat_id, transcription_id=transcription_id)
+        elif nav_type == "details" and transcription_id:
+            await self._nav_service.show_details_page(chat_id=chat_id, transcription_id=transcription_id)
+        elif nav_type == "history_root":
+            items = await self._recent_task_summaries(chat_id=chat_id, limit=5)
+            await self._nav_service.show_history_root(chat_id=chat_id, items=[
+                HistoryItemSummary(
+                    transcription_id=item["transcription_id"],
+                    stage_label=item["stage_label"],
+                    progress=item["progress"],
+                    snippet=item["snippet"],
+                ) for item in items
+            ])
+        elif nav_type == "home":
+            await self.start(chat_id=chat_id)
+
+    async def handle_nav_history_item(self, *, chat_id: str, transcription_id: str) -> None:
+        summaries = await self._recent_task_summaries(chat_id=chat_id, limit=5)
+        item = next((s for s in summaries if s["transcription_id"] == transcription_id), None)
+        if not item:
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="درخواست یافت نشد.", markup=None)
+            return
+        summary_item = HistoryItemSummary(
+            transcription_id=item["transcription_id"],
+            stage_label=item["stage_label"],
+            progress=item["progress"],
+            snippet=item["snippet"],
+        )
+        await self._nav_service.show_history_item(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            item=summary_item,
+        )
 
     async def new(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(

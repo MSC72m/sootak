@@ -1,6 +1,6 @@
 # Adapter Docs
 
-This section documents the shared bot-adapter runtime and UX contract as it currently works after the Phase 3 hardening passes.
+This section documents the shared bot-adapter runtime and UX contract after Phase 3, updated with the Matsurify-inspired page navigation model.
 
 Scope:
 - Bale-first adapter implementation.
@@ -16,6 +16,9 @@ Decision lock from product direction:
 - Canonical UI term: "درخواست رونویسی" (never show "job" in user-facing copy).
 - Progress UX: one editable status card plus one or more transcript stream messages.
 - Action set while running: refresh + cancel only (no pause/resume).
+- Result UX: paged inline nav card with category entry points, not flat concrete actions.
+- Billing is separate from result delivery.
+- History is an inventory-first list with per-item entry points.
 - Safir is out of scope for Phase 3 adapter runtime.
 
 Terminology note:
@@ -27,6 +30,8 @@ Current runtime notes:
 - Adapters should prefer backend partial-delta revisions over snapshot polling when they need deterministic incremental transcript delivery.
 - The Bale implementation now preserves all streamed text across message-length limits by opening continuation messages instead of trimming the text body.
 - Update coalescing is distributed and Redis-backed; it is not an in-process only throttle anymore.
+- Post-completion navigation uses one canonical editable nav card per chat for result browsing, with back/home on every subpage.
+- Completed status card no longer shows flat action buttons; instead it shows category entry points.
 
 Documents:
 - `docs/adaptors/adapter-ux-contract-v1.md`

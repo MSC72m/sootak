@@ -2,9 +2,7 @@
 
 ## Purpose
 
-Define the end-to-end user interaction flow shared by Telegram-like adapters.
-
-This reflects the current runtime behavior rather than the earlier single-message-only design draft.
+Define the end-to-end user interaction flow shared by Telegram-like adapters, updated with Matsurify-inspired page navigation.
 
 ## Canonical User Flow
 
@@ -18,6 +16,11 @@ This reflects the current runtime behavior rather than the earlier single-messag
 8. Bot appends later transcript deltas by editing the current stream segment or opening continuation segments if the current one is full
 9. Request reaches terminal state: `تکمیل شد | ناموفق | لغو شد`
 10. Bot edits the status card to its final form and stops incremental streaming
+11. **Completed path**: bot creates/edits a nav card showing category entry points (`📄 متن`, `✨ پردازش`, `📤 خروجی`, `ℹ️ جزئیات`)
+12. User taps a category button -> bot edits the same nav card to show that subpage
+13. User taps a concrete action (خلاصه, ترجمه, etc.) -> bot sends a separate result message
+14. User taps `🔙 برگشت` -> bot edits nav card back to result root
+15. User taps `🏠 خانه` -> bot returns to welcome/orientation message
 
 ## Interaction States (UI-Level)
 
@@ -61,7 +64,8 @@ Terminal states:
 - otherwise falls back to the latest known request with localized labels and latest snippet
 
 `/history`
-- returns recent requests using localized statuses and short summaries
+- returns recent requests as a list page with per-item entry points
+- each item opens a detail page with same category buttons as result root
 
 `/cancel`
 - accepts cancel against the active request
@@ -80,9 +84,21 @@ The status card is responsible for:
 - progress summary
 - short latest snippet
 - last update time
-- action buttons
+- action buttons (scoped to current state)
 
-The status card is not responsible for holding the full transcript body.
+**Completion**: the status card shows only category entry points, not concrete actions.
+Concrete actions are scoped to the nav card subpages.
+
+## Nav Card Contract (Post-Completion)
+
+After a transcription completes, a separate canonical editable nav card manages result browsing.
+
+Rules:
+- One nav card per chat (not per transcription).
+- Edited on each navigation action; never auto-updated.
+- Root page shows category entry points.
+- Each subpage shows scoped concrete actions + back + home.
+- No billing/support buttons on the nav card.
 
 ## Transcript Stream Contract
 
@@ -110,9 +126,9 @@ Transcript stream:
 - one flush window should emit at most one visible stream append sequence
 - if several backend events arrive quickly, the adapter should render the newest revision only once for that window
 
-Important implementation note:
-- with the current aggregate model, one stored revision can contain text for multiple newly contiguous chunks if earlier gaps close together
-- this is deterministic, but it is revision-based rather than raw chunk-completion based
+Nav card:
+- only user-triggered navigation actions edit it
+- no automatic flush
 
 ## Idempotency and Replay Safety
 
@@ -148,3 +164,6 @@ Never trim the head or silently drop the tail.
 - in-memory-only state as source of truth
 - out-of-band transcript branches for the same request
 - raw internal ids or enum values in user-facing history/status text
+- attaching every possible action to the completed status card
+- mixing billing with result delivery
+- history as a command dump instead of a list page

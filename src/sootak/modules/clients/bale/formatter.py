@@ -2,6 +2,9 @@ from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import (
     DeliveryMarkup,
     DeliveryMarkupButton,
+    HistoryItemSummary,
+    NavPageRender,
+    NavPageType,
     RequestStage,
     RequestStatusView,
 )
@@ -36,7 +39,6 @@ class BaleStatusFormatter(BaseStatusFormatter):
             ),
         ]
 
-        # Add credit deduction information if chunks are being processed
         if view.chunk_done > 0 or view.stage == RequestStage.COMPLETED:
             credits_used, minutes_used = self._calculate_credits_used(
                 chunk_done=view.chunk_done,
@@ -63,13 +65,17 @@ class BaleStatusFormatter(BaseStatusFormatter):
                 [DeliveryMarkupButton(label=self.cancel_label, action=f"cancel:{view.transcription_id}")]
             )
         elif view.stage == RequestStage.COMPLETED:
-            rows.extend(
-                [
-                    [DeliveryMarkupButton(label="متن کامل", action=f"result:{view.transcription_id}")],
-                    [DeliveryMarkupButton(label="خلاصه", action=f"summary:{view.transcription_id}")],
-                    [DeliveryMarkupButton(label="وظایف", action=f"tasks:{view.transcription_id}")],
-                    [DeliveryMarkupButton(label="ترجمه", action=f"translation:{view.transcription_id}")],
-                ]
+            rows.append(
+                [DeliveryMarkupButton(label="📄 متن", action=f"nav:text:{view.transcription_id}")]
+            )
+            rows.append(
+                [DeliveryMarkupButton(label="✨ پردازش", action=f"nav:ai:{view.transcription_id}")]
+            )
+            rows.append(
+                [DeliveryMarkupButton(label="📤 خروجی", action=f"nav:export:{view.transcription_id}")]
+            )
+            rows.append(
+                [DeliveryMarkupButton(label="ℹ️ جزئیات", action=f"nav:details:{view.transcription_id}")]
             )
 
         return text, DeliveryMarkup(rows=rows)
@@ -80,48 +86,14 @@ class BaleStatusFormatter(BaseStatusFormatter):
         chunk_total: int,
         stage: RequestStage,
     ) -> tuple[int, float]:
-        """
-        Calculate credits used based on completed chunks for real-time display.
-
-        This provides a real-time estimation of credits consumed during transcription
-        processing. The calculation is based on chunk completion progress and updates
-        as each chunk is processed, giving users immediate feedback on their spending.
-
-        Implementation Notes:
-        - Uses an estimated 30 seconds per chunk (configurable via chunk_target_sec)
-        - For in-progress transcriptions, calculates based on completed chunks
-        - For completed transcriptions, uses total chunks for final accuracy
-        - Actual credit deduction happens asynchronously in the billing system
-
-        Args:
-            chunk_done: Number of chunks successfully processed
-            chunk_total: Total number of chunks in the transcription
-            stage: Current processing stage of the transcription
-
-        Returns:
-            tuple of (credits_used, minutes_equivalent)
-            - credits_used: Estimated credits consumed (integer)
-            - minutes_equivalent: Equivalent audio duration in minutes (float)
-
-        Examples:
-            >>> _calculate_credits_used(5, 10, RequestStage.PROCESSING)
-            (25, 2.5)  # 5 chunks * 30 sec = 150 sec = 2.5 min * 10 credits/min
-
-            >>> _calculate_credits_used(10, 10, RequestStage.COMPLETED)
-            (50, 5.0)  # Uses total chunks for final calculation
-        """
         settings = get_settings()
         cost_per_minute = settings.billing_transcription_cost_per_minute
 
-        # Estimate: assume each chunk is roughly 30 seconds of audio
-        # This is a rough approximation for display purposes
         estimated_seconds_per_chunk = 30
 
         if stage == RequestStage.COMPLETED and chunk_total > 0:
-            # Use total chunks for completed transcriptions
             total_seconds = chunk_total * estimated_seconds_per_chunk
         elif chunk_done > 0:
-            # Use completed chunks for in-progress transcriptions
             total_seconds = chunk_done * estimated_seconds_per_chunk
         else:
             return 0, 0.0
@@ -130,3 +102,129 @@ class BaleStatusFormatter(BaseStatusFormatter):
         credits = int(minutes * cost_per_minute)
 
         return credits, minutes
+
+
+class BaleNavFormatter:
+    """Renders the canonical editable navigation message for a completed transcription."""
+
+    @staticmethod
+    def _nav_back_row(transcription_id: str) -> list[DeliveryMarkupButton]:
+        return [
+            DeliveryMarkupButton(label="🔙 برگشت", action=f"nav:root:{transcription_id}"),
+            DeliveryMarkupButton(label="🏠 خانه", action="nav:home"),
+        ]
+
+    def render_result_root(self, *, transcription_id: str) -> NavPageRender:
+        text = (
+            "📄 نتیجه رونویسی آماده است.\n"
+            "از دکمه‌های زیر یکی را انتخاب کنید."
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="📄 متن", action=f"nav:text:{transcription_id}")],
+                [DeliveryMarkupButton(label="✨ پردازش", action=f"nav:ai:{transcription_id}")],
+                [DeliveryMarkupButton(label="📤 خروجی", action=f"nav:export:{transcription_id}")],
+                [DeliveryMarkupButton(label="ℹ️ جزئیات", action=f"nav:details:{transcription_id}")],
+                [DeliveryMarkupButton(label="🏠 خانه", action="nav:home")],
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.ROOT)
+
+    def render_text_page(self, *, transcription_id: str) -> NavPageRender:
+        text = (
+            "📄 مشاهده متن کامل رونویسی"
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="مشاهده متن کامل", action=f"result:{transcription_id}")],
+                self._nav_back_row(transcription_id),
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.TEXT)
+
+    def render_ai_page(self, *, transcription_id: str) -> NavPageRender:
+        text = (
+            "✨ ابزارهای پردازش متن\n"
+            "گزینه مورد نظر را انتخاب کنید."
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="خلاصه", action=f"summary:{transcription_id}")],
+                [DeliveryMarkupButton(label="ترجمه", action=f"translation:{transcription_id}")],
+                [DeliveryMarkupButton(label="استخراج نکات", action=f"tasks:{transcription_id}")],
+                self._nav_back_row(transcription_id),
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.AI)
+
+    def render_export_page(self, *, transcription_id: str) -> NavPageRender:
+        text = (
+            "📤 خروجی و اشتراک‌گذاری"
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="مشاهده متن کامل", action=f"result:{transcription_id}")],
+                self._nav_back_row(transcription_id),
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.EXPORT)
+
+    def render_details_page(self, *, transcription_id: str) -> NavPageRender:
+        text = (
+            "ℹ️ جزئیات و مدیریت درخواست"
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="📄 وضعیت", action=f"status:{transcription_id}")],
+                self._nav_back_row(transcription_id),
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.DETAILS)
+
+    def render_billing_page(self) -> NavPageRender:
+        text = (
+            "💳 اعتبار و پلن"
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="شارژ کیف پول", action="balance")],
+                [DeliveryMarkupButton(label="خرید پلن", action="plans")],
+                [DeliveryMarkupButton(label="🔙 برگشت", action="nav:home")],
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.BILLING)
+
+    def render_history_root(self, *, items: list[HistoryItemSummary]) -> NavPageRender:
+        if not items:
+            text = "هنوز تاریخچه‌ای وجود ندارد."
+            markup = DeliveryMarkup(rows=[self._home_button()])
+            return NavPageRender(text=text, markup=markup, page_type=NavPageType.HISTORY_ROOT)
+
+        lines = ["📂 تاریخچه درخواست‌ها", "برای مشاهده جزئیات، روی هر مورد کلیک کنید:"]
+        rows: list[list[DeliveryMarkupButton]] = []
+        for item in items:
+            label = f"{item.stage_label} • {item.progress}"
+            rows.append(
+                [DeliveryMarkupButton(label=label, action=f"nav:history_item:{item.transcription_id}")]
+            )
+        rows.append(self._home_button())
+        markup = DeliveryMarkup(rows=rows)
+        return NavPageRender(text="\n".join(lines), markup=markup, page_type=NavPageType.HISTORY_ROOT)
+
+    def render_history_item(self, *, transcription_id: str, item: HistoryItemSummary) -> NavPageRender:
+        text = (
+            f"📂 جزئیات درخواست\n"
+            f"وضعیت: {item.stage_label} • {item.progress}\n"
+            f"{item.snippet}"
+        )
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="📄 متن", action=f"nav:text:{transcription_id}")],
+                [DeliveryMarkupButton(label="✨ پردازش", action=f"nav:ai:{transcription_id}")],
+                [DeliveryMarkupButton(label="📤 خروجی", action=f"nav:export:{transcription_id}")],
+                [DeliveryMarkupButton(label="ℹ️ جزئیات", action=f"nav:details:{transcription_id}")],
+                [DeliveryMarkupButton(label="🔙 تاریخچه", action="nav:history_root"),
+                 DeliveryMarkupButton(label="🏠 خانه", action="nav:home")],
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.HISTORY_ITEM)
