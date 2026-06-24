@@ -14,5 +14,5 @@ Transcript:
 {transcript}
 
 Return the tasks as a JSON object with a `tasks` array.
-If there are no actionable tasks, return `{ "tasks": [] }`.
+If there are no actionable tasks, return `{{ "tasks": [] }}`.
 Do not include markdown fences or any text before/after the JSON.

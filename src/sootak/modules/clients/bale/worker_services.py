@@ -17,7 +17,12 @@ from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.clients.bale.formatter import BaleNavFormatter, BaleStatusFormatter
+from sootak.modules.clients.bale.formatter import (
+    BaleNavFormatter,
+    BaleStatusFormatter,
+    reply_keyboard,
+    _WELCOME_TEXT,
+)
 from sootak.modules.clients.bale.nav_service import BaleNavService
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.base.contracts import (
@@ -708,34 +713,14 @@ class BaleCommandService:
         if isinstance(delivery, BaleDelivery):
             await delivery.send_message_with_reply_keyboard(
                 chat_id=chat_id,
-                text=(
-                    "سلام! به سو‌تک خوش آمدید.\n"
-                    "یک فایل صوتی بفرستید تا پردازش شروع شود."
-                ),
-                keyboard_labels=[
-                    ["🎙 رونویسی جدید", "📂 فایل‌های من"],
-                    ["✨ ابزارهای متن", "💳 اعتبار و پلن"],
-                    ["❓ راهنما", "⚙️ تنظیمات"],
-                ],
+                text=_WELCOME_TEXT,
+                keyboard_labels=reply_keyboard(),
                 markup=None,
             )
         else:
             await delivery.send_message(
                 chat_id=chat_id,
-                text=(
-                    "سلام! به سو‌تک خوش آمدید.\n"
-                    "یک فایل صوتی بفرستید تا پردازش شروع شود.\n\n"
-                    "راهنمای سریع:\n"
-                    "/balance - مشاهده موجودی اعتبار\n"
-                    "/plans - مشاهده پلن‌های موجود\n"
-                    "/new - شروع درخواست جدید\n"
-                    "/status - مشاهده آخرین وضعیت\n"
-                    "/cancel - لغو درخواست فعال\n"
-                    "/history - نمایش آخرین درخواست ثبت‌شده\n"
-                    "/settings - تنظیمات (نسخه ساده)\n"
-                    "/privacy - سیاست حریم خصوصی\n"
-                    "/help - نمایش راهنما"
-                ),
+                text=_WELCOME_TEXT,
                 markup=None,
             )
 
@@ -743,17 +728,22 @@ class BaleCommandService:
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
             text=(
-                "دستورات قابل استفاده:\n"
-                "/new - وقتی می‌خواهید درخواست جدید ثبت کنید.\n"
-                "/status - وضعیت آخرین درخواست فعال را می‌دهد.\n"
-                "/cancel - درخواست فعال را لغو می‌کند.\n"
-                "/history - آخرین شناسه درخواست را نشان می‌دهد.\n"
-                "/balance - مشاهده موجودی اعتبار و دقیقه قابل استفاده.\n"
-                "/plans - مشاهده پلن‌ها و خرید اعتبار.\n"
-                "/app - باز کردن مینی‌اپ سو‌تک.\n"
-                "/settings - تنظیمات پایه.\n"
-                "/privacy - متن سیاست نگهداری داده.\n"
-                "/help - نمایش همین راهنما."
+                "🤖 راهنمای سو‌تک\n\n"
+                "با دکمه‌های پایین صفحه می‌تونی از همه امکانات استفاده کنی:\n\n"
+                "🎙 شروع رونویسی — یه فایل صوتی بفرست تا برات متن کنم\n"
+                "📂 آرشیو من — رونویسی‌های قبلی و وضعیتشون رو ببین\n"
+                "🧠 هوش مصنوعی — خلاصه، ترجمه و استخراج وظایف\n"
+                "💳 کیف پول — موجودی و خرید اعتبار\n"
+                "❓ راهنما — همین راهنما\n"
+                "⚙️ تنظیمات — تنظیمات حساب\n\n"
+                "💡 نکته: می‌تونی مستقیم هم دستور بزنی:\n"
+                "/new - درخواست جدید\n"
+                "/status - وضعیت فعال\n"
+                "/cancel - لغو درخواست\n"
+                "/history - تاریخچه\n"
+                "/balance - موجودی\n"
+                "/plans - خرید اعتبار\n"
+                "/app - داشبورد مدیریتی"
             ),
             markup=None,
         )
@@ -968,6 +958,7 @@ class BaleCommandService:
                 ) for item in items
             ])
         elif nav_type == "home":
+            await self._nav_service.show_home_page(chat_id=chat_id)
             await self.start(chat_id=chat_id)
 
     async def handle_nav_history_item(self, *, chat_id: str, transcription_id: str) -> None:
@@ -986,6 +977,20 @@ class BaleCommandService:
             chat_id=chat_id,
             transcription_id=transcription_id,
             item=summary_item,
+        )
+
+    async def send_ai_tools_home(self, *, chat_id: str) -> None:
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=(
+                "🧠 ابزارهای هوشمند سو‌تک\n\n"
+                "بعد از رونویسی یه فایل صوتی، می‌تونی از این ابزارها استفاده کنی:\n\n"
+                "📝 خلاصه هوشمند — متن رو برات خلاصه می‌کنم\n"
+                "🌍 ترجمه — به هر زبونی که بخوای ترجمه می‌کنم\n"
+                "🎯 استخراج وظایف — کارها و وظایف رو از متن استخراج می‌کنم\n\n"
+                "اول یک فایل صوتی بفرست تا رونویسی کنم، بعد ابزارها رو انتخاب کن."
+            ),
+            markup=None,
         )
 
     async def new(self, *, chat_id: str) -> None:
@@ -1361,11 +1366,6 @@ class BaleCommandService:
             confirmation_id=confirmation_id,
         )
         if not data:
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text="درخواست منقضی شده است. لطفاً دوباره تلاش کنید.",
-                markup=None,
-            )
             return
 
         await self._adapter.state_store.delete_pending_confirmation(
@@ -1825,7 +1825,7 @@ class BaleCommandService:
         *,
         chat_id: str,
         confirmation_id: str,
-    ) -> str:
+    ) -> str | None:
         """Handle user proceeding with transcription after cost confirmation."""
         # Retrieve pending confirmation data
         confirmation_data = await self._adapter.state_store.get_pending_confirmation(
@@ -1835,12 +1835,7 @@ class BaleCommandService:
         )
 
         if not confirmation_data:
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text="❌ درخواست منقضی شده است. لطفاً فایل صوتی را دوباره ارسال کنید.",
-                markup=None,
-            )
-            raise RuntimeError("Confirmation expired or not found")
+            return None
 
         # Retrieve audio bytes
         audio_bytes = await self._adapter.state_store.get_pending_audio_bytes(

@@ -22,12 +22,29 @@ _STAGE_LABELS: dict[RequestStage, str] = {
 }
 
 
+_REPLY_KEYBOARD: list[list[str]] = [
+    ["🎙 شروع رونویسی", "📂 آرشیو من"],
+    ["🧠 هوش مصنوعی", "💳 کیف پول"],
+    ["❓ راهنما", "⚙️ تنظیمات"],
+]
+
+
+def reply_keyboard() -> list[list[str]]:
+    return _REPLY_KEYBOARD
+
+
+_WELCOME_TEXT = (
+    "سلام! به سو‌تک خوش اومدی 🎉\n\n"
+    "کافیه یه فایل صوتی یا ویس بفرستی تا متنش رو تحویل بگیری.\n"
+    "بعدش می‌تونی خلاصه کنی، ترجمه کنی یا وظایفش رو استخراج کنی!"
+)
+
+
 class BaleStatusFormatter(BaseStatusFormatter):
     stage_labels = _STAGE_LABELS
     credits_used_prefix = "اعتبار مصرف شده"
 
     def render_status_card(self, *, view: RequestStatusView) -> tuple[str, DeliveryMarkup]:
-        """Render status card with credit deduction information."""
         stage_label = self.stage_label(view.stage)
         lines = [
             self.title_text,
@@ -66,16 +83,16 @@ class BaleStatusFormatter(BaseStatusFormatter):
             )
         elif view.stage == RequestStage.COMPLETED:
             rows.append(
-                [DeliveryMarkupButton(label="📄 متن", action=f"nav:text:{view.transcription_id}")]
+                [DeliveryMarkupButton(label="📜 متن کامل", action=f"nav:text:{view.transcription_id}")]
             )
             rows.append(
-                [DeliveryMarkupButton(label="✨ پردازش", action=f"nav:ai:{view.transcription_id}")]
+                [DeliveryMarkupButton(label="🔮 ابزارهای هوشمند", action=f"nav:ai:{view.transcription_id}")]
             )
             rows.append(
-                [DeliveryMarkupButton(label="📤 خروجی", action=f"nav:export:{view.transcription_id}")]
+                [DeliveryMarkupButton(label="📎 دریافت خروجی", action=f"nav:export:{view.transcription_id}")]
             )
             rows.append(
-                [DeliveryMarkupButton(label="ℹ️ جزئیات", action=f"nav:details:{view.transcription_id}")]
+                [DeliveryMarkupButton(label="📊 وضعیت و جزئیات", action=f"nav:details:{view.transcription_id}")]
             )
 
         return text, DeliveryMarkup(rows=rows)
@@ -116,27 +133,25 @@ class BaleNavFormatter:
 
     def render_result_root(self, *, transcription_id: str) -> NavPageRender:
         text = (
-            "📄 نتیجه رونویسی آماده است.\n"
-            "از دکمه‌های زیر یکی را انتخاب کنید."
+            "🎯 نتیجه آماده ست!\n"
+            "هر کاری می‌خوای با متن انجام بدم؟"
         )
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="📄 متن", action=f"nav:text:{transcription_id}")],
-                [DeliveryMarkupButton(label="✨ پردازش", action=f"nav:ai:{transcription_id}")],
-                [DeliveryMarkupButton(label="📤 خروجی", action=f"nav:export:{transcription_id}")],
-                [DeliveryMarkupButton(label="ℹ️ جزئیات", action=f"nav:details:{transcription_id}")],
+                [DeliveryMarkupButton(label="📜 متن کامل", action=f"nav:text:{transcription_id}")],
+                [DeliveryMarkupButton(label="🔮 ابزارهای هوشمند", action=f"nav:ai:{transcription_id}")],
+                [DeliveryMarkupButton(label="📎 دریافت خروجی", action=f"nav:export:{transcription_id}")],
+                [DeliveryMarkupButton(label="📊 وضعیت و جزئیات", action=f"nav:details:{transcription_id}")],
                 [DeliveryMarkupButton(label="🏠 خانه", action="nav:home")],
             ]
         )
         return NavPageRender(text=text, markup=markup, page_type=NavPageType.ROOT)
 
     def render_text_page(self, *, transcription_id: str) -> NavPageRender:
-        text = (
-            "📄 مشاهده متن کامل رونویسی"
-        )
+        text = "📜 متن کامل رونویسی"
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="مشاهده متن کامل", action=f"result:{transcription_id}")],
+                [DeliveryMarkupButton(label="📖 خواندن متن کامل", action=f"result:{transcription_id}")],
                 self._nav_back_row(transcription_id),
             ]
         )
@@ -144,51 +159,54 @@ class BaleNavFormatter:
 
     def render_ai_page(self, *, transcription_id: str) -> NavPageRender:
         text = (
-            "✨ ابزارهای پردازش متن\n"
-            "گزینه مورد نظر را انتخاب کنید."
+            "🔮 ابزارهای هوشمند\n"
+            "روی متن چت چه کاری می‌خوای انجام بدم؟"
         )
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="خلاصه", action=f"summary:{transcription_id}")],
-                [DeliveryMarkupButton(label="ترجمه", action=f"translation:{transcription_id}")],
-                [DeliveryMarkupButton(label="استخراج نکات", action=f"tasks:{transcription_id}")],
+                [DeliveryMarkupButton(label="📝 خلاصه هوشمند", action=f"summary:{transcription_id}")],
+                [DeliveryMarkupButton(label="🌍 ترجمه", action=f"translation:{transcription_id}")],
+                [DeliveryMarkupButton(label="🎯 استخراج وظایف", action=f"tasks:{transcription_id}")],
                 self._nav_back_row(transcription_id),
             ]
         )
         return NavPageRender(text=text, markup=markup, page_type=NavPageType.AI)
 
     def render_export_page(self, *, transcription_id: str) -> NavPageRender:
-        text = (
-            "📤 خروجی و اشتراک‌گذاری"
-        )
+        text = "📎 دریافت خروجی"
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="مشاهده متن کامل", action=f"result:{transcription_id}")],
+                [DeliveryMarkupButton(label="📄 دریافت متن", action=f"result:{transcription_id}")],
                 self._nav_back_row(transcription_id),
             ]
         )
         return NavPageRender(text=text, markup=markup, page_type=NavPageType.EXPORT)
 
     def render_details_page(self, *, transcription_id: str) -> NavPageRender:
-        text = (
-            "ℹ️ جزئیات و مدیریت درخواست"
-        )
+        text = "📊 وضعیت و جزئیات درخواست"
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="📄 وضعیت", action=f"status:{transcription_id}")],
+                [DeliveryMarkupButton(label="📊 مشاهده وضعیت", action=f"status:{transcription_id}")],
                 self._nav_back_row(transcription_id),
             ]
         )
         return NavPageRender(text=text, markup=markup, page_type=NavPageType.DETAILS)
 
-    def render_billing_page(self) -> NavPageRender:
-        text = (
-            "💳 اعتبار و پلن"
-        )
+    def render_home_page(self) -> NavPageRender:
+        text = "🏠 منوی اصلی\nاز دکمه‌های پایین صفحه استفاده کن."
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="شارژ کیف پول", action="balance")],
-                [DeliveryMarkupButton(label="خرید پلن", action="plans")],
+                [DeliveryMarkupButton(label="📂 آرشیو من", action="nav:history_root")],
+            ]
+        )
+        return NavPageRender(text=text, markup=markup, page_type=NavPageType.HOME)
+
+    def render_billing_page(self) -> NavPageRender:
+        text = "💳 کیف پول و پلن‌ها"
+        markup = DeliveryMarkup(
+            rows=[
+                [DeliveryMarkupButton(label="💰 شارژ کیف پول", action="balance")],
+                [DeliveryMarkupButton(label="📦 خرید پلن", action="plans")],
                 [DeliveryMarkupButton(label="🔙 برگشت", action="nav:home")],
             ]
         )
@@ -196,34 +214,34 @@ class BaleNavFormatter:
 
     def render_history_root(self, *, items: list[HistoryItemSummary]) -> NavPageRender:
         if not items:
-            text = "هنوز تاریخچه‌ای وجود ندارد."
-            markup = DeliveryMarkup(rows=[self._home_button()])
+            text = "📂 آرشیوت خالیه!\nهنوز هیچ رونویسی نکردی."
+            markup = DeliveryMarkup(rows=[[DeliveryMarkupButton(label="🏠 خانه", action="nav:home")]])
             return NavPageRender(text=text, markup=markup, page_type=NavPageType.HISTORY_ROOT)
 
-        lines = ["📂 تاریخچه درخواست‌ها", "برای مشاهده جزئیات، روی هر مورد کلیک کنید:"]
+        lines = ["📂 آرشیو رونویسی‌ها", "روی هر کدوم بزن تا جزئیاتش رو ببینی:"]
         rows: list[list[DeliveryMarkupButton]] = []
         for item in items:
             label = f"{item.stage_label} • {item.progress}"
             rows.append(
                 [DeliveryMarkupButton(label=label, action=f"nav:history_item:{item.transcription_id}")]
             )
-        rows.append(self._home_button())
+        rows.append([DeliveryMarkupButton(label="🏠 خانه", action="nav:home")])
         markup = DeliveryMarkup(rows=rows)
         return NavPageRender(text="\n".join(lines), markup=markup, page_type=NavPageType.HISTORY_ROOT)
 
     def render_history_item(self, *, transcription_id: str, item: HistoryItemSummary) -> NavPageRender:
         text = (
-            f"📂 جزئیات درخواست\n"
+            f"📂 جزئیات رونویسی\n"
             f"وضعیت: {item.stage_label} • {item.progress}\n"
             f"{item.snippet}"
         )
         markup = DeliveryMarkup(
             rows=[
-                [DeliveryMarkupButton(label="📄 متن", action=f"nav:text:{transcription_id}")],
-                [DeliveryMarkupButton(label="✨ پردازش", action=f"nav:ai:{transcription_id}")],
-                [DeliveryMarkupButton(label="📤 خروجی", action=f"nav:export:{transcription_id}")],
-                [DeliveryMarkupButton(label="ℹ️ جزئیات", action=f"nav:details:{transcription_id}")],
-                [DeliveryMarkupButton(label="🔙 تاریخچه", action="nav:history_root"),
+                [DeliveryMarkupButton(label="📜 متن کامل", action=f"nav:text:{transcription_id}")],
+                [DeliveryMarkupButton(label="🔮 ابزارهای هوشمند", action=f"nav:ai:{transcription_id}")],
+                [DeliveryMarkupButton(label="📎 دریافت خروجی", action=f"nav:export:{transcription_id}")],
+                [DeliveryMarkupButton(label="📊 وضعیت و جزئیات", action=f"nav:details:{transcription_id}")],
+                [DeliveryMarkupButton(label="🔙 آرشیو", action="nav:history_root"),
                  DeliveryMarkupButton(label="🏠 خانه", action="nav:home")],
             ]
         )

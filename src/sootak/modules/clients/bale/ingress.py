@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.bale.delivery import BaleDelivery
+from sootak.modules.clients.bale.formatter import reply_keyboard
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import BaleCommandService
 from sootak.modules.clients.base.contracts import AdapterCommandType
@@ -74,6 +75,30 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
     async def on_start(message: Message) -> None:
         chat_id = str(message.chat.id)
         await command_service.start(chat_id=chat_id)
+
+    @dp.message(F.text.in_(reply_keyboard()[0]))
+    async def on_reply_text_row1(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        if message.text == reply_keyboard()[0][0]:
+            await command_service.new(chat_id=chat_id)
+        elif message.text == reply_keyboard()[0][1]:
+            await command_service.history(chat_id=chat_id)
+
+    @dp.message(F.text.in_(reply_keyboard()[1]))
+    async def on_reply_text_row2(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        if message.text == reply_keyboard()[1][0]:
+            await command_service.send_ai_tools_home(chat_id=chat_id)
+        elif message.text == reply_keyboard()[1][1]:
+            await command_service.balance(chat_id=chat_id)
+
+    @dp.message(F.text.in_(reply_keyboard()[2]))
+    async def on_reply_text_row3(message: Message) -> None:
+        chat_id = str(message.chat.id)
+        if message.text == reply_keyboard()[2][0]:
+            await command_service.help(chat_id=chat_id)
+        elif message.text == reply_keyboard()[2][1]:
+            await command_service.settings(chat_id=chat_id)
 
     @dp.message(Command("new"))
     async def on_new(message: Message) -> None:
@@ -200,6 +225,11 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         await _safe_callback_answer(callback, "در حال شروع پردازش...")
         chat_id = str(callback.message.chat.id)
         confirmation_id = callback.data.split(":", 1)[1]
+
+        dedup_key = f"confirm_proceed:{chat_id}:{confirmation_id}"
+        claimed = await command_service._claim_update(update_key=dedup_key)
+        if not claimed:
+            return
 
         try:
             await command_service.handle_confirmation_proceed(
@@ -347,6 +377,12 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         await _safe_callback_answer(callback, "در حال ایجاد درخواست...")
         chat_id = str(callback.message.chat.id)
         confirmation_id = callback.data.split(":", 1)[1]
+
+        dedup_key = f"ai_confirm:{chat_id}:{confirmation_id}"
+        claimed = await command_service._claim_update(update_key=dedup_key)
+        if not claimed:
+            return
+
         try:
             await command_service.handle_ai_confirm(
                 chat_id=chat_id,
@@ -405,36 +441,40 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             return
         chat_id = str(callback.message.chat.id)
         parts = callback.data.split(":", 2)
-        prefix = parts[0]
         nav_type = parts[1] if len(parts) > 1 else ""
         transcription_id = parts[2] if len(parts) > 2 else None
 
-        if prefix != "nav":
-            return
+        labels = {
+            "root": "صفحه اصلی",
+            "text": "متن",
+            "ai": "پردازش",
+            "export": "خروجی",
+            "details": "جزئیات",
+            "home": "خانه",
+            "history_root": "تاریخچه",
+            "history_item": "در حال بررسی",
+        }
+        label = labels.get(nav_type, "در حال انتقال")
+        await _safe_callback_answer(callback, label)
 
-        if nav_type == "home":
-            await _safe_callback_answer(callback, "خانه")
-            await command_service.handle_nav(chat_id=chat_id, nav_type="home")
-        elif nav_type == "history_root":
-            await _safe_callback_answer(callback, "تاریخچه")
-            await command_service.handle_nav(chat_id=chat_id, nav_type="history_root")
-        elif nav_type == "history_item" and transcription_id:
-            await _safe_callback_answer(callback, "در حال بررسی")
-            await command_service.handle_nav_history_item(
-                chat_id=chat_id, transcription_id=transcription_id
-            )
-        elif transcription_id:
-            labels = {
-                "root": "صفحه اصلی",
-                "text": "متن",
-                "ai": "پردازش",
-                "export": "خروجی",
-                "details": "جزئیات",
-            }
-            label = labels.get(nav_type, "در حال انتقال")
-            await _safe_callback_answer(callback, label)
-            await command_service.handle_nav(
-                chat_id=chat_id, nav_type=nav_type, transcription_id=transcription_id
+        try:
+            if nav_type == "home":
+                await command_service.handle_nav(chat_id=chat_id, nav_type="home")
+            elif nav_type == "history_root":
+                await command_service.handle_nav(chat_id=chat_id, nav_type="history_root")
+            elif nav_type == "history_item" and transcription_id:
+                await command_service.handle_nav_history_item(
+                    chat_id=chat_id, transcription_id=transcription_id
+                )
+            elif transcription_id:
+                await command_service.handle_nav(
+                    chat_id=chat_id, nav_type=nav_type, transcription_id=transcription_id
+                )
+        except Exception:
+            logger.exception(f"nav handler failed for chat_id={chat_id} nav_type={nav_type}")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در انجام عملیات. لطفاً دوباره تلاش کنید.",
             )
 
     @dp.message(F.voice | F.audio | F.document)
