@@ -342,9 +342,7 @@ class BillingRepository:
 
     async def event_already_processed(self, idempotency_key: str) -> bool:
         """Check if an event has already been processed."""
-        stmt = select(CreditLedgerModel).where(
-            CreditLedgerModel.idempotency_key == idempotency_key
-        )
+        stmt = select(CreditLedgerModel).where(CreditLedgerModel.idempotency_key == idempotency_key)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none() is not None
 
@@ -356,9 +354,7 @@ class BillingRepository:
     # idempotency backed by the unique ``credit_reservations.idempotency_key``
     # index (a racing duplicate key is swallowed as an exactly-once no-op).
     # ------------------------------------------------------------------ #
-    async def _lock_reservation_row(
-        self, reservation_id: str
-    ) -> CreditReservationModel | None:
+    async def _lock_reservation_row(self, reservation_id: str) -> CreditReservationModel | None:
         """Acquire a ``FOR UPDATE`` lock on a reservation row by its id (idempotency key).
 
         Serializes concurrent settle/release for the same reservation: a second
@@ -686,6 +682,22 @@ class SubscriptionRepository:
         await self._session.refresh(row)
         return _subscription_to_entity(row)
 
+    async def get_latest_user_subscription(self, user_id: str) -> Subscription | None:
+        """Return the most recently created subscription in any status.
+
+        Payment settlement uses this to reactivate an expired/cancelled row in
+        place, while entitlement checks continue to use the active/grace-only
+        lookup above.
+        """
+        stmt = (
+            select(SubscriptionModel)
+            .where(SubscriptionModel.user_id == user_id)
+            .order_by(SubscriptionModel.created_at.desc())
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _subscription_to_entity(row) if row is not None else None
+
     async def get_expiring_subscriptions(self, days_until_expiry: int) -> list[Subscription]:
         """Get subscriptions expiring within specified days."""
         cutoff = self._clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -742,6 +754,26 @@ class TransactionRepository:
         await self._session.refresh(row)
         return _transaction_to_entity(row)
 
+    async def get_pending_plan_purchase(self, user_id: str, plan_id: str) -> Transaction | None:
+        """Return the latest uncompleted purchase for this user and plan."""
+        stmt = (
+            select(TransactionModel)
+            .where(
+                TransactionModel.user_id == user_id,
+                TransactionModel.plan_id == plan_id,
+                TransactionModel.type == TransactionType.SUBSCRIPTION.value,
+                TransactionModel.status.in_(
+                    (
+                        TransactionStatus.INITIATED.value,
+                        TransactionStatus.PENDING.value,
+                    )
+                ),
+            )
+            .order_by(TransactionModel.created_at.desc())
+        )
+        row = (await self._session.execute(stmt)).scalars().first()
+        return _transaction_to_entity(row) if row is not None else None
+
     async def get_transaction(self, transaction_id: str) -> Transaction | None:
         """Get a transaction by ID."""
         row = await self._session.get(TransactionModel, transaction_id)
@@ -751,9 +783,7 @@ class TransactionRepository:
 
     async def get_transaction_by_gateway_id(self, gateway_id: str) -> Transaction | None:
         """Get a transaction by payment gateway ID."""
-        stmt = select(TransactionModel).where(
-            TransactionModel.payment_gateway_id == gateway_id
-        )
+        stmt = select(TransactionModel).where(TransactionModel.payment_gateway_id == gateway_id)
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
         if row is None:

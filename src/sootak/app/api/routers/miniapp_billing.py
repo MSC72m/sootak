@@ -5,6 +5,7 @@ import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,10 @@ from sootak.app.api.dependencies import (
     get_db_session,
 )
 from sootak.common.config import get_settings
+from sootak.modules.billing.domain.entities import (
+    DowngradeNotAllowedError,
+    SubscriptionRequiredError,
+)
 from sootak.modules.billing.domain.enums import DeductionReason, TransactionStatus
 from sootak.modules.billing.infrastructure.models import (
     CreditLedgerModel,
@@ -32,6 +37,16 @@ from sootak.platform.container.billing_adapters import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/miniapp", tags=["miniapp-billing"])
+
+
+def _policy_error_response(
+    *, status_code: int, code: str, message: str, details: dict[str, Any]
+) -> JSONResponse:
+    """Return the application's stable error envelope for purchase policy errors."""
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": {"code": code, "message": message, "details": details}},
+    )
 
 
 async def get_current_bale_chat_id(
@@ -466,7 +481,7 @@ async def initiate_purchase(
     user_id: Annotated[str, Depends(get_current_user_id)],
     chat_id: Annotated[int, Depends(get_current_bale_chat_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
-) -> PurchaseInitiationResponse:
+) -> PurchaseInitiationResponse | JSONResponse:
     """
     Initiate a plan purchase or top-up.
 
@@ -502,6 +517,20 @@ async def initiate_purchase(
                     user_id=user_id,
                     credits=request.credits,
                 )
+        except DowngradeNotAllowedError as exc:
+            return _policy_error_response(
+                status_code=status.HTTP_409_CONFLICT,
+                code=exc.error_code,
+                message="امکان خرید پلن پایین‌تر در زمان اشتراک فعال وجود ندارد.",
+                details=exc.details,
+            )
+        except SubscriptionRequiredError as exc:
+            return _policy_error_response(
+                status_code=status.HTTP_403_FORBIDDEN,
+                code=exc.error_code,
+                message="برای خرید اعتبار، ابتدا اشتراک فعال یا در دورهٔ مهلت تهیه کنید.",
+                details=exc.details,
+            )
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -530,6 +559,20 @@ async def initiate_purchase(
                 user_id=user_id,
                 chat_id=chat_id,
                 plan_id=request.plan_id,
+            )
+        except DowngradeNotAllowedError as exc:
+            return _policy_error_response(
+                status_code=status.HTTP_409_CONFLICT,
+                code=exc.error_code,
+                message="امکان خرید پلن پایین‌تر در زمان اشتراک فعال وجود ندارد.",
+                details=exc.details,
+            )
+        except SubscriptionRequiredError as exc:
+            return _policy_error_response(
+                status_code=status.HTTP_403_FORBIDDEN,
+                code=exc.error_code,
+                message="برای خرید اعتبار، ابتدا اشتراک فعال یا در دورهٔ مهلت تهیه کنید.",
+                details=exc.details,
             )
         except ValueError as exc:
             raise HTTPException(

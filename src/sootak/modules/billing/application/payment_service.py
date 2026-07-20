@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any
@@ -11,10 +12,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.entities import Subscription, Transaction
+from sootak.modules.billing.domain.entities import (
+    DowngradeNotAllowedError,
+    Subscription,
+    SubscriptionRequiredError,
+    Transaction,
+)
 from sootak.modules.billing.domain.enums import (
     CreditSource,
     PaymentMethod,
+    PlanTier,
     SubscriptionStatus,
     TransactionStatus,
     TransactionType,
@@ -34,6 +41,7 @@ from sootak.modules.billing.infrastructure.repositories import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from datetime import datetime
 
     from sootak.modules.billing.domain.ports import (
         ClockPort,
@@ -45,6 +53,28 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PaymentCompletion:
+    kind: str
+    tier: str | None
+    credits_added: int
+    new_total_balance: int
+    new_available_balance: int
+    expires_at: datetime | None
+    action: str | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "tier": self.tier,
+            "credits_added": self.credits_added,
+            "new_total_balance": self.new_total_balance,
+            "new_available_balance": self.new_available_balance,
+            "expires_at": self.expires_at,
+            "action": self.action,
+        }
 
 
 class PaymentService:
@@ -95,9 +125,7 @@ class PaymentService:
             raise ValueError(f"Payment gateway not found: {gateway_name}")
         return gateway
 
-    async def initiate_zarinpal_payment(
-        self, user_id: str, plan_id: str
-    ) -> dict[str, Any]:
+    async def initiate_zarinpal_payment(self, user_id: str, plan_id: str) -> dict[str, Any]:
         """
         Initiate Zarinpal payment for a plan purchase.
 
@@ -112,6 +140,16 @@ class PaymentService:
         plan = await self._plan_repo.get_plan(plan_id)
         if plan is None:
             raise ValueError(f"Plan not found: {plan_id}")
+
+        existing = await self._pending_or_allowed_plan_purchase(user_id, plan)
+        if existing is not None:
+            return {
+                "transaction_id": existing.id,
+                "status": "reused",
+                "reused": True,
+                "authority": existing.payment_gateway_id,
+                "payment_url": None,
+            }
 
         # Create transaction
         transaction_id = self._ids.new_id("txn")
@@ -182,10 +220,10 @@ class PaymentService:
             await self._session.commit()
             raise
 
-    async def initiate_zarinpal_top_up(
-        self, user_id: str, credits: int
-    ) -> dict[str, Any]:
+    async def initiate_zarinpal_top_up(self, user_id: str, credits: int) -> dict[str, Any]:
         """Initiate Zarinpal payment for a fixed top-up option."""
+        # Frozen credits cannot be topped up without an active/grace subscription.
+        await self._require_active_or_grace_subscription(user_id)
         # Single source of truth for top-up pricing (config; see BUG-16). No
         # hardcoded price table here or in the mini-app router.
         amount_toman = self._settings.billing_top_up_options.get(credits)
@@ -249,9 +287,7 @@ class PaymentService:
             await self._session.commit()
             raise
 
-    async def verify_zarinpal_callback(
-        self, authority: str, status: str
-    ) -> dict[str, Any]:
+    async def verify_zarinpal_callback(self, authority: str, status: str) -> dict[str, Any]:
         """
         Verify Zarinpal payment callback.
 
@@ -359,6 +395,9 @@ class PaymentService:
                     "status": "completed" if completed_now else "already_completed",
                     "verified": True,
                     "ref_id": result.ref_id,
+                    "completion": (
+                        completed_now.as_dict() if completed_now is not None else None
+                    ),
                 }
             # Verification failed
             await self._transaction_repo.update_transaction(
@@ -414,6 +453,16 @@ class PaymentService:
         plan = await self._plan_repo.get_plan(plan_id)
         if plan is None:
             raise ValueError(f"Plan not found: {plan_id}")
+
+        existing = await self._pending_or_allowed_plan_purchase(user_id, plan)
+        if existing is not None:
+            return {
+                "transaction_id": existing.id,
+                "status": "reused",
+                "reused": True,
+                "authority": existing.payment_gateway_id,
+                "payment_url": None,
+            }
 
         # Create transaction
         transaction_id = self._ids.new_id("txn")
@@ -505,13 +554,8 @@ class PaymentService:
         payload = query.get("invoice_payload")
 
         # Validate the transaction: it must exist and be awaiting payment.
-        transaction = (
-            await self._transaction_repo.get_transaction(payload) if payload else None
-        )
-        return (
-            transaction is not None
-            and transaction.status == TransactionStatus.PENDING
-        )
+        transaction = await self._transaction_repo.get_transaction(payload) if payload else None
+        return transaction is not None and transaction.status == TransactionStatus.PENDING
 
     async def handle_successful_payment(self, payment: dict[str, Any]) -> dict[str, Any]:
         """
@@ -558,6 +602,9 @@ class PaymentService:
             return {
                 "transaction_id": transaction.id,
                 "status": "completed" if completed_now else "already_completed",
+                "completion": (
+                    completed_now.as_dict() if completed_now is not None else None
+                ),
             }
         return {
             "transaction_id": transaction.id,
@@ -576,9 +623,7 @@ class PaymentService:
         double-credit window (BUG-15, Req 6.6, Req 4.3).
         """
         stmt = (
-            select(TransactionModel)
-            .where(TransactionModel.id == transaction_id)
-            .with_for_update()
+            select(TransactionModel).where(TransactionModel.id == transaction_id).with_for_update()
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
@@ -609,7 +654,7 @@ class PaymentService:
 
     async def _complete_transaction(
         self, transaction: Transaction, gateway_response: dict[str, Any]
-    ) -> bool:
+    ) -> PaymentCompletion | None:
         """Complete a transaction atomically and exactly-once.
 
         Locks the transaction row ``FOR UPDATE`` and re-checks the status under
@@ -628,8 +673,7 @@ class PaymentService:
             raise ValueError(f"Transaction not found: {transaction.id}")
         if locked.status == TransactionStatus.COMPLETED.value:
             logger.info(
-                f"Transaction already completed (duplicate callback ignored): "
-                f"{transaction.id}"
+                f"Transaction already completed (duplicate callback ignored): {transaction.id}"
             )
             return False
 
@@ -637,9 +681,12 @@ class PaymentService:
             # Credits + subscription + status as one atomic unit. Each reused
             # helper's mid-flow commit is redirected to flush so the row lock is
             # held until the single real commit below.
+            completion_action: str | None = None
+            expires_at: datetime | None = None
+            balance = None
             async with self._atomic_settlement():
                 if transaction.type == TransactionType.TOP_UP:
-                    await self._billing_service.add_credits(
+                    balance = await self._billing_service.add_credits(
                         user_id=transaction.user_id,
                         amount=transaction.credits_added,
                         source=CreditSource.TOP_UP,
@@ -650,11 +697,9 @@ class PaymentService:
                 elif transaction.plan_id:
                     plan = await self._plan_repo.get_plan(transaction.plan_id)
                     if plan is None:
-                        raise ValueError(
-                            f"Plan not found for transaction: {transaction.plan_id}"
-                        )
+                        raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
 
-                    await self._billing_service.add_credits(
+                    balance = await self._billing_service.add_credits(
                         user_id=transaction.user_id,
                         amount=transaction.credits_added,
                         source=CreditSource.SUBSCRIPTION,
@@ -667,10 +712,8 @@ class PaymentService:
                     )
 
                     # Create or update subscription (same atomic unit).
-                    await self._create_or_update_subscription(
-                        user_id=transaction.user_id,
-                        plan=plan,
-                        transaction_id=transaction.id,
+                    completion_action, expires_at = await self._create_or_update_subscription(
+                        user_id=transaction.user_id, plan=plan, transaction_id=transaction.id
                     )
 
                 # Flip status LAST on the locked row. Staged now, persisted by the
@@ -698,7 +741,17 @@ class PaymentService:
             f"Transaction completed: transaction_id={transaction.id}, "
             f"user_id={transaction.user_id}, credits={transaction.credits_added}"
         )
-        return True
+        if balance is None:
+            raise RuntimeError("Payment completion did not produce a balance")
+        return PaymentCompletion(
+            kind=transaction.type.value,
+            tier=plan.tier.value if transaction.type == TransactionType.SUBSCRIPTION else None,
+            credits_added=transaction.credits_added,
+            new_total_balance=balance.total_credits,
+            new_available_balance=balance.available_credits,
+            expires_at=expires_at,
+            action=completion_action,
+        )
 
     # ------------------------------------------------------------------ #
     # Hanging-payment reconciliation.
@@ -769,8 +822,7 @@ class PaymentService:
                 summary["skipped"] += 1
 
         logger.info(
-            "reconcile_pending_payments completed: examined=%s completed=%s "
-            "failed=%s skipped=%s",
+            "reconcile_pending_payments completed: examined=%s completed=%s failed=%s skipped=%s",
             summary["examined"],
             summary["completed"],
             summary["failed"],
@@ -810,8 +862,7 @@ class PaymentService:
             reported_amount = (result.gateway_response or {}).get("amount")
             if reported_amount is not None and int(reported_amount) != expected_rial:
                 logger.error(
-                    "reconcile amount_mismatch: transaction=%s reported=%s Rial "
-                    "expected=%s Rial",
+                    "reconcile amount_mismatch: transaction=%s reported=%s Rial expected=%s Rial",
                     transaction.id,
                     reported_amount,
                     expected_rial,
@@ -835,8 +886,7 @@ class PaymentService:
         # through.
         if result.error_code in self._TRANSIENT_VERIFY_ERROR_CODES:
             logger.warning(
-                "reconcile: transient verify error for transaction %s (%s); "
-                "leaving PENDING",
+                "reconcile: transient verify error for transaction %s (%s); leaving PENDING",
                 transaction.id,
                 result.error_code,
             )
@@ -860,14 +910,11 @@ class PaymentService:
         """
         await self._mark_reconciled_failed(
             transaction,
-            "reconcile: Bale-wallet payment timed out without a successful "
-            "payment; never charged",
+            "reconcile: Bale-wallet payment timed out without a successful payment; never charged",
         )
         return "failed"
 
-    async def _mark_reconciled_failed(
-        self, transaction: Transaction, reason: str
-    ) -> bool:
+    async def _mark_reconciled_failed(self, transaction: Transaction, reason: str) -> bool:
         """Mark a stale transaction FAILED, row-safely and idempotently.
 
         Locks the transaction row and re-checks its status under the lock so a
@@ -895,44 +942,70 @@ class PaymentService:
         locked.error_message = reason
         locked.updated_at = self._clock.now()
         await self._session.commit()
-        logger.info(
-            "reconcile: transaction %s marked FAILED (%s)", transaction.id, reason
-        )
+        logger.info("reconcile: transaction %s marked FAILED (%s)", transaction.id, reason)
         return True
 
+    async def _require_active_or_grace_subscription(self, user_id: str) -> Subscription:
+        subscription = await self._subscription_repo.get_user_subscription(user_id)
+        if subscription is None or not (
+            subscription.is_active() or subscription.is_in_grace_period()
+        ):
+            raise SubscriptionRequiredError("An active or grace subscription is required")
+        return subscription
+
+    async def _pending_or_allowed_plan_purchase(
+        self, user_id: str, plan: Any
+    ) -> Transaction | None:
+        existing = await self._transaction_repo.get_pending_plan_purchase(user_id, plan.id)
+        if existing is not None:
+            return existing
+        subscription = await self._subscription_repo.get_user_subscription(user_id)
+        if subscription and (subscription.is_active() or subscription.is_in_grace_period()):
+            current = await self._plan_repo.get_plan(subscription.plan_id)
+            ranks = {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}
+            if current and ranks[plan.tier] < ranks[current.tier]:
+                raise DowngradeNotAllowedError(current.tier, plan.tier)
+        return None
+
     async def _create_or_update_subscription(
-        self, user_id: str, plan, transaction_id: str
-    ) -> None:
-        """Create or update user's subscription."""
+        self, user_id: str, plan: Any, transaction_id: str
+    ) -> tuple[str, datetime | None]:
         now = self._clock.now()
-
-        # Check for existing subscription
-        existing = await self._subscription_repo.get_user_subscription(user_id)
-
-        if existing and existing.status == SubscriptionStatus.ACTIVE:
-            # Extend existing subscription
-            new_expires_at = existing.expires_at or now
-            if plan.validity_period_days:
-                new_expires_at = max(new_expires_at, now) + timedelta(days=plan.validity_period_days)
-
-            await self._subscription_repo.update_subscription(
-                subscription_id=existing.id,
-                updates={"expires_at": new_expires_at},
+        existing = await self._subscription_repo.get_latest_user_subscription(user_id)
+        validity = timedelta(days=plan.validity_period_days or 0)
+        if existing is None:
+            expires_at = now + validity
+            await self._subscription_repo.create_subscription(
+                Subscription(
+                    id=self._ids.new_id("sub"),
+                    user_id=user_id,
+                    plan_id=plan.id,
+                    status=SubscriptionStatus.ACTIVE,
+                    started_at=now,
+                    expires_at=expires_at,
+                )
             )
+            return "activated", expires_at
+        current = await self._plan_repo.get_plan(existing.plan_id)
+        same_tier = current is not None and current.tier == plan.tier
+        if same_tier and existing.is_active():
+            expires_at = max(existing.expires_at or now, now) + validity
+            action = "renewed"
+        elif (
+            current is not None
+            and {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}[plan.tier]
+            > {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}[current.tier]
+        ):
+            expires_at, action = now + validity, "upgraded"
         else:
-            # Create new subscription
-            subscription_id = self._ids.new_id("sub")
-            expires_at = None
-            if plan.validity_period_days:
-                expires_at = now + timedelta(days=plan.validity_period_days)
-
-            subscription = Subscription(
-                id=subscription_id,
-                user_id=user_id,
-                plan_id=plan.id,
-                status=SubscriptionStatus.ACTIVE,
-                started_at=now,
-                expires_at=expires_at,
-            )
-
-            await self._subscription_repo.create_subscription(subscription)
+            expires_at, action = now + validity, "activated"
+        await self._subscription_repo.update_subscription(
+            existing.id,
+            {
+                "plan_id": plan.id,
+                "status": SubscriptionStatus.ACTIVE,
+                "expires_at": expires_at,
+                "grace_period_until": None,
+            },
+        )
+        return action, expires_at

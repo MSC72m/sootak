@@ -16,6 +16,31 @@ from sootak.modules.billing.domain.enums import (
 from sootak.modules.billing.domain.value_objects import Price
 
 
+class SubscriptionRequiredError(Exception):
+    """Raised when preserved credits are frozen without a usable subscription."""
+
+    error_code = "subscription_required"
+
+    def __init__(self, message: str = "An active or grace subscription is required"):
+        super().__init__(message)
+        self.details = {"required_statuses": ["active", "grace_period"]}
+
+
+class DowngradeNotAllowedError(Exception):
+    """Raised before an active/grace subscriber buys a lower-tier plan."""
+
+    error_code = "downgrade_not_allowed"
+
+    def __init__(self, current_tier: PlanTier, requested_tier: PlanTier):
+        super().__init__(
+            f"Downgrade from {current_tier.value} to {requested_tier.value} is not allowed"
+        )
+        self.details = {
+            "current_tier": current_tier.value,
+            "requested_tier": requested_tier.value,
+        }
+
+
 class InsufficientCreditsError(Exception):
     """Raised when attempting to deduct more credits than available."""
 
@@ -80,8 +105,11 @@ class Subscription:
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def is_active(self) -> bool:
-        """Check if subscription is currently active."""
-        return self.status == SubscriptionStatus.ACTIVE
+        """Check whether an ACTIVE subscription has not passed its expiry."""
+        return (
+            self.status == SubscriptionStatus.ACTIVE
+            and (self.expires_at is None or datetime.now(UTC) < self.expires_at)
+        )
 
     def is_in_grace_period(self) -> bool:
         """Check if subscription is in grace period."""
@@ -146,8 +174,7 @@ class CreditBalance:
         """
         if not self.can_deduct(amount):
             raise InsufficientCreditsError(
-                f"Insufficient credits: available={self.available_credits}, "
-                f"required={amount}",
+                f"Insufficient credits: available={self.available_credits}, required={amount}",
                 details={
                     "available_credits": self.available_credits,
                     "required_credits": amount,

@@ -5,7 +5,10 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.modules.billing.domain.entities import InsufficientCreditsError
+from sootak.modules.billing.domain.entities import (
+    InsufficientCreditsError,
+    SubscriptionRequiredError,
+)
 from sootak.modules.billing.domain.enums import AIFeatureType
 from sootak.modules.billing.domain.ports import (
     ClockPort,
@@ -73,9 +76,7 @@ class EntitlementService:
         rate_limiter: RateLimiterPort | None = None,
     ):
         self._session = session
-        self._billing_repo = BillingRepository(
-            session, clock=clock, id_generator=id_generator
-        )
+        self._billing_repo = BillingRepository(session, clock=clock, id_generator=id_generator)
         self._plan_repo = PlanRepository(session, clock=clock)
         self._subscription_repo = SubscriptionRepository(session, clock=clock)
         self._settings: SettingsPort = config
@@ -97,6 +98,8 @@ class EntitlementService:
         Raises:
             InsufficientCreditsError: If user has insufficient credits
         """
+        # A balance is preserved but frozen unless an active/grace subscription exists.
+        await self._require_active_or_grace_subscription(user_id)
         # Calculate required credits
         cost_per_minute = self._settings.billing_transcription_cost_per_minute
         duration_minutes = estimated_duration_sec / 60.0
@@ -146,6 +149,8 @@ class EntitlementService:
             FeatureNotAvailableError: If feature not available in plan
             InsufficientCreditsError: If user has insufficient credits
         """
+        # A balance is preserved but frozen unless an active/grace subscription exists.
+        await self._require_active_or_grace_subscription(user_id)
         # Get user's plan
         plan = await self._get_user_plan(user_id)
 
@@ -190,9 +195,7 @@ class EntitlementService:
             "plan_tier": plan.tier.value,
         }
 
-    async def check_rate_limits(
-        self, user_id: str, operation: str
-    ) -> dict[str, Any]:
+    async def check_rate_limits(self, user_id: str, operation: str) -> dict[str, Any]:
         """
         Check if user is within rate limits.
 
@@ -240,9 +243,7 @@ class EntitlementService:
                             "limit": requests_per_hour,
                         },
                     )
-                    raise RateLimitExceededError(
-                        limit=requests_per_hour, period="ساعت"
-                    )
+                    raise RateLimitExceededError(limit=requests_per_hour, period="ساعت")
                 remaining = max(0, requests_per_hour - count)
 
         return {
@@ -278,6 +279,13 @@ class EntitlementService:
         if subscription is None:
             return False
         return subscription.is_in_grace_period()
+
+    async def _require_active_or_grace_subscription(self, user_id: str) -> None:
+        subscription = await self._subscription_repo.get_user_subscription(user_id)
+        if subscription is None or not (
+            subscription.is_active() or subscription.is_in_grace_period()
+        ):
+            raise SubscriptionRequiredError("An active or grace subscription is required")
 
     async def _get_user_plan(self, user_id: str):
         """Internal method to get user's plan."""

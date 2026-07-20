@@ -18,12 +18,14 @@ Fixes verified here (audit ``docs/release/readiness-audit-v1.md`` D1/D2):
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 import itertools
 from typing import TYPE_CHECKING, Any
 
 from httpx import ASGITransport, AsyncClient
 import pytest
 import pytest_asyncio
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from sootak.app.api.dependencies import get_current_auth_payload, get_db_session
@@ -33,6 +35,7 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.domain.ports import PaymentInitiationResult
+from sootak.modules.billing.infrastructure.models import SubscriptionModel, TransactionModel
 from sootak.modules.transcription.infrastructure.models import UserModel
 from sootak.platform.container.billing_adapters import (
     build_billing_service,
@@ -204,7 +207,7 @@ async def _deduct(
         )
 
 
-async def _seed_plan(ctx: _Ctx, suffix: str) -> str:
+async def _seed_plan(ctx: _Ctx, suffix: str, *, tier: str = "basic") -> str:
     """Seed an active plan with a schema-valid features dict; return its id.
 
     ``/plans`` maps every active plan's stored features into ``PlanFeatures``, and
@@ -213,6 +216,7 @@ async def _seed_plan(ctx: _Ctx, suffix: str) -> str:
     """
     plan = create_basic_plan()
     plan.id = f"plan_{suffix}_{ctx.bale_uid}"
+    plan.tier = tier
     plan.features = {
         "ai_features_enabled": False,
         "requests_per_hour": 20,
@@ -346,6 +350,94 @@ async def test_zarinpal_initiate_returns_payment_url(ctx: _Ctx) -> None:
     assert body["payment_url"] == "https://pay.example/authority"
     assert body["authority"] == "zarinpal_gw_1"
 
+
+
+async def _transaction_count(ctx: _Ctx) -> int:
+    async with ctx.session_maker() as session:
+        return int(
+            await session.scalar(
+                select(func.count())
+                .select_from(TransactionModel)
+                .where(TransactionModel.user_id == ctx.user_id)
+            )
+            or 0
+        )
+
+
+async def test_active_pro_basic_purchase_returns_structured_downgrade_error(ctx: _Ctx) -> None:
+    basic_plan_id = await _seed_plan(ctx, "downgrade-basic")
+    pro_plan_id = await _seed_plan(ctx, "downgrade-pro", tier="pro")
+    async with ctx.session_maker() as session:
+        session.add(
+            SubscriptionModel(
+                id=f"sub_downgrade_{ctx.bale_uid}",
+                user_id=ctx.user_id,
+                plan_id=pro_plan_id,
+                status="active",
+                started_at=datetime.now(UTC),
+                expires_at=datetime.now(UTC) + timedelta(days=30),
+            )
+        )
+        await session.commit()
+
+    before = await _transaction_count(ctx)
+    response = await ctx.client.post(
+        "/v1/miniapp/purchase/initiate",
+        json={
+            "type": "subscription",
+            "plan_id": basic_plan_id,
+            "payment_method": "zarinpal",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == {
+        "code": "downgrade_not_allowed",
+        "message": "امکان خرید پلن پایین‌تر در زمان اشتراک فعال وجود ندارد.",
+        "details": {"current_tier": "pro", "requested_tier": "basic"},
+    }
+    assert await _transaction_count(ctx) == before
+
+
+async def test_top_up_without_subscription_returns_structured_required_error(ctx: _Ctx) -> None:
+    before = await _transaction_count(ctx)
+    response = await ctx.client.post(
+        "/v1/miniapp/purchase/initiate",
+        json={"type": "top_up", "credits": 100, "payment_method": "zarinpal"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"] == {
+        "code": "subscription_required",
+        "message": "برای خرید اعتبار، ابتدا اشتراک فعال یا در دورهٔ مهلت تهیه کنید.",
+        "details": {"required_statuses": ["active", "grace_period"]},
+    }
+    assert await _transaction_count(ctx) == before
+
+
+async def test_top_up_with_active_subscription_initiates_payment(ctx: _Ctx) -> None:
+    plan_id = await _seed_plan(ctx, "topup-active")
+    async with ctx.session_maker() as session:
+        session.add(
+            SubscriptionModel(
+                id=f"sub_topup_{ctx.bale_uid}",
+                user_id=ctx.user_id,
+                plan_id=plan_id,
+                status="active",
+                started_at=datetime.now(UTC),
+                expires_at=datetime.now(UTC) + timedelta(days=30),
+            )
+        )
+        await session.commit()
+
+    response = await ctx.client.post(
+        "/v1/miniapp/purchase/initiate",
+        json={"type": "top_up", "credits": 100, "payment_method": "zarinpal"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["transaction_id"]
+    assert response.json()["payment_url"] == "https://pay.example/authority"
 
 async def test_initiate_missing_plan_id_is_rejected(ctx: _Ctx) -> None:
     resp = await ctx.client.post(
