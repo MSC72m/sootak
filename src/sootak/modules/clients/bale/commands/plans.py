@@ -7,7 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
-from sootak.platform.container.billing_adapters import build_plan_repository
+from sootak.platform.container.billing_adapters import (
+    build_plan_repository,
+    build_subscription_repository,
+)
 
 
 if TYPE_CHECKING:
@@ -50,6 +53,14 @@ async def handle_plans_command(
     # the Wave 1/2 billing entity redesign (was a CreditAmount value object).
     plans_sorted = sorted(plans, key=lambda p: p.credits)
 
+    subscription = await build_subscription_repository(session).get_user_subscription(user_id)
+    current_plan = (
+        await plan_repo.get_plan(subscription.plan_id)
+        if subscription and _is_current_subscription(subscription)
+        else None
+    )
+    current_tier_rank = _tier_rank(current_plan.tier.value) if current_plan else None
+
     # Build message
     message_parts = ["📦 پلن‌های موجود\n"]
 
@@ -82,6 +93,8 @@ async def handle_plans_command(
             plan_section += "✨ ویژگی‌های هوش مصنوعی: فعال\n"
         else:
             plan_section += "✨ ویژگی‌های هوش مصنوعی: غیرفعال\n"
+        if current_tier_rank is not None and _tier_rank(plan.tier.value) < current_tier_rank:
+            plan_section += "⛔ این پلن پایین‌تر از پلن فعلی شماست و قابل خرید نیست.\n"
 
         message_parts.append(plan_section)
 
@@ -92,15 +105,22 @@ async def handle_plans_command(
 
     message = "".join(message_parts)
 
-    # Create inline buttons for each plan
+    # Only actionable choices receive callbacks; lower tiers are explicitly
+    # shown in the message but cannot start an unsupported downgrade purchase.
     button_rows = []
     for plan in plans_sorted:
         plan_name = _get_plan_name_persian(plan.tier.value)
+        tier_rank = _tier_rank(plan.tier.value)
+        if current_tier_rank is not None and tier_rank < current_tier_rank:
+            continue
+        if current_tier_rank is None:
+            label = f"خرید {plan_name}"
+        elif tier_rank == current_tier_rank:
+            label = f"تمدید {plan_name}"
+        else:
+            label = f"ارتقا به {plan_name}"
         button_rows.append([
-            DeliveryMarkupButton(
-                label=f"خرید {plan_name}",
-                action=f"purchase_plan:{plan.id}",
-            ),
+            DeliveryMarkupButton(label=label, action=f"purchase_plan:{plan.id}"),
         ])
 
     # Add dashboard button
@@ -132,3 +152,12 @@ def _get_plan_name_persian(tier: str) -> str:
         "enterprise": "سازمانی",
     }
     return names.get(tier, tier)
+
+
+def _tier_rank(tier: str) -> int:
+    return {"basic": 0, "pro": 1, "enterprise": 2}.get(tier, -1)
+
+
+def _is_current_subscription(subscription: object) -> bool:
+    """Return whether an active/grace repository candidate remains usable."""
+    return bool(subscription.is_active() or subscription.is_in_grace_period())

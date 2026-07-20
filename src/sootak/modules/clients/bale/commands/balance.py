@@ -47,40 +47,36 @@ async def handle_balance_command(
     subscription = await subscription_repo.get_user_subscription(user_id)
     plan_name = "رایگان"
     expiration_text = ""
+    current_subscription = bool(
+        subscription
+        and (subscription.is_active() or subscription.is_in_grace_period())
+    )
 
-    if subscription:
+    if current_subscription:
         plan = await plan_repo.get_plan(subscription.plan_id)
         if plan:
             plan_name = _get_plan_name_persian(plan.tier.value)
-            if subscription.expires_at:
-                expiration_text = f"\nتاریخ انقضا: {subscription.expires_at.strftime('%Y/%m/%d')}"
+        if subscription.expires_at:
+            expiration_text = f"\nتاریخ انقضا: {subscription.expires_at.strftime('%Y/%m/%d')}"
 
-    # Format message
+    spendability_text = (
+        "✅ اعتبار شما قابل استفاده است. شارژ اعتبار فعلا از داشبورد در دسترس است."
+        if current_subscription
+        else "🔒 اعتبار شما محفوظ است اما تا فعال‌سازی/تمدید پلن قابل استفاده نیست"
+    )
     message = (
         f"💰 موجودی اعتبار شما\n\n"
         f"🪙 اعتبار: {balance_info['available_credits']:,} واحد\n"
         f"⏱ معادل: {balance_info['equivalent_minutes']:.1f} دقیقه\n\n"
         f"📦 پلن فعلی: {plan_name}{expiration_text}\n\n"
-        f"برای شارژ اعتبار یا مشاهده جزئیات بیشتر، از دکمه‌های زیر استفاده کنید."
+        f"{spendability_text}"
     )
 
-    # Create inline buttons. "خرید اعتبار" shows the in-bot plans list (handled
-    # by the ``show_plans`` callback) so the whole purchase flow can complete
-    # inside the chat; "داشبورد" deep-links to the mini app.
+    manage_label = "مدیریت پلن و اعتبار" if current_subscription else "مشاهده پلن‌ها"
     markup = DeliveryMarkup(
         rows=[
-            [
-                DeliveryMarkupButton(
-                    label="🛒 خرید اعتبار",
-                    action="show_plans",
-                ),
-            ],
-            [
-                DeliveryMarkupButton(
-                    label="📊 داشبورد",
-                    action="open_app:balance",
-                ),
-            ],
+            [DeliveryMarkupButton(label=manage_label, action="show_plans")],
+            [DeliveryMarkupButton(label="📊 داشبورد", action="open_app:balance")],
         ]
     )
 
