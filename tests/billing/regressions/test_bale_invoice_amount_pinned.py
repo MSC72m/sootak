@@ -9,7 +9,7 @@ Verified against the REAL Bale payment docs (https://docs.bale.ai/#پرداخت)
 
 Conclusion: Bale expects ``currency="IRR"`` with ``amount`` expressed in **whole
 Rial**. Sootak stores prices in **Toman**, so the adapter converts Toman → Rial
-by ×10 (``TOMAN_TO_RIAL``) at the gateway boundary. That conversion is CORRECT.
+by x10 (``TOMAN_TO_RIAL``) at the gateway boundary. That conversion is CORRECT.
 
 Why this test exists (beyond the existing behavior tests): the integration test
 ``test_invoice_sent_in_rial_matching_declared_currency`` asserts
@@ -39,6 +39,10 @@ from tests.billing.regressions.conftest import seed_user
 from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
+# These are intentionally non-canonical IDs: the harness already seeds the
+# canonical plans, while the exact price fixtures remain pinned below.
+
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,16 +54,16 @@ pytestmark = [pytest.mark.billing, pytest.mark.payment]
 # basic_plan.price_toman == 50_000 Toman  -> 500_000 Rial
 # pro_plan.price_toman   == 200_000 Toman -> 2_000_000 Rial
 _EXPECTED_RIAL_BY_PLAN_ID = {
-    "plan_basic": 500_000,
-    "plan_pro": 2_000_000,
+    "pin_basic": 500_000,
+    "pin_pro": 2_000_000,
 }
 
 
 @pytest.mark.parametrize(
     ("plan_factory", "plan_id", "expected_toman", "expected_rial"),
     [
-        (create_basic_plan, "plan_basic", 50_000, 500_000),
-        (create_pro_plan, "plan_pro", 200_000, 2_000_000),
+        (create_basic_plan, "pin_basic", 50_000, 500_000),
+        (create_pro_plan, "pin_pro", 200_000, 2_000_000),
     ],
 )
 async def test_bale_invoice_amount_pinned_to_documented_rial_unit(
@@ -81,6 +85,7 @@ async def test_bale_invoice_amount_pinned_to_documented_rial_unit(
     await seed_user(session, user_id)
 
     plan = plan_factory()
+    plan.id = plan_id
     session.add(plan)
     await session.flush()
     assert plan.price_toman == expected_toman  # guard the fixture assumption

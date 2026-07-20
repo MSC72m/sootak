@@ -659,13 +659,14 @@ class PaymentService:
 
         Locks the transaction row ``FOR UPDATE`` and re-checks the status under
         the lock; if it is already ``COMPLETED`` this is a duplicate callback and
-        we return ``False`` WITHOUT crediting again. Otherwise credits,
+        returns ``None`` WITHOUT crediting again. Otherwise credits,
         subscription, and the ``COMPLETED`` status flip are applied as a single
-        atomic unit (one commit, lock held throughout) and we return ``True``.
+        atomic unit (one commit, lock held throughout) and returns completion
+        details.
 
         Returns:
-            ``True`` if this call performed the completion; ``False`` if the
-            transaction was already completed by a concurrent/duplicate callback.
+            Completion details if this call performed the completion; ``None`` if
+            the transaction was already completed by a concurrent/duplicate callback.
         """
         # Lock the row and re-check status under the lock (exactly-once gate).
         locked = await self._lock_transaction_row(transaction.id)
@@ -675,7 +676,7 @@ class PaymentService:
             logger.info(
                 f"Transaction already completed (duplicate callback ignored): {transaction.id}"
             )
-            return False
+            return None
 
         try:
             # Credits + subscription + status as one atomic unit. Each reused

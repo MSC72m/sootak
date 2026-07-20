@@ -31,6 +31,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # The ENTIRE dependency on billing is this single public-surface import.
@@ -263,6 +264,27 @@ async def test_payment_topup_credits_once_on_module_schema(reuse_session_maker) 
             id_generator=ids,
             event_publisher=publisher,
         )
+        with pytest.raises(Exception, match="active or grace"):
+            await service.initiate_zarinpal_top_up(user_id=user_id, credits=100)
+
+        plan_id = f"reuse-plan-{uuid.uuid4().hex[:12]}"
+        await session.execute(
+            text(
+                "INSERT INTO plans "
+                "(id, name, name_fa, tier, credits, price_toman, validity_period_days, features) "
+                "VALUES (:id, 'Reuse Plan', 'پلن استفاده مجدد', 'basic', 100, 12000, 30, '{}'::jsonb)"
+            ),
+            {"id": plan_id},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO subscriptions "
+                "(id, user_id, plan_id, status, started_at, expires_at) "
+                "VALUES (:id, :user_id, :plan_id, 'active', now(), now() + interval '30 days')"
+            ),
+            {"id": f"reuse-sub-{uuid.uuid4().hex[:12]}", "user_id": user_id, "plan_id": plan_id},
+        )
+        await session.flush()
         initiated = await service.initiate_zarinpal_top_up(user_id=user_id, credits=100)
     authority = initiated["authority"]
     assert authority

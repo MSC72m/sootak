@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
+from sootak.modules.billing.domain.entities import SubscriptionRequiredError
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.domain.events import CreditAdded, LowBalanceDetected
 from sootak.modules.billing.domain.ports import (
@@ -40,7 +41,10 @@ from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
     CreditLedgerModel,
     CreditReservationModel,
+    PlanModel,
+    SubscriptionModel,
 )
+from tests.factories.billing_factories import create_test_plan, create_test_subscription
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration]
@@ -298,6 +302,13 @@ async def test_payment_topup_pays_and_credits_with_only_injected_fakes(
             id_generator=ids,
             event_publisher=publisher,
         )
+        with pytest.raises(SubscriptionRequiredError):
+            await service.initiate_zarinpal_top_up(user_id=user_id, credits=100)
+
+        plan = create_test_plan(plan_id=f"inject-plan-{uuid4().hex[:12]}")
+        subscription = create_test_subscription(user_id=user_id, plan_id=plan.id)
+        session.add_all([plan, subscription])
+        await session.flush()
         initiated = await service.initiate_zarinpal_top_up(user_id=user_id, credits=100)
 
     authority = initiated["authority"]

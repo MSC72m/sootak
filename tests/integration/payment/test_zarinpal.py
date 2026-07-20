@@ -28,7 +28,6 @@ from sootak.platform.container.billing_adapters import (
     build_payment_service,
     build_transaction_repository,
 )
-from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
 @pytest.fixture
@@ -47,19 +46,17 @@ async def test_user(db_session: AsyncSession) -> UserModel:
 @pytest.fixture
 async def basic_plan(db_session: AsyncSession) -> PlanModel:
     """Create a basic plan."""
-    plan = create_basic_plan()
-    db_session.add(plan)
-    await db_session.flush()
-    return plan
+    return await db_session.scalar(
+        select(PlanModel).where(PlanModel.id == "plan_basic")
+    )
 
 
 @pytest.fixture
 async def pro_plan(db_session: AsyncSession) -> PlanModel:
     """Create a pro plan."""
-    plan = create_pro_plan()
-    db_session.add(plan)
-    await db_session.flush()
-    return plan
+    return await db_session.scalar(
+        select(PlanModel).where(PlanModel.id == "plan_pro")
+    )
 
 
 @pytest.fixture
@@ -393,7 +390,7 @@ class TestZarinpalPaymentIdempotency:
         basic_plan: PlanModel,
         db_session: AsyncSession,
     ) -> None:
-        """Test that multiple payment initiations create separate transactions."""
+        """Test that a pending purchase is reused rather than re-initiated."""
         with patch.object(
             ZarinpalAdapter, "request_payment", new_callable=AsyncMock
         ) as mock_request:
@@ -418,17 +415,19 @@ class TestZarinpalPaymentIdempotency:
                 plan_id=basic_plan.id,
             )
 
-            assert result1["transaction_id"] != result2["transaction_id"]
-            assert result1["authority"] != result2["authority"]
+            assert result1["transaction_id"] == result2["transaction_id"]
+            assert result2["status"] == "reused"
+            assert result2["reused"] is True
+            assert result2["authority"] == result1["authority"]
+            mock_request.assert_awaited_once()
 
-            # Verify both transactions exist
             build_transaction_repository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )
             result = await db_session.execute(stmt)
             transactions = result.scalars().all()
-            assert len(transactions) == 2
+            assert len(transactions) == 1
 
 
 class TestZarinpalPaymentIntegration:

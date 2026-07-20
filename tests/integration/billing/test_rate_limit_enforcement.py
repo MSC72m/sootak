@@ -141,8 +141,9 @@ async def test_limiter_key_carries_real_ttl(redis) -> None:
 
 async def test_limiter_fails_open_when_redis_disabled() -> None:
     """With Redis disabled the limiter returns None so callers can allow traffic."""
-    limiter = RedisRateLimiter(redis_client=RedisClient(), clock=FakeClock())
-    # Default settings keep Redis disabled in tests.
+    client = RedisClient()
+    client._enabled = False  # type: ignore[attr-defined]
+    limiter = RedisRateLimiter(redis_client=client, clock=FakeClock())
     assert await limiter.hit(identity="transcription:anon", window_sec=3600) is None
 
 

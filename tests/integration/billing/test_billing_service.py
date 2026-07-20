@@ -23,9 +23,8 @@ from sootak.platform.container.billing_adapters import (
 )
 from tests.factories.billing_factories import (
     create_active_subscription,
-    create_basic_plan,
     create_completed_transaction,
-    create_pro_plan,
+    create_test_plan,
     create_test_transaction,
 )
 
@@ -284,7 +283,7 @@ class TestTransactionOperations:
         self, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test creating a transaction."""
-        plan = create_basic_plan()
+        plan = create_test_plan(plan_id="billing_service_basic", name="Basic Plan", credits=1000)
         db_session.add(plan)
         await db_session.flush()
 
@@ -308,7 +307,7 @@ class TestTransactionOperations:
         self, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test updating transaction status."""
-        plan = create_basic_plan()
+        plan = create_test_plan(plan_id="billing_service_basic", name="Basic Plan", credits=1000)
         db_session.add(plan)
         await db_session.flush()
 
@@ -368,7 +367,7 @@ class TestPlanAndSubscriptionOperations:
 
     async def test_plan_retrieval(self, db_session: AsyncSession) -> None:
         """Test retrieving a plan."""
-        plan = create_basic_plan()
+        plan = create_test_plan(plan_id="billing_service_basic", name="Basic Plan", credits=1000)
         db_session.add(plan)
         await db_session.flush()
 
@@ -384,8 +383,8 @@ class TestPlanAndSubscriptionOperations:
     async def test_active_plans_retrieval(self, db_session: AsyncSession) -> None:
         """Test retrieving active plans."""
         # Add multiple plans
-        basic = create_basic_plan()
-        pro = create_pro_plan()
+        basic = create_test_plan(plan_id="billing_service_basic", name="Basic Plan", credits=1000)
+        pro = create_test_plan(plan_id="billing_service_pro", name="Pro Plan", tier="pro", credits=5000, price_toman=200000)
         db_session.add(basic)
         db_session.add(pro)
         await db_session.flush()
@@ -403,7 +402,7 @@ class TestPlanAndSubscriptionOperations:
         self, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test creating a subscription."""
-        plan = create_basic_plan()
+        plan = create_test_plan(plan_id="billing_service_basic", name="Basic Plan", credits=1000)
         db_session.add(plan)
         await db_session.flush()
 
@@ -427,7 +426,7 @@ class TestPlanAndSubscriptionOperations:
         self, db_session: AsyncSession, test_user: UserModel
     ) -> None:
         """Test updating subscription status."""
-        plan = create_basic_plan()
+        plan = create_test_plan(plan_id="billing_service_basic", name="Basic Plan", credits=1000)
         db_session.add(plan)
         await db_session.flush()
 

@@ -152,8 +152,11 @@ async def test_concurrent_duplicate_callbacks_complete_once_and_credit_once(
         # row under the FOR UPDATE lock and no-op'd.
         statuses = sorted(r["status"] for r in results)
         assert statuses == ["already_completed", "completed"], statuses
+        completed = next(r for r in results if r["status"] == "completed")
+        duplicate = next(r for r in results if r["status"] == "already_completed")
+        assert isinstance(completed["completion"], dict)
+        assert duplicate["completion"] is None
 
-        # Credited exactly once.
         async with maker() as session:
             balance = await build_billing_service(session).get_credit_balance(user_id)
             assert balance["total_credits"] == 100, balance
