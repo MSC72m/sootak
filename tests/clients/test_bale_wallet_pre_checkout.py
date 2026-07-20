@@ -257,8 +257,28 @@ def _make_service(bot: Bot) -> BaleCommandService:
 
 
 # --------------------------------------------------------------------------- #
-# Pre-checkout: a valid PENDING transaction MUST be approved (ok=True).
+# Pre-checkout: a valid PENDING transaction MUST be answered EXACTLY ONCE with
+# ok=True.
+#
+# P0 regression: the pre-checkout used to be answered TWICE — once by the
+# ``BaleWalletAdapter`` callback (via ``bot.answer_pre_checkout_query`` -> the
+# fake ``answerPreCheckoutQuery`` HTTP endpoint) and once by this worker handler
+# (via ``pre_checkout_query.answer``). Bale rejects the second answer ("query is
+# too old / invalid"), the charge is never captured and the transaction stays
+# PENDING. We therefore count the TOTAL number of answers reaching Bale across
+# BOTH paths and assert it is exactly one.
 # --------------------------------------------------------------------------- #
+def _total_bale_answers(query: _FakePreCheckoutQuery, calls: dict[str, list]) -> int:
+    """Total pre-checkout answers delivered to Bale across both code paths.
+
+    ``query.answers``           -> the worker handler's ``pre_checkout_query.answer``.
+    ``calls["answer_pre_checkout"]`` -> the adapter's ``bot.answer_pre_checkout_query``
+    hitting the fake ``answerPreCheckoutQuery`` HTTP endpoint (the second,
+    duplicate answer that caused the P0 bug).
+    """
+    return len(query.answers) + len(calls["answer_pre_checkout"])
+
+
 async def test_pre_checkout_approves_valid_pending_transaction(
     monkeypatch, session_maker
 ) -> None:
@@ -269,7 +289,7 @@ async def test_pre_checkout_approves_valid_pending_transaction(
     )
     _patch_session(monkeypatch, session_maker)
 
-    async with _fake_bale_runtime() as (bot, _calls):
+    async with _fake_bale_runtime() as (bot, calls):
         service = _make_service(bot)
         # Create a real PENDING bale_wallet transaction via the wired purchase path.
         await service.purchase_plan_bale_wallet(chat_id=chat_id, plan_id=plan_id)
@@ -281,10 +301,45 @@ async def test_pre_checkout_approves_valid_pending_transaction(
         )
         await service.handle_pre_checkout_query(query)
 
-    # Observable outcome: Bale is told to APPROVE the charge.
+        total_answers = _total_bale_answers(query, calls)
+
+    # Observable outcome: Bale is answered EXACTLY ONCE, approving the charge.
+    assert total_answers == 1, (
+        f"pre-checkout must be answered exactly once, got {total_answers} "
+        f"(worker={query.answers}, adapter={calls['answer_pre_checkout']}) — "
+        "the double-answer P0 bug is present"
+    )
     assert query.answers == [{"ok": True, "error_message": None}], (
         "valid PENDING transaction must be approved at pre-checkout"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Pre-checkout: an invalid/unknown transaction MUST be answered EXACTLY ONCE
+# with ok=False so Bale never charges the user for it.
+# --------------------------------------------------------------------------- #
+async def test_pre_checkout_rejects_invalid_transaction_exactly_once(
+    monkeypatch, session_maker
+) -> None:
+    _patch_session(monkeypatch, session_maker)
+
+    async with _fake_bale_runtime() as (bot, calls):
+        service = _make_service(bot)
+
+        query = _FakePreCheckoutQuery(
+            query_id="pcq-invalid", payload="txn_does_not_exist", total_amount=10_000
+        )
+        await service.handle_pre_checkout_query(query)
+
+        total_answers = _total_bale_answers(query, calls)
+
+    # Answered exactly once, rejecting the charge (ok=False).
+    assert total_answers == 1, (
+        f"invalid pre-checkout must be answered exactly once, got {total_answers} "
+        f"(worker={query.answers}, adapter={calls['answer_pre_checkout']})"
+    )
+    assert len(query.answers) == 1
+    assert query.answers[0]["ok"] is False
 
 
 # --------------------------------------------------------------------------- #

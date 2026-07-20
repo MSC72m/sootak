@@ -9,6 +9,8 @@ from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.config import ChunkConfig
+from sootak.modules.audio_chunking.media import NormalizedWav
+from sootak.modules.audio_chunking.speech_gate import SpeechGateDecision, evaluate_speech_gate
 from sootak.modules.transcription.application.contracts import (
     AudioChunkingPort,
     QueuePublisherPort,
@@ -19,6 +21,10 @@ from sootak.modules.transcription.application.contracts import (
 from sootak.modules.transcription.application.errors import (
     RetryableWorkerError,
     TerminalWorkerError,
+)
+from sootak.modules.transcription.application.transcript_text import (
+    is_blank_audio_marker,
+    normalize_transcript,
 )
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.events import TranscriptionEvent
@@ -617,6 +623,18 @@ class TranscribeChunkWorkerService:
         language_hint: str | None,
         chunk_duration_sec: float,
     ) -> str:
+        # RMS speech gate (Mechanism 4): skip silence/insufficient-speech chunks
+        # before spending an ASR call and risking a hallucinated transcript.
+        if self._settings.asr_speech_gate_enabled:
+            decision = await asyncio.to_thread(self._evaluate_speech_gate, file_path)
+            if decision is not None and not decision.should_transcribe:
+                await metrics_store.record(
+                    metric_name="asr_speech_gate_skip",
+                    value=1.0,
+                    tags={"reason": decision.reason},
+                )
+                return ""
+
         attempts = max(1, self._settings.asr_low_text_retry_attempts + 1)
         for attempt in range(1, attempts + 1):
             try:
@@ -641,7 +659,11 @@ class TranscribeChunkWorkerService:
                     cause=FailureCause.ASR_TRANSIENT,
                     detail=str(exc) or "asr transport error",
                 ) from exc
-            normalized = str(transcript_raw).strip()
+            normalized = normalize_transcript(str(transcript_raw))
+            # Blank-audio markers are legitimate "no speech", not a failure:
+            # return empty directly and skip the low-quality retry/fail path.
+            if is_blank_audio_marker(transcript_raw) or is_blank_audio_marker(normalized):
+                return ""
             is_low_quality = (
                 self._settings.asr_low_text_retry_enabled
                 and chunk_duration_sec >= self._settings.asr_low_text_min_chunk_sec
@@ -663,6 +685,24 @@ class TranscribeChunkWorkerService:
             cause=FailureCause.CHUNK_PROCESSING_FAILED,
             detail="failed to produce transcript",
         )
+
+    def _evaluate_speech_gate(self, file_path: str) -> SpeechGateDecision | None:
+        """Run the RMS speech gate on a chunk WAV (sync; called via to_thread)."""
+        try:
+            reader = NormalizedWav(file_path)
+            samples = reader.read_range(start_sec=0.0, end_sec=reader.duration_sec)
+            return evaluate_speech_gate(
+                samples,
+                sample_rate=reader.sample_rate,
+                window_ms=self._settings.asr_speech_gate_window_ms,
+                silence_rms=self._settings.asr_speech_gate_silence_rms,
+                window_rms=self._settings.asr_speech_gate_window_rms,
+                window_peak=self._settings.asr_speech_gate_window_peak,
+                strong_rms=self._settings.asr_speech_gate_strong_rms,
+            )
+        except (OSError, ValueError, EOFError):
+            # A gate failure must never block transcription; fall through to ASR.
+            return None
 
     async def _recover_orphaned_chunks(self, *, transcription_id: str) -> None:
         if not self._settings.worker_chunk_orphan_recovery_enabled:

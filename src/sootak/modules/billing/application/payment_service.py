@@ -477,57 +477,41 @@ class PaymentService:
             raise
 
     async def handle_pre_checkout_query(self, query: dict[str, Any]) -> bool:
-        """
-        Handle Bale pre-checkout query.
+        """Validate a Bale pre-checkout query and RETURN the approve decision.
 
-        Validates the referenced transaction (must exist and be PENDING) and then
-        answers the Bale pre-checkout query approve/reject through the gateway
-        boundary. An invalid/expired/already-processed transaction is REJECTED
-        (Bale is told ok=False) so the user is never charged for it (Req 7.1).
+        SINGLE RESPONSIBILITY (P0 double-answer fix): this method ONLY validates
+        the referenced transaction (it must exist and be PENDING) and returns the
+        approve/reject decision as a bool. It does NOT answer the Bale
+        pre-checkout query — the ingress/worker handler answers it EXACTLY ONCE
+        based on this return value. A Bale pre-checkout can be answered only once
+        within a ~10s window, so validation is a single fast DB lookup with no
+        network call, keeping us well inside that window.
 
         Args:
-            query: Pre-checkout query data (``id``, ``invoice_payload``)
+            query: Pre-checkout query data (``id``, ``invoice_payload``).
 
         Returns:
-            True if approved, False if rejected.
+            ``True`` to approve the charge, ``False`` to reject it (unknown,
+            expired, or already-processed transaction — the user is never charged
+            for a rejected query, Req 7.1).
         """
-        # Check if Bale Wallet gateway is available
+        # The Bale-wallet gateway must be wired (a live bot transport). Without
+        # it we cannot honor the payment, so fail closed (reject).
         try:
-            gateway = self._get_gateway("bale_wallet")
+            self._get_gateway("bale_wallet")
         except ValueError:
             return False
 
-        query_id = query.get("id")
         payload = query.get("invoice_payload")
 
         # Validate the transaction: it must exist and be awaiting payment.
         transaction = (
             await self._transaction_repo.get_transaction(payload) if payload else None
         )
-        approve = (
+        return (
             transaction is not None
             and transaction.status == TransactionStatus.PENDING
         )
-        reject_reason = None
-        if not approve:
-            reject_reason = (
-                "Transaction not found"
-                if transaction is None
-                else f"Transaction not payable (status={transaction.status.value})"
-            )
-
-        callback_request = PaymentCallbackRequest(
-            callback_data={
-                "type": "pre_checkout_query",
-                "id": query_id,
-                "invoice_payload": payload,
-                "approve": approve,
-                "error_message": reject_reason,
-            },
-            transaction_id=transaction.id if transaction is not None else (payload or ""),
-        )
-        result = await gateway.handle_callback(callback_request)
-        return bool(result.success) and approve
 
     async def handle_successful_payment(self, payment: dict[str, Any]) -> dict[str, Any]:
         """

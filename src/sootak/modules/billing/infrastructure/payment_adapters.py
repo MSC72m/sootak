@@ -491,33 +491,21 @@ class BaleWalletAdapter:
         callback_type = request.callback_data.get("type")
 
         if callback_type == "pre_checkout_query":
-            # The service owns transaction validation (DB access); the adapter is
-            # a thin wrapper over the un-owned Bale bot API. The service passes an
-            # explicit ``approve`` decision and we answer the pre-checkout query
-            # accordingly: ok=True to let the charge proceed, ok=False (with a
-            # reason) to reject it. Answering ok=False is REQUIRED so Bale does not
-            # charge the user for an invalid/expired/duplicate transaction
-            # (Req 7.1).
-            query_id = request.callback_data.get("id")
+            # SINGLE RESPONSIBILITY (P0 double-answer fix): the adapter/service
+            # ONLY relays the validation decision; it MUST NOT answer the
+            # pre-checkout query here. A Bale pre-checkout can be answered exactly
+            # ONCE, within a ~10s window — answering both here and in the ingress
+            # handler made the second answer fail ("query is too old / invalid"),
+            # so the charge was never captured and the transaction stayed PENDING.
+            # The ingress/worker handler answers the query EXACTLY ONCE based on
+            # the ``approve`` decision surfaced through ``success`` below.
+            # Completion still happens later on ``successful_payment``.
             approve = bool(request.callback_data.get("approve"))
             reject_reason = request.callback_data.get("error_message")
 
-            try:
-                await self.answer_pre_checkout_query(
-                    query_id=query_id,
-                    ok=approve,
-                    error_message=None if approve else (reject_reason or "تراکنش نامعتبر است"),
-                )
-            except Exception as exc:
-                return PaymentCallbackResult(
-                    success=False,
-                    should_complete_transaction=False,
-                    error_message=str(exc),
-                )
-
             return PaymentCallbackResult(
                 success=approve,
-                should_complete_transaction=False,  # Completion happens on successful_payment
+                should_complete_transaction=False,
                 error_message=None if approve else (reject_reason or "Transaction rejected"),
             )
 

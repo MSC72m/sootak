@@ -508,14 +508,20 @@ class TestBaleWalletObservableOutcomes:
         assert kwargs["currency"] == BALE_INVOICE_CURRENCY == "IRR"
         assert kwargs["prices"][0].amount == basic_plan.price_toman * TOMAN_TO_RIAL
 
-    async def test_pre_checkout_approved_answers_ok_true(
+    async def test_pre_checkout_approved_returns_true_without_answering(
         self,
         payment_service: PaymentService,
         test_user: UserModel,
         basic_plan: PlanModel,
         mock_bot: MagicMock,
     ) -> None:
-        """Req 7.1: a valid, pending transaction is approved with ok=True."""
+        """Req 7.1 + P0 fix: a valid, pending transaction returns approve=True.
+
+        Single responsibility: the SERVICE only validates and returns the
+        decision — it must NOT answer the pre-checkout query (the ingress/worker
+        handler answers exactly once). Answering here too caused the P0
+        double-answer that left the charge uncaptured.
+        """
         init = await payment_service.initiate_bale_wallet_payment(
             user_id=test_user.id,
             chat_id=123456789,
@@ -527,26 +533,27 @@ class TestBaleWalletObservableOutcomes:
         )
 
         assert approved is True
-        mock_bot.answer_pre_checkout_query.assert_awaited_once()
-        assert mock_bot.answer_pre_checkout_query.await_args.kwargs["ok"] is True
+        # The service NEVER answers the query itself.
+        mock_bot.answer_pre_checkout_query.assert_not_awaited()
 
-    async def test_pre_checkout_rejected_answers_ok_false(
+    async def test_pre_checkout_rejected_returns_false_without_answering(
         self,
         payment_service: PaymentService,
         mock_bot: MagicMock,
     ) -> None:
-        """Req 7.1: an unknown/invalid transaction is REJECTED with ok=False.
+        """Req 7.1 + P0 fix: an unknown/invalid transaction returns approve=False.
 
-        Answering ok=False is required so Bale does not charge the user for a
-        transaction we cannot honor.
+        The service only signals rejection via the return value; it must NOT
+        answer the pre-checkout query (the worker answers ok=False exactly once
+        so Bale does not charge the user).
         """
         approved = await payment_service.handle_pre_checkout_query(
             {"id": "pcq_2", "invoice_payload": "txn_does_not_exist"}
         )
 
         assert approved is False
-        mock_bot.answer_pre_checkout_query.assert_awaited_once()
-        assert mock_bot.answer_pre_checkout_query.await_args.kwargs["ok"] is False
+        # The service NEVER answers the query itself.
+        mock_bot.answer_pre_checkout_query.assert_not_awaited()
 
     async def test_successful_payment_credits_user_exactly_once(
         self,

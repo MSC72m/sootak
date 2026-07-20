@@ -27,6 +27,7 @@ dependencies = [
     "tiktoken>=0.8.0",
     "uvicorn>=0.43.0",
     "webrtcvad>=2.0.10",
+    "setuptools>=70.0.0,<81",
     "aiopathlib>=0.7.0",
     "redis>=6.4.0",
     "pyjwt>=2.12.1",

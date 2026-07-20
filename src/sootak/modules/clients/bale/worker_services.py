@@ -2232,7 +2232,16 @@ class BaleCommandService:
         return min(600.0, max(baseline, adaptive))
 
     async def handle_pre_checkout_query(self, pre_checkout_query) -> None:
-        """Handle pre-checkout query for Bale Wallet payments."""
+        """Handle a Bale pre-checkout query, answering it EXACTLY ONCE.
+
+        Single responsibility (P0 double-answer fix): ``PaymentService`` only
+        VALIDATES the transaction and returns an approve/reject bool; this
+        handler is the SOLE place that answers the pre-checkout query. A Bale
+        pre-checkout may be answered only once within a ~10s window, so we keep
+        validation to a single fast DB lookup and issue exactly one
+        ``answer(...)`` call — never two. Completion/crediting happens later on
+        the ``successful_payment`` callback.
+        """
         from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
 
         query_data = {
@@ -2249,26 +2258,31 @@ class BaleCommandService:
         bot = getattr(self._adapter.delivery, "bot", None)
         bale_wallet_adapter = BaleWalletAdapter(bot=bot) if bot is not None else None
 
+        # Step 1: validate quickly (fast DB lookup only, no network call) and
+        # decide approve/reject. Any validation error fails closed (reject).
+        approved = False
+        error_message = "پرداخت تأیید نشد. لطفاً دوباره تلاش کنید."
         async for session in get_async_session():
             payment_service = build_payment_service(
                 session, bale_wallet_adapter=bale_wallet_adapter
             )
             try:
                 approved = await payment_service.handle_pre_checkout_query(query_data)
-                if not approved:
-                    await pre_checkout_query.answer(
-                        ok=False,
-                        error_message="پرداخت تأیید نشد. لطفاً دوباره تلاش کنید.",
-                    )
-                else:
-                    await pre_checkout_query.answer(ok=True)
-                logger.info(f"Pre-checkout query handled: approved={approved}")
             except Exception as exc:
-                logger.error(f"Error in pre-checkout handler: {exc}")
-                await pre_checkout_query.answer(
-                    ok=False,
-                    error_message="خطا در پردازش پرداخت",
-                )
+                logger.error(f"Error validating pre-checkout query: {exc}")
+                approved = False
+                error_message = "خطا در پردازش پرداخت"
+
+        # Step 2: answer the pre-checkout query EXACTLY ONCE, based on the
+        # decision. This is the only answer sent to Bale for this query.
+        try:
+            if approved:
+                await pre_checkout_query.answer(ok=True)
+            else:
+                await pre_checkout_query.answer(ok=False, error_message=error_message)
+            logger.info(f"Pre-checkout query answered exactly once: approved={approved}")
+        except Exception as exc:
+            logger.error(f"Failed to answer pre-checkout query: {exc}")
 
     async def handle_successful_payment(self, chat_id: str, payment) -> None:
         """Handle successful payment from Bale Wallet."""
