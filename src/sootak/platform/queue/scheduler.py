@@ -16,6 +16,12 @@ completes the wiring for the remaining scheduled jobs — subscription expiry
 (``billing.expire_subscriptions``), expiration warnings
 (``billing.expiration_warnings``), and auth-token cleanup
 (``auth.cleanup_expired_tokens``) — plus the docker-compose scheduler service.
+
+The hanging-payment reconciliation job (``billing.reconcile_pending_payments``)
+is likewise registered on the shared broker (see ``sootak.platform.queue.worker``)
+and is therefore discovered here by :class:`LabelScheduleSource` and fired on its
+``billing_reconcile_pending_cron`` schedule (every ~5 min) so no payment is ever
+left stranded in INITIATED/PENDING.
 """
 
 from taskiq import TaskiqScheduler

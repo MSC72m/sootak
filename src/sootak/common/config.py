@@ -89,6 +89,71 @@ class Settings(BaseSettings):
     asr_low_text_min_chunk_sec: float = 8.0
     asr_low_text_min_chars: int = 1
 
+    # --- ASR quality pipeline: media normalization (Mechanism 3) ---------- #
+    # Normalize arbitrary input into a deterministic 16 kHz / mono / pcm_s16le
+    # WAV on disk before analysis, gating, chunking and ASR. Bounded-memory,
+    # seekable output is what makes 12-18h audio safe (root-cause OOM fix).
+    asr_normalize_enabled: bool = True
+    asr_ffmpeg_binary: str = "ffmpeg"
+    asr_normalize_sample_rate: int = 16000
+    asr_normalize_channels: int = 1
+    asr_ffmpeg_timeout_sec: float = 3600.0
+    # Bounded window size (bytes of PCM) used when streaming a normalized WAV
+    # for duration/RMS analysis so a multi-hour file never loads whole.
+    asr_wav_scan_window_bytes: int = 4 * 1024 * 1024
+
+    # --- ASR quality pipeline: RMS speech gate (Mechanism 4) -------------- #
+    # Skip silence/insufficient-speech chunks before hitting the ASR provider
+    # to prevent hallucinations and save cost. Thresholds are on float32
+    # amplitude normalized to [-1, 1] and mirror the OpenWhispr defaults.
+    asr_speech_gate_enabled: bool = True
+    asr_speech_gate_window_ms: int = 100
+    asr_speech_gate_silence_rms: float = 0.002
+    asr_speech_gate_window_rms: float = 0.003
+    asr_speech_gate_window_peak: float = 0.02
+    asr_speech_gate_strong_rms: float = 0.006
+
+    # --- ASR quality pipeline: VAD backend (Mechanism 5) ------------------ #
+    # Boundary/segment detection backend. "energy" is the dependency-free
+    # default; "webrtc" uses the already-vendored webrtcvad. Silero (torch) is
+    # intentionally left as a future seam to avoid a heavy dependency.
+    asr_vad_backend: Literal["energy", "webrtc"] = "energy"
+    asr_vad_webrtc_mode: int = 2
+
+    # --- ASR quality pipeline: provider fallback (Mechanisms 17-19) ------- #
+    # Primary is ``asr_provider`` (above). When fallback is enabled the chain is
+    # [primary, secondary]; "none" disables the secondary leg.
+    asr_secondary_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp", "none"] = (
+        "openai_whisper"
+    )
+    # Model used by the secondary OpenAI-compatible leg (differs from primary
+    # so a model regression on one does not take the whole service down).
+    asr_secondary_model: str = "whisper-1"
+    # Self-hosted whisper.cpp HTTP server (Mechanism 18). Disabled by default.
+    asr_whisper_cpp_enabled: bool = False
+    asr_whisper_cpp_url: str = "http://127.0.0.1:8178"
+    asr_whisper_cpp_timeout_sec: float = 300.0
+
+    # --- ASR quality pipeline: LLM cleanup (Mechanisms 10-12) ------------- #
+    asr_cleanup_enabled: bool = True
+    # Empty => reuse the shared ``ai_model`` chat model.
+    asr_cleanup_model: str = ""
+    asr_cleanup_temperature: float = 0.2
+    # Language policy for cleanup instructions: "auto" derives from the job's
+    # language hint; "fa"/"en" force a specific instruction set.
+    asr_cleanup_language_policy: Literal["auto", "fa", "en"] = "auto"
+
+    # --- Shared token-aware transcript sectioning (platform/text) --------- #
+    # Used by cleanup AND the intelligence features so a 15s clip and an 18h
+    # recording travel the exact same path. Effective context is deliberately
+    # far below the model's nominal max because output quality degrades well
+    # before the hard token limit; tune ``text_section_max_tokens`` for quality.
+    text_token_counter: Literal["tiktoken", "heuristic"] = "tiktoken"
+    text_tiktoken_encoding: str = "cl100k_base"
+    text_section_max_tokens: int = 12000
+    text_section_overlap_tokens: int = 200
+    text_heuristic_chars_per_token: float = 4.0
+
     redis_enabled: bool = False
     redis_host: str = "localhost"
     redis_port: int = 6379
@@ -161,6 +226,11 @@ class Settings(BaseSettings):
     billing_expire_subscriptions_cron: str = "*/30 * * * *"
     billing_expiration_warnings_cron: str = "0 9 * * *"
     auth_token_cleanup_cron: str = "0 3 * * *"
+    # Cron for the hanging-payment reconciliation job. Runs every ~5 minutes so a
+    # transaction abandoned by the user or left PENDING by a missed callback is
+    # resolved promptly (paid -> completed+credited once; unpaid -> failed) and
+    # money is never left in limbo.
+    billing_reconcile_pending_cron: str = "*/5 * * * *"
 
     # Payment gateway configuration
     zarinpal_merchant_id: str = ""
@@ -169,6 +239,14 @@ class Settings(BaseSettings):
     payment_timeout_sec: int = 900
     payment_circuit_breaker_threshold: int = 5
     payment_circuit_breaker_timeout_sec: int = 60
+    # A transaction still in INITIATED/PENDING beyond this many minutes is
+    # considered stale (user abandoned the checkout or a callback was missed) and
+    # is resolved by the reconciliation job: Zarinpal authorities are re-verified
+    # (paid -> completed+credited exactly once; unpaid -> failed, and Zarinpal
+    # auto-refunds the unverified authority within its window), and Bale-wallet
+    # transactions left pending without a successful payment are marked failed
+    # (they were never charged).
+    payment_pending_timeout_min: int = 30
 
     # Auth configuration
     jwt_secret: str = "change-me-in-production"

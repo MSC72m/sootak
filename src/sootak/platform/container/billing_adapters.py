@@ -74,6 +74,7 @@ def build_billing_config(settings: Any) -> BillingConfig:
         zarinpal_sandbox=settings.zarinpal_sandbox,
         zarinpal_callback_url=settings.zarinpal_callback_url,
         bale_payment_provider_token=settings.bale_payment_provider_token,
+        payment_pending_timeout_min=settings.payment_pending_timeout_min,
     )
 
 

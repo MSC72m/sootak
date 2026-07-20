@@ -716,6 +716,206 @@ class PaymentService:
         )
         return True
 
+    # ------------------------------------------------------------------ #
+    # Hanging-payment reconciliation.
+    #
+    # A payment can be stranded in INITIATED/PENDING when the user abandons the
+    # checkout or the gateway callback that would have completed/failed it is
+    # missed. Left alone, that is money in limbo. This periodic sweep resolves
+    # every stale transaction so nothing hangs: a genuinely-paid Zarinpal
+    # authority is completed and credited *exactly once* (via the row-locked,
+    # idempotent completion path); anything else is marked FAILED — which is
+    # effectively a cancel/refund because Zarinpal auto-refunds an unverified
+    # authority within its window, and a Bale-wallet transaction left pending
+    # without a successful-payment callback was never charged.
+    # ------------------------------------------------------------------ #
+
+    # Verify error codes that are transient (network/gateway hiccup) rather than a
+    # definitive "not paid" answer. On these we leave the transaction PENDING so a
+    # later run can retry, instead of wrongly failing a possibly-paid payment.
+    _TRANSIENT_VERIFY_ERROR_CODES = frozenset(
+        {"timeout", "http_error", "gateway_error", "exception"}
+    )
+
+    async def reconcile_pending_payments(self) -> dict[str, Any]:
+        """Resolve every stale INITIATED/PENDING transaction.
+
+        Idempotent and row-safe: it reuses the exactly-once
+        :meth:`_complete_transaction` locking path so a payment is never
+        double-credited, and re-running the sweep is a no-op once each stale
+        transaction has been driven to COMPLETED or FAILED.
+
+        Returns a summary dict with counts per outcome.
+        """
+        now = self._clock.now()
+        cutoff = now - timedelta(minutes=self._settings.payment_pending_timeout_min)
+        stale = await self._transaction_repo.get_stale_pending_transactions(cutoff)
+
+        summary = {
+            "examined": len(stale),
+            "completed": 0,
+            "failed": 0,
+            "skipped": 0,
+        }
+
+        for transaction in stale:
+            try:
+                if transaction.payment_method == PaymentMethod.ZARINPAL:
+                    outcome = await self._reconcile_zarinpal_transaction(transaction)
+                elif transaction.payment_method == PaymentMethod.BALE_WALLET:
+                    outcome = await self._reconcile_bale_wallet_transaction(transaction)
+                else:  # pragma: no cover - defensive; only two methods exist
+                    outcome = "skipped"
+            except Exception:
+                # Never let one problematic transaction abort the whole sweep;
+                # roll back its partial work and move on (it stays PENDING and is
+                # retried next run).
+                logger.exception(
+                    "reconcile_pending_payments: error resolving transaction %s",
+                    transaction.id,
+                )
+                await self._session.rollback()
+                outcome = "skipped"
+
+            if outcome in ("completed", "already_completed"):
+                summary["completed"] += 1
+            elif outcome == "failed":
+                summary["failed"] += 1
+            else:
+                summary["skipped"] += 1
+
+        logger.info(
+            "reconcile_pending_payments completed: examined=%s completed=%s "
+            "failed=%s skipped=%s",
+            summary["examined"],
+            summary["completed"],
+            summary["failed"],
+            summary["skipped"],
+        )
+        return summary
+
+    async def _reconcile_zarinpal_transaction(self, transaction: Transaction) -> str:
+        """Reconcile a single stale Zarinpal transaction against the gateway."""
+        authority = transaction.payment_gateway_id
+        if not authority:
+            # Abandoned before an authority was ever issued: it can never be paid,
+            # so fail it (nothing was charged).
+            await self._mark_reconciled_failed(
+                transaction,
+                "reconcile: abandoned before a Zarinpal authority was issued",
+            )
+            return "failed"
+
+        gateway = self._get_gateway("zarinpal")
+        result = await gateway.verify_payment(
+            PaymentVerificationRequest(
+                gateway_payment_id=authority,
+                amount=transaction.amount_toman,
+                transaction_id=transaction.id,
+            )
+        )
+
+        if result.verified:
+            # BUG-13 parity: never credit if the gateway-reported paid amount does
+            # not match what we expect. Fail closed on mismatch.
+            from sootak.modules.billing.infrastructure.payment_adapters import (
+                TOMAN_TO_RIAL,
+            )
+
+            expected_rial = transaction.amount_toman * TOMAN_TO_RIAL
+            reported_amount = (result.gateway_response or {}).get("amount")
+            if reported_amount is not None and int(reported_amount) != expected_rial:
+                logger.error(
+                    "reconcile amount_mismatch: transaction=%s reported=%s Rial "
+                    "expected=%s Rial",
+                    transaction.id,
+                    reported_amount,
+                    expected_rial,
+                )
+                await self._mark_reconciled_failed(
+                    transaction,
+                    (
+                        f"reconcile amount_mismatch: gateway reported "
+                        f"{reported_amount} Rial, expected {expected_rial} Rial"
+                    ),
+                )
+                return "failed"
+
+            completed_now = await self._complete_transaction(
+                transaction, result.gateway_response or {}
+            )
+            return "completed" if completed_now else "already_completed"
+
+        # A transient verify failure is inconclusive — leave it PENDING for a
+        # later run rather than failing a payment that may actually have gone
+        # through.
+        if result.error_code in self._TRANSIENT_VERIFY_ERROR_CODES:
+            logger.warning(
+                "reconcile: transient verify error for transaction %s (%s); "
+                "leaving PENDING",
+                transaction.id,
+                result.error_code,
+            )
+            return "skipped"
+
+        # Definitive "not paid": fail it. Zarinpal auto-refunds the unverified
+        # authority within its window, so the user is made whole.
+        await self._mark_reconciled_failed(
+            transaction,
+            f"reconcile: Zarinpal reports not paid ({result.error_code})",
+        )
+        return "failed"
+
+    async def _reconcile_bale_wallet_transaction(self, transaction: Transaction) -> str:
+        """Reconcile a stale Bale-wallet transaction.
+
+        Bale-wallet completion is driven exclusively by a ``successful_payment``
+        callback that runs the idempotent completion path; a stale PENDING/INITIATED
+        Bale transaction therefore never received one and was never charged, so it
+        is safe (and correct) to mark it FAILED.
+        """
+        await self._mark_reconciled_failed(
+            transaction,
+            "reconcile: Bale-wallet payment timed out without a successful "
+            "payment; never charged",
+        )
+        return "failed"
+
+    async def _mark_reconciled_failed(
+        self, transaction: Transaction, reason: str
+    ) -> bool:
+        """Mark a stale transaction FAILED, row-safely and idempotently.
+
+        Locks the transaction row and re-checks its status under the lock so a
+        concurrent completion (a late but genuine callback) always wins: if the
+        row is already COMPLETED/FAILED/REFUNDED we leave it untouched and never
+        credit or overwrite a settled outcome.
+
+        Returns ``True`` if this call flipped the row to FAILED.
+        """
+        locked = await self._lock_transaction_row(transaction.id)
+        if locked is None:  # pragma: no cover - row existed when listed
+            return False
+
+        terminal = {
+            TransactionStatus.COMPLETED.value,
+            TransactionStatus.FAILED.value,
+            TransactionStatus.REFUNDED.value,
+        }
+        if locked.status in terminal:
+            # Release the lock without changing anything.
+            await self._session.commit()
+            return False
+
+        locked.status = TransactionStatus.FAILED.value
+        locked.error_message = reason
+        locked.updated_at = self._clock.now()
+        await self._session.commit()
+        logger.info(
+            "reconcile: transaction %s marked FAILED (%s)", transaction.id, reason
+        )
+        return True
+
     async def _create_or_update_subscription(
         self, user_id: str, plan, transaction_id: str
     ) -> None:

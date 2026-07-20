@@ -334,6 +334,49 @@ async def cleanup_expired_tokens_job(session: AsyncSession) -> dict[str, Any]:
         raise
 
 
+async def reconcile_pending_payments_job(
+    session: AsyncSession, *, settings: Any = None
+) -> dict[str, Any]:
+    """Resolve payments left hanging in INITIATED/PENDING (Req: no money in limbo).
+
+    Delegates to :meth:`PaymentService.reconcile_pending_payments`, which
+    re-verifies stale Zarinpal authorities (paid -> completed+credited exactly
+    once; unpaid -> failed) and fails stale Bale-wallet transactions that were
+    never charged. Gated by ``billing_enabled`` like the other maintenance jobs.
+
+    Args:
+        session: Active DB session (the reconciliation path owns its own commits).
+        settings: Optional settings override (tests inject a fake); defaults to
+            the app-wide settings singleton.
+
+    Returns:
+        dict with the reconciliation summary (examined/completed/failed/skipped).
+    """
+    settings = settings if settings is not None else get_settings()
+
+    if not settings.billing_enabled:
+        logger.info("Billing disabled, skipping pending-payment reconciliation job")
+        return {"status": "skipped", "reason": "billing_disabled"}
+
+    logger.info("Starting pending-payment reconciliation job")
+
+    try:
+        # Built at the composition root so the job runs against the real,
+        # fully-wired Zarinpal gateway in production.
+        from sootak.platform.container.billing_adapters import build_payment_service
+
+        payment_service = build_payment_service(session, settings=settings)
+        summary = await payment_service.reconcile_pending_payments()
+
+        logger.info("Pending-payment reconciliation job completed: %s", summary)
+        return {"status": "success", **summary}
+
+    except Exception:
+        logger.exception("Error in pending-payment reconciliation job")
+        await session.rollback()
+        raise
+
+
 # Job entry points for Taskiq scheduler
 
 async def run_expire_credits_job(clock: ClockPort) -> dict[str, Any]:
@@ -361,5 +404,12 @@ async def run_cleanup_expired_tokens_job() -> dict[str, Any]:
     """Entry point for token cleanup job."""
     async for session in get_async_session():
         return await cleanup_expired_tokens_job(session)
+    return None
+
+
+async def run_reconcile_pending_payments_job() -> dict[str, Any]:
+    """Entry point for the hanging-payment reconciliation job."""
+    async for session in get_async_session():
+        return await reconcile_pending_payments_job(session)
     return None
 

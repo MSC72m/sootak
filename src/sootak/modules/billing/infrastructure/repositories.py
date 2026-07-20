@@ -799,8 +799,38 @@ class TransactionRepository:
         rows = result.scalars().all()
         return [_transaction_to_entity(row) for row in rows]
 
+    async def get_stale_pending_transactions(
+        self,
+        older_than: datetime,
+        *,
+        limit: int = 500,
+    ) -> list[Transaction]:
+        """Return transactions stuck in INITIATED/PENDING since before ``older_than``.
 
-# Entity conversion functions
+        These are payments left in limbo: the user abandoned the checkout, or the
+        gateway callback that would have completed/failed the transaction was
+        missed. The reconciliation job (see
+        :meth:`PaymentService.reconcile_pending_payments`) resolves each one so
+        money is never left hanging. Ordered oldest-first and bounded by ``limit``
+        so a single run makes steady progress without unbounded work.
+        """
+        stmt = (
+            select(TransactionModel)
+            .where(
+                TransactionModel.status.in_(
+                    (
+                        TransactionStatus.INITIATED.value,
+                        TransactionStatus.PENDING.value,
+                    )
+                ),
+                TransactionModel.created_at < older_than,
+            )
+            .order_by(TransactionModel.created_at.asc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        rows = result.scalars().all()
+        return [_transaction_to_entity(row) for row in rows]
 
 
 def _credit_balance_to_entity(row: CreditBalanceModel) -> CreditBalance:

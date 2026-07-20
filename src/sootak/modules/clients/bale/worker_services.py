@@ -219,7 +219,8 @@ class BaleDeliveryWorkerService:
                 return cast("str", existing or "")
             await asyncio.sleep(max(0.05, self._settings.bale_delivery_flush_interval_sec))
             latest = await self._adapter.backend_api.get_transcription_status(
-                transcription_id=transcription_id
+                transcription_id=transcription_id,
+                chat_id=chat_id,
             )
             stage = latest.stage
             progress_percentage = latest.progress_percentage
@@ -318,6 +319,7 @@ class BaleDeliveryWorkerService:
         revision, _assembled_until_chunk, delta_text, full_text = await self._adapter.backend_api.get_transcription_partial_delta(
             transcription_id=transcription_id,
             since_revision=since_revision,
+            chat_id=chat_id,
         )
         if delta_text is None:
             if stage == RequestStage.UPLOADING:
@@ -857,7 +859,8 @@ class BaleCommandService:
                 continue
             try:
                 view = await self._adapter.backend_api.get_transcription_status(
-                    transcription_id=transcription_id
+                    transcription_id=transcription_id,
+                    chat_id=chat_id,
                 )
             except Exception:
                 continue
@@ -1245,7 +1248,8 @@ class BaleCommandService:
             )
             return
         text = await self._adapter.backend_api.get_transcription_result_text(
-            transcription_id=transcription_id
+            transcription_id=transcription_id,
+            chat_id=chat_id,
         )
         if not text:
             await self._adapter.delivery.send_message(
@@ -1849,7 +1853,10 @@ class BaleCommandService:
             )
             await self._adapter.state_store.clear_active_transcription_id(platform="bale", chat_id=chat_id)
             return
-        await self._adapter.backend_api.cancel_transcription(transcription_id=transcription_id)
+        await self._adapter.backend_api.cancel_transcription(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+        )
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
             text="درخواست لغو شد، در حال اعمال...",
@@ -2038,11 +2045,16 @@ class BaleCommandService:
             chat_id=chat_id,
         )
 
-        transcription_id = await self._ingest_service.create_transcription_from_audio_bytes(
-            chat_id=chat_id,
-            filename=filename,
-            audio_bytes=audio_bytes,
-        )
+        # The upload chain runs through the shared BaseAdapterIngestService,
+        # which issues the initiate/sign/progress/complete/create calls without
+        # an explicit chat_id. Bind the Bale identity for the whole flow so each
+        # of those Task-24-protected endpoints receives the owner's JWT.
+        with self._adapter.backend_api.auth_scope(chat_id):
+            transcription_id = await self._ingest_service.create_transcription_from_audio_bytes(
+                chat_id=chat_id,
+                filename=filename,
+                audio_bytes=audio_bytes,
+            )
         assert transcription_id is not None
 
         if _is_pending_transcription_id(pending_id):
@@ -2142,7 +2154,10 @@ class BaleCommandService:
         transcription_id: str,
         force: bool,
     ) -> None:
-        view = await self._adapter.backend_api.get_transcription_status(transcription_id=transcription_id)
+        view = await self._adapter.backend_api.get_transcription_status(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+        )
         await self._adapter.upsert_status_card(chat_id=chat_id, view=view, force=force)
 
     async def _download_file_bytes(

@@ -1,4 +1,7 @@
 import asyncio
+from collections.abc import Iterator
+import contextlib
+import contextvars
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import logging
@@ -20,6 +23,18 @@ from sootak.platform.metrics.store import get_metrics_store
 
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
+
+
+# Per-flow Bale user/chat identity used to authenticate backend calls that do
+# not receive an explicit ``chat_id`` (e.g. the upload chain driven by the
+# shared ``BaseAdapterIngestService``, which we do not own). It is set by the
+# adapter worker around a bot-origin flow via :meth:`BaleBackendApiClient.auth_scope`
+# and read as an auth fallback. A ``ContextVar`` isolates concurrent flows that
+# share the single (injected) HTTP client / API client instance.
+_current_bale_user_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "bale_backend_current_user_id",
+    default=None,
+)
 
 
 @dataclass(slots=True, frozen=True)
@@ -177,7 +192,59 @@ class BaleBackendApiClient:
         # Shared lifecycle container owns the injected HTTP client.
         return
 
-    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadResponse:
+    @contextlib.contextmanager
+    def auth_scope(self, chat_id: str) -> Iterator[None]:
+        """Bind ``chat_id`` as the current identity for the enclosed flow.
+
+        Backend calls made inside this scope that do not receive an explicit
+        ``chat_id`` (notably the upload chain driven by the shared, un-owned
+        ``BaseAdapterIngestService``) authenticate as ``bale:{chat_id}``. The
+        binding is stored in a ``ContextVar`` so it propagates across ``await``
+        within the same task while isolating concurrent flows.
+        """
+        token = _current_bale_user_id.set(chat_id)
+        try:
+            yield
+        finally:
+            _current_bale_user_id.reset(token)
+
+    @staticmethod
+    def _chat_id_from_user_id(user_id: str | None) -> str | None:
+        """Extract the raw Bale chat id from a ``bale:{chat_id}`` user id."""
+        if not user_id:
+            return None
+        _, _, suffix = user_id.partition(":")
+        return suffix or user_id
+
+    def _resolve_auth_chat_id(
+        self,
+        chat_id: str | None,
+        *,
+        user_id: str | None = None,
+    ) -> str:
+        """Resolve the identity used to mint the backend JWT.
+
+        Resolution order: explicit ``chat_id`` argument, then the active
+        :meth:`auth_scope` binding, then a ``chat_id`` derived from a
+        ``bale:{chat_id}`` ``user_id``. Fails closed if none is available so a
+        call can never be issued without an owner identity.
+        """
+        resolved = chat_id or _current_bale_user_id.get() or self._chat_id_from_user_id(user_id)
+        if not resolved:
+            raise RuntimeError(
+                "bale backend call requires an authenticated chat_id; "
+                "pass chat_id=... or wrap the flow in auth_scope(chat_id)"
+            )
+        return resolved
+
+    async def initiate_upload(
+        self,
+        *,
+        filename: str,
+        size_bytes: int,
+        user_id: str,
+        chat_id: str | None = None,
+    ) -> InitiateUploadResponse:
         payload: dict[str, object] = {
             "source_channel": "bale",
             "filename": filename,
@@ -187,25 +254,36 @@ class BaleBackendApiClient:
             "single_speaker_mode": False,
             "user_id": user_id,
         }
-        response = await self._request("POST", "/v1/uploads/initiate", json=payload)
+        response = await self._request(
+            "POST",
+            "/v1/uploads/initiate",
+            json=payload,
+            headers=await self._auth_headers(
+                self._resolve_auth_chat_id(chat_id, user_id=user_id)
+            ),
+        )
         return InitiateUploadResponse.model_validate(response.json())
 
     async def sign_upload_parts(
-        self, *, upload_id: str, total_parts: int
+        self, *, upload_id: str, total_parts: int, chat_id: str | None = None
     ) -> list[AdapterSignedPartPort]:
         response = await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/parts/sign",
             json={"part_numbers": list(range(1, total_parts + 1))},
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
         body = SignPartsResponse.model_validate(response.json())
         return list(body.parts)
 
-    async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None:
+    async def report_upload_progress(
+        self, *, upload_id: str, uploaded_parts: int, chat_id: str | None = None
+    ) -> None:
         await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/progress",
             json={"uploaded_parts": uploaded_parts},
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
 
     async def complete_upload(
@@ -213,14 +291,18 @@ class BaleBackendApiClient:
         *,
         upload_id: str,
         completed_parts: list[dict[str, object]],
+        chat_id: str | None = None,
     ) -> None:
         await self._request(
             "POST",
             f"/v1/uploads/{upload_id}/complete",
             json={"parts": completed_parts},
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
 
-    async def create_transcription(self, *, upload_id: str) -> StartTranscriptionResponse:
+    async def create_transcription(
+        self, *, upload_id: str, chat_id: str | None = None
+    ) -> StartTranscriptionResponse:
         response = await self._request(
             "POST",
             "/v1/transcriptions",
@@ -229,11 +311,18 @@ class BaleBackendApiClient:
                 "language_hint": "fa",
                 "single_speaker_mode": False,
             },
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
         return StartTranscriptionResponse.model_validate(response.json())
 
-    async def get_transcription_status(self, *, transcription_id: str) -> RequestStatusView:
-        response = await self._request("GET", f"/v1/transcriptions/{transcription_id}")
+    async def get_transcription_status(
+        self, *, transcription_id: str, chat_id: str | None = None
+    ) -> RequestStatusView:
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}",
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+        )
         payload = TranscriptionStatusPayload.model_validate(response.json())
 
         stage = _STATUS_TO_STAGE.get(payload.status, RequestStage.PROCESSING)
@@ -256,17 +345,29 @@ class BaleBackendApiClient:
             updated_at_iso=updated_at_iso,
         )
 
-    async def cancel_transcription(self, *, transcription_id: str) -> None:
+    async def cancel_transcription(
+        self, *, transcription_id: str, chat_id: str | None = None
+    ) -> None:
         started = time.monotonic()
-        await self._request("POST", f"/v1/transcriptions/{transcription_id}/cancel")
+        await self._request(
+            "POST",
+            f"/v1/transcriptions/{transcription_id}/cancel",
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+        )
         await metrics_store.record(
             metric_name="adapter_cancel_latency_ms",
             value=max(0.0, (time.monotonic() - started) * 1000.0),
             tags={"platform": "bale", "result": "ok"},
         )
 
-    async def get_transcription_result_text(self, *, transcription_id: str) -> str | None:
-        response = await self._request("GET", f"/v1/transcriptions/{transcription_id}/result")
+    async def get_transcription_result_text(
+        self, *, transcription_id: str, chat_id: str | None = None
+    ) -> str | None:
+        response = await self._request(
+            "GET",
+            f"/v1/transcriptions/{transcription_id}/result",
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+        )
         if response.status_code == 409:
             return None
         body = TranscriptionResultPayload.model_validate(response.json())
@@ -280,12 +381,14 @@ class BaleBackendApiClient:
         *,
         transcription_id: str,
         since_revision: int = 0,
+        chat_id: str | None = None,
     ) -> tuple[int, str | None]:
         started = time.monotonic()
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/partial",
             params={"since_revision": max(0, since_revision)},
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
         await metrics_store.record(
             metric_name="adapter_partial_fetch_latency_ms",
@@ -370,12 +473,14 @@ class BaleBackendApiClient:
         *,
         transcription_id: str,
         since_revision: int = 0,
+        chat_id: str | None = None,
     ) -> tuple[int, int, str | None, str | None]:
         started = time.monotonic()
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/partial-delta",
             params={"since_revision": max(0, since_revision)},
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
         await metrics_store.record(
             metric_name="adapter_partial_fetch_latency_ms",
@@ -389,12 +494,15 @@ class BaleBackendApiClient:
         full_text = body.full_text if isinstance(body.full_text, str) and body.full_text.strip() else None
         return body.revision, body.assembled_until_chunk, delta_text, full_text
 
-    async def _try_get_partial_preview(self, *, transcription_id: str) -> str | None:
+    async def _try_get_partial_preview(
+        self, *, transcription_id: str, chat_id: str | None = None
+    ) -> str | None:
         started = time.monotonic()
         response = await self._request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/partial",
             params={"since_revision": 0},
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
         )
         await metrics_store.record(
             metric_name="adapter_partial_fetch_latency_ms",

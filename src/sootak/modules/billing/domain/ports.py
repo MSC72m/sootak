@@ -209,6 +209,9 @@ class BillingConfig:
     zarinpal_sandbox: bool = True
     zarinpal_callback_url: str = ""
     bale_payment_provider_token: str = ""
+    # Minutes after which an INITIATED/PENDING transaction is treated as stale by
+    # the reconciliation job (see PaymentService.reconcile_pending_payments).
+    payment_pending_timeout_min: int = 30
 
 
 @runtime_checkable
@@ -236,6 +239,7 @@ class SettingsPort(Protocol):
     zarinpal_sandbox: bool
     zarinpal_callback_url: str
     bale_payment_provider_token: str
+    payment_pending_timeout_min: int
 
 
 @runtime_checkable

@@ -9,6 +9,7 @@ from sootak.modules.billing.workers.scheduled_jobs import (
     run_cleanup_expired_tokens_job,
     run_expire_credits_job,
     run_expire_subscriptions_job,
+    run_reconcile_pending_payments_job,
     run_send_expiration_warnings_job,
 )
 from sootak.modules.clients.bale.service import BaleAdapterService
@@ -300,3 +301,19 @@ async def scheduled_send_expiration_warnings_task() -> dict[str, Any]:
 async def scheduled_cleanup_expired_tokens_task() -> dict[str, Any]:
     """Cron entry point: prune expired auth tokens (audit A5/G1)."""
     return await run_cleanup_expired_tokens_job()
+
+
+@broker.task(
+    task_name="billing.reconcile_pending_payments",
+    schedule=[{"cron": settings.billing_reconcile_pending_cron}],
+)
+async def scheduled_reconcile_pending_payments_task() -> dict[str, Any]:
+    """Cron entry point: resolve hanging INITIATED/PENDING payments.
+
+    Runs every ~5 minutes so an abandoned checkout or a missed gateway callback
+    never leaves money in limbo: a genuinely-paid Zarinpal authority is
+    completed+credited exactly once, and anything else is failed (Zarinpal
+    auto-refunds unverified authorities; a pending Bale-wallet payment was never
+    charged).
+    """
+    return await run_reconcile_pending_payments_job()
