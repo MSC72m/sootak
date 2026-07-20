@@ -1,8 +1,3 @@
-/**
- * Main App Component
- * Sets up routing and authentication
- */
-
 import React, { useEffect } from 'react';
 import { MemoryRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -14,10 +9,9 @@ import { UsageView } from './views/UsageView';
 import { PlansView } from './views/PlansView';
 import { TransactionView } from './views/TransactionView';
 import { PurchaseView } from './views/PurchaseView';
+import { HistoryView } from './views/HistoryView';
+import { TranscriptDetailView } from './views/TranscriptDetailView';
 
-/**
- * Login View - Handles initial authentication
- */
 const LoginView: React.FC = () => {
   const { login, isLoading } = useAuth();
   const [error, setError] = React.useState<string | null>(null);
@@ -60,9 +54,6 @@ const LoginView: React.FC = () => {
   return null;
 };
 
-/**
- * Protected Route - Requires authentication
- */
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, isLoading } = useAuth();
 
@@ -81,14 +72,33 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   return <>{children}</>;
 };
 
-/**
- * App Routes Component
- */
 const AppRoutes: React.FC = () => {
   return (
     <Routes>
       <Route path="/login" element={<LoginView />} />
-      
+
+      <Route
+        path="/history"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <HistoryView />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/transcript/:id"
+        element={
+          <ProtectedRoute>
+            <Layout showNavigation={false}>
+              <TranscriptDetailView />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
       <Route
         path="/balance"
         element={
@@ -99,7 +109,7 @@ const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
-      
+
       <Route
         path="/usage"
         element={
@@ -110,7 +120,7 @@ const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
-      
+
       <Route
         path="/plans"
         element={
@@ -121,7 +131,7 @@ const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
-      
+
       <Route
         path="/transactions"
         element={
@@ -132,7 +142,7 @@ const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
-      
+
       <Route
         path="/purchase"
         element={
@@ -143,9 +153,9 @@ const AppRoutes: React.FC = () => {
           </ProtectedRoute>
         }
       />
-      
-      <Route path="/" element={<Navigate to="/balance" replace />} />
-      <Route path="*" element={<Navigate to="/balance" replace />} />
+
+      <Route path="/" element={<Navigate to="/history" replace />} />
+      <Route path="*" element={<Navigate to="/history" replace />} />
     </Routes>
   );
 };
@@ -159,6 +169,7 @@ function getInitialRoute(): string {
     const params = new URLSearchParams(startParam);
     const view = params.get('view');
     const routeByView: Record<string, string> = {
+      history: '/history',
       balance: '/balance',
       usage: '/usage',
       plans: '/plans',
@@ -167,6 +178,10 @@ function getInitialRoute(): string {
     };
     if (view && routeByView[view]) {
       params.delete('view');
+      const transcriptId = params.get('id');
+      if (view === 'transcript' && transcriptId) {
+        return `/transcript/${transcriptId}`;
+      }
       const query = params.toString();
       return query ? `${routeByView[view]}?${query}` : routeByView[view];
     }
@@ -180,17 +195,13 @@ function getInitialRoute(): string {
     return `${currentPath}${currentSearch}`;
   }
 
-  return currentSearch ? `/balance${currentSearch}` : '/balance';
+  return currentSearch ? `/history${currentSearch}` : '/history';
 }
 
-/**
- * Main App Component
- */
 const App: React.FC = () => {
   baleWebApp.initialize();
 
   useEffect(() => {
-    // Initialize Bale WebApp SDK
     baleWebApp.initialize();
   }, []);
 

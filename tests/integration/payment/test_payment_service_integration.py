@@ -30,7 +30,13 @@ from sootak.modules.billing.infrastructure.repositories import (
     SubscriptionRepository,
     TransactionRepository,
 )
-from sootak.transcription.infrastructure.models import UserModel
+from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_subscription_repository,
+    build_transaction_repository,
+)
 from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
@@ -93,19 +99,17 @@ async def payment_service(
     bale_wallet_adapter: BaleWalletAdapter,
 ) -> PaymentService:
     """Create payment service with both adapters."""
-    return PaymentService(
-        session=db_session,
-        payment_gateways={
-            "zarinpal": zarinpal_adapter,
-            "bale_wallet": bale_wallet_adapter,
-        },
+    return build_payment_service(
+        db_session,
+        zarinpal_adapter=zarinpal_adapter,
+        bale_wallet_adapter=bale_wallet_adapter,
     )
 
 
 @pytest.fixture
 async def billing_service(db_session: AsyncSession) -> BillingService:
     """Create billing service."""
-    return BillingService(db_session)
+    return build_billing_service(db_session)
 
 
 class TestCreditAdditionAfterPayment:
@@ -150,7 +154,7 @@ class TestCreditAdditionAfterPayment:
             )
 
         # Verify credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == basic_plan.credits
 
@@ -193,7 +197,7 @@ class TestCreditAdditionAfterPayment:
         await payment_service.handle_successful_payment(payment)
 
         # Verify credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == basic_plan.credits
 
@@ -248,7 +252,7 @@ class TestSubscriptionCreationAfterPayment:
             )
 
         # Verify subscription was created
-        subscription_repo = SubscriptionRepository(db_session)
+        subscription_repo = build_subscription_repository(db_session)
         subscription = await subscription_repo.get_user_subscription(test_user.id)
         assert subscription is not None
         assert subscription.user_id == test_user.id
@@ -282,7 +286,7 @@ class TestSubscriptionCreationAfterPayment:
         await payment_service.handle_successful_payment(payment)
 
         # Verify subscription was created
-        subscription_repo = SubscriptionRepository(db_session)
+        subscription_repo = build_subscription_repository(db_session)
         subscription = await subscription_repo.get_user_subscription(test_user.id)
         assert subscription is not None
         assert subscription.user_id == test_user.id
@@ -301,7 +305,7 @@ class TestTransactionStatusUpdates:
         db_session: AsyncSession,
     ) -> None:
         """Test transaction status updates through Zarinpal flow."""
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
 
         # Step 1: Initiate - status should be PENDING
         with patch.object(
@@ -348,7 +352,7 @@ class TestTransactionStatusUpdates:
         db_session: AsyncSession,
     ) -> None:
         """Test transaction status updates through Bale Wallet flow."""
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         chat_id = 123456789
 
         # Step 1: Initiate - status should be PENDING
@@ -386,7 +390,7 @@ class TestPaymentFailureHandling:
         db_session: AsyncSession,
     ) -> None:
         """Test payment failure handling for Zarinpal."""
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
 
         # Initiate payment
         with patch.object(
@@ -415,7 +419,7 @@ class TestPaymentFailureHandling:
         assert transaction.status == TransactionStatus.FAILED
 
         # Verify no credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == 0
 
@@ -444,7 +448,7 @@ class TestPaymentFailureHandling:
                 )
 
         # Verify transaction is marked as failed
-        TransactionRepository(db_session)
+        build_transaction_repository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -454,7 +458,7 @@ class TestPaymentFailureHandling:
         assert transactions[0].status == TransactionStatus.FAILED
 
         # Verify no credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == 0
 
@@ -464,70 +468,134 @@ class TestConcurrentPaymentOperations:
 
     async def test_concurrent_payments_same_user(
         self,
-        payment_service: PaymentService,
-        test_user: UserModel,
-        basic_plan: PlanModel,
-        pro_plan: PlanModel,
-        db_session: AsyncSession,
+        migrated_postgres_dsn: str,
     ) -> None:
-        """Test concurrent payments for same user."""
+        """Two concurrent Zarinpal settlements for one user, each on its OWN session.
+
+        Rewritten off the shared-session anti-pattern: a single ``AsyncSession``
+        cannot be driven concurrently (``asyncio.gather`` over one session raises
+        ``IllegalStateChangeError``). Mirroring the green harness concurrency
+        tests (``test_callback_concurrency.py``), each gathered callback builds an
+        independent session + ``PaymentService`` on its own connection, and only
+        the un-owned Zarinpal HTTP transport is faked (fixture-backed). The
+        billing repository serializes the shared balance row under
+        ``SELECT ... FOR UPDATE``, so both settlements credit the user exactly
+        once and the totals sum correctly.
+        """
         import asyncio
+        import uuid
 
-        async def initiate_and_complete_payment(plan: PlanModel, authority: str):
-            with patch.object(
-                ZarinpalAdapter, "request_payment", new_callable=AsyncMock
-            ) as mock_request:
-                mock_request.return_value = {
-                    "authority": authority,
-                    "payment_url": f"https://sandbox.zarinpal.com/pg/StartPay/{authority}",
-                }
+        from sqlalchemy import text
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-                init_result = await payment_service.initiate_zarinpal_payment(
-                    user_id=test_user.id,
-                    plan_id=plan.id,
-                )
-
-            with patch.object(
-                ZarinpalAdapter, "verify_payment_legacy", new_callable=AsyncMock
-            ) as mock_verify:
-                mock_verify.return_value = {
-                    "ref_id": f"ref_{authority}",
-                    "card_pan": "627961",
-                    "authority": authority,
-                    "verified": True,
-                }
-
-                await payment_service.verify_zarinpal_callback(
-                    authority=authority,
-                    status="OK",
-                )
-
-            return init_result["transaction_id"]
-
-        # Run concurrent payments
-        txn_ids = await asyncio.gather(
-            initiate_and_complete_payment(basic_plan, "A00000000000000000000000000111111"),
-            initiate_and_complete_payment(pro_plan, "A00000000000000000000000000222222"),
+        from sootak.modules.billing.domain.entities import Transaction
+        from sootak.modules.billing.domain.enums import (
+            PaymentMethod,
+            TransactionType,
+        )
+        from tests.integration.payment.test_zarinpal_fake_offline import (
+            FakeZarinpalTransport,
+            _adapter,
+            _load,
         )
 
-        assert len(txn_ids) == 2
-        assert txn_ids[0] != txn_ids[1]
-
-        # Verify both transactions completed
-        TransactionRepository(db_session)
-        stmt = select(TransactionModel).where(
-            TransactionModel.user_id == test_user.id
+        engine = create_async_engine(migrated_postgres_dsn, pool_size=5, max_overflow=5)
+        maker = async_sessionmaker(
+            bind=engine, class_=AsyncSession, expire_on_commit=False
         )
-        result = await db_session.execute(stmt)
-        transactions = result.scalars().all()
-        assert len(transactions) == 2
-        assert all(t.status == TransactionStatus.COMPLETED for t in transactions)
+        user_id = f"bale:{uuid.uuid4().hex[:12]}"
+        amount_toman, credits = 1000, 100
+        authorities = ["S" + "1" * 35, "S" + "2" * 35]
 
-        # Verify credits were added correctly
-        billing_service = BillingService(db_session)
-        balance = await billing_service.get_credit_balance(test_user.id)
-        expected_credits = basic_plan.credits + pro_plan.credits
-        assert balance["total_credits"] == expected_credits
+        def _verify_payload(ref_id: int) -> dict:
+            payload = _load("verify_success_code_100.json")
+            payload["data"] = {**payload["data"], "ref_id": ref_id}
+            return payload
+
+        async def _seed_pending(authority: str, txn_id: str) -> None:
+            async with maker() as session:
+                repo = build_transaction_repository(session)
+                await repo.create_transaction(
+                    Transaction(
+                        id=txn_id,
+                        user_id=user_id,
+                        type=TransactionType.TOP_UP,
+                        amount_toman=amount_toman,
+                        credits_added=credits,
+                        payment_method=PaymentMethod.ZARINPAL,
+                        status=TransactionStatus.PENDING,
+                    )
+                )
+                await repo.update_transaction(
+                    transaction_id=txn_id, updates={"payment_gateway_id": authority}
+                )
+                await session.commit()
+
+        async def _settle(authority: str, ref_id: int) -> dict:
+            async with maker() as session:
+                transport = FakeZarinpalTransport(
+                    verify_queue=[(_verify_payload(ref_id), 200)]
+                )
+                service = build_payment_service(
+                    session=session, zarinpal_adapter=_adapter(transport)
+                )
+                return await service.verify_zarinpal_callback(
+                    authority=authority, status="OK"
+                )
+
+        try:
+            async with maker() as session:
+                session.add(
+                    UserModel(id=user_id, preferred_language="fa", is_active=True)
+                )
+                await session.commit()
+
+            txn_ids = [f"txn_{uuid.uuid4().hex[:12]}" for _ in authorities]
+            await asyncio.gather(
+                _seed_pending(authorities[0], txn_ids[0]),
+                _seed_pending(authorities[1], txn_ids[1]),
+            )
+
+            results = await asyncio.gather(
+                _settle(authorities[0], 275350001),
+                _settle(authorities[1], 275350002),
+            )
+
+            assert all(r["status"] == "completed" for r in results), results
+            assert all(r["verified"] for r in results), results
+
+            async with maker() as session:
+                stmt = select(TransactionModel).where(
+                    TransactionModel.user_id == user_id
+                )
+                transactions = (await session.execute(stmt)).scalars().all()
+                assert len(transactions) == 2
+                assert all(
+                    t.status == TransactionStatus.COMPLETED for t in transactions
+                )
+
+                balance = await build_billing_service(session).get_credit_balance(
+                    user_id
+                )
+                assert balance["total_credits"] == credits * 2
+        finally:
+            async with maker() as session:
+                for table in (
+                    "credit_ledger",
+                    "credit_expirations",
+                    "transactions",
+                    "subscriptions",
+                    "credit_balances",
+                ):
+                    await session.execute(
+                        text(f"DELETE FROM {table} WHERE user_id = :uid"),
+                        {"uid": user_id},
+                    )
+                await session.execute(
+                    text("DELETE FROM users WHERE id = :uid"), {"uid": user_id}
+                )
+                await session.commit()
+            await engine.dispose()
 
 
 class TestPaymentIdempotencyWithDuplicateRequests:
@@ -565,7 +633,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         assert result1["transaction_id"] != result2["transaction_id"]
 
         # Verify both transactions exist
-        TransactionRepository(db_session)
+        build_transaction_repository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -607,7 +675,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         assert result2["status"] == "already_completed"
 
         # Verify credits were only added once
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == basic_plan.credits
 

@@ -35,3 +35,7 @@ src/sootak/app/static/
 
 # Kiro
 .kiro/
+
+# local native-run artifacts
+.run/
+*.log

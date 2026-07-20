@@ -11,6 +11,7 @@ from sootak.modules.intelligence.application.contracts import (
     TranscriptionReader,
 )
 from sootak.modules.intelligence.application.generators import (
+    ChaptersGenerator,
     SummaryGenerator,
     TasksGenerator,
     TranslationGenerator,
@@ -42,6 +43,7 @@ class IntelligenceRunWorkerService:
         summary_generator: SummaryGenerator | None = None,
         tasks_generator: TasksGenerator | None = None,
         translation_generator: TranslationGenerator | None = None,
+        chapters_generator: ChaptersGenerator | None = None,
         billing_service: BillingService,
     ) -> None:
         self._intelligence_repository = intelligence_repository
@@ -49,6 +51,7 @@ class IntelligenceRunWorkerService:
         self._summary_generator = summary_generator
         self._tasks_generator = tasks_generator
         self._translation_generator = translation_generator
+        self._chapters_generator = chapters_generator
         self._billing_service = billing_service
 
     async def handle(self, envelope: MessageEnvelope, payload: IntelligenceRunPayload) -> None:
@@ -66,21 +69,48 @@ class IntelligenceRunWorkerService:
         if run is None or run.status == IntelligenceRunStatus.COMPLETED:
             return
 
+        reservation_id = f"ai_feature:{run.output_type.value}:{run.id}"
+        reserved = False
         try:
+            # Pre-paid model (Req 8.4 / BUG-06): reserve credits BEFORE invoking
+            # the LLM so provider cost is never incurred without billable credits.
+            # Insufficient credits fail the run up-front — no post-paid loss.
+            if run.credits_estimated > 0:
+                try:
+                    await self._billing_service.reserve(
+                        user_id=run.user_id,
+                        reservation_id=reservation_id,
+                        amount=run.credits_estimated,
+                        reference_id=run.id,
+                    )
+                    reserved = True
+                except InsufficientCreditsError as exc:
+                    await self._intelligence_repository.mark_failed(
+                        run_id=run.id,
+                        error_code="insufficient_credits",
+                        error_message=str(exc),
+                    )
+                    return
+
             text, model_payload = await self._generate(run_id=run.id, payload=payload)
             completed_run, _output = await self._intelligence_repository.complete_run(
                 run_id=run.id,
                 text=text,
                 payload=model_payload,
             )
-            await self._bill_completed_run(completed_run.id)
+            await self._settle_completed_run(completed_run.id, reservation_id)
         except (AiTimeoutError, AiConnectionError, AiRateLimitError, AiAPIError) as exc:
+            if reserved:
+                # Release the hold so failed provider calls never charge the user.
+                await self._billing_service.release(reservation_id)
             await self._intelligence_repository.mark_failed(
                 run_id=run.id,
                 error_code="provider_error",
                 error_message=str(exc) or exc.__class__.__name__,
             )
         except (PydanticValidationError, ValueError) as exc:
+            if reserved:
+                await self._billing_service.release(reservation_id)
             await self._intelligence_repository.mark_failed(
                 run_id=run.id,
                 error_code="invalid_model_output",
@@ -124,10 +154,21 @@ class IntelligenceRunWorkerService:
             output = await self._translation_generator.generate(transcript=transcript, target_language=payload.mode)
             return output.text.strip(), {}
 
+        async def _chapters() -> tuple[str, dict[str, object]]:
+            if self._chapters_generator is None:
+                raise ValueError("chapters generator not configured")
+            output = await self._chapters_generator.generate(transcript=transcript)
+            structured = ChaptersGenerator.chapters_from_output(output)
+            text = "\n\n".join(
+                f"## {chapter['title']}\n{chapter['content']}" for chapter in structured
+            )
+            return text, {"chapters": structured}
+
         _HANDLERS: dict[IntelligenceOutputType, object] = {
             IntelligenceOutputType.SUMMARY: _summary,
             IntelligenceOutputType.TASKS: _tasks,
             IntelligenceOutputType.TRANSLATION: _translation,
+            IntelligenceOutputType.CHAPTERS: _chapters,
         }
         handler = _HANDLERS.get(payload.output_type)
         if handler is None:
@@ -143,39 +184,22 @@ class IntelligenceRunWorkerService:
         metadata.update(extra_meta)
         return text, metadata
 
-    async def _bill_completed_run(self, run_id: str) -> None:
+    async def _settle_completed_run(self, run_id: str, reservation_id: str) -> None:
+        """Settle the reservation for a completed AI run (deduct actual, release rest)."""
         run = await self._intelligence_repository.get_run(run_id)
         if run is None or run.billed_at is not None or run.credits_estimated <= 0:
             return
         event_id = new_id("evt")
         try:
-            await self._billing_service.deduct_credits(
-                user_id=run.user_id,
-                amount=run.credits_estimated,
+            await self._billing_service.settle(
+                reservation_id=reservation_id,
+                actual_amount=run.credits_estimated,
                 reason=DeductionReason.AI_FEATURE,
-                idempotency_key=f"ai_feature:{run.output_type.value}:{run.id}",
-                reference_id=run.id,
-                metadata={
-                    "event_id": event_id,
-                    "feature_type": run.output_type.value,
-                    "transcription_id": run.transcription_id,
-                    "ai_run_id": run.id,
-                    "mode": run.mode,
-                },
             )
             await self._intelligence_repository.mark_billed(
                 run_id=run.id,
                 event_id=event_id,
                 credits_charged=run.credits_estimated,
             )
-        except InsufficientCreditsError as exc:
-            logger.warning(
-                f"Insufficient credits for AI run {run.id}: {exc}"
-            )
-            await self._intelligence_repository.mark_failed(
-                run_id=run.id,
-                error_code="insufficient_credits",
-                error_message=str(exc),
-            )
         except Exception as exc:
-            logger.error(f"Failed to bill AI run {run.id}: {exc}")
+            logger.error(f"Failed to settle AI run {run.id}: {exc}")

@@ -14,10 +14,17 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from sootak.common.config import get_settings
+from sootak.modules.billing.infrastructure.base import BillingBase  # billing owns its own metadata
+import sootak.modules.billing.infrastructure.models
+import sootak.modules.intelligence.infrastructure.models
+import sootak.modules.transcription.infrastructure.models  # register tables on Base.metadata
 from sootak.platform.db.base import Base
-import sootak.modules.transcription.infrastructure.models  # noqa: F401 — register tables on Base.metadata
-import sootak.modules.billing.infrastructure.models  # noqa: F401
-import sootak.modules.intelligence.infrastructure.models  # noqa: F401
+
+
+# Real Docker-backed integration/e2e harness fixtures (spec Req 10.1).
+# Registered as a plugin so fixtures (postgres/rabbitmq/redis/minio containers,
+# harness_engine, harness_db_session) are available without explicit imports.
+pytest_plugins = ("tests.fixtures.docker_harness",)
 
 
 # Configure logging for tests
@@ -45,62 +52,34 @@ def event_loop_policy():
 
 
 @pytest_asyncio.fixture
-async def test_engine():
-    """Create a test database engine.
+async def db_session(migrated_postgres_dsn: str) -> AsyncGenerator[AsyncSession, None]:
+    """Per-test DB session on the real, migrated, Docker-backed Postgres.
 
-    This fixture creates a database engine for the test session,
-    creates all tables, and drops them after tests complete.
+    Replaces the legacy localhost:5432 + ``create_all`` engine (spec Req 10.1):
+    all tests now share the same Alembic-migrated schema as production. Each test
+    runs on its own connection inside an outer transaction; the session joins it
+    with ``join_transaction_mode="create_savepoint"`` so any ``session.commit()``
+    issued by the code under test is a SAVEPOINT release that is transparently
+    restarted, and the outer ``rollback()`` unwinds everything on teardown —
+    keeping the session-scoped migrated DB pristine between tests.
     """
-    engine = create_async_engine(
-        TEST_DATABASE_URL,
-        echo=False,
-        pool_pre_ping=False,
-        pool_size=5,
-        max_overflow=10,
-    )
-
-    # Create all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-
-    yield engine
-
-    # Drop all tables after tests
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-
-    await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
-    """Create a database session for a test.
-
-    This fixture creates a new database session for each test,
-    wrapped in a transaction that is rolled back after the test completes.
-    This ensures test isolation without affecting the database.
-    """
-    # Create a new connection for this test
-    async with test_engine.connect() as connection:
-        # Begin a transaction
-        transaction = await connection.begin()
-
-        # Create a session bound to the connection
-        async_session_maker = async_sessionmaker(
-            bind=connection,
-            class_=AsyncSession,
-            expire_on_commit=False,
-        )
-
-        session = async_session_maker()
-
-        try:
-            yield session
-        finally:
-            await session.close()
-            # Rollback the transaction to undo all changes
-            await transaction.rollback()
+    engine = create_async_engine(migrated_postgres_dsn, pool_pre_ping=False)
+    try:
+        async with engine.connect() as connection:
+            transaction = await connection.begin()
+            session = AsyncSession(
+                bind=connection,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )
+            try:
+                yield session
+            finally:
+                await session.close()
+                if transaction.is_active:
+                    await transaction.rollback()
+    finally:
+        await engine.dispose()
 
 
 # Mock broker for tests
@@ -158,6 +137,15 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers", "security: mark test as a security test"
+    )
+    config.addinivalue_line(
+        "markers", "billing: mark test as a billing/credit-system test"
+    )
+    config.addinivalue_line(
+        "markers", "payment: mark test as a payment gateway test"
+    )
+    config.addinivalue_line(
+        "markers", "concurrency: mark test as a concurrency/invariant test"
     )
 
 

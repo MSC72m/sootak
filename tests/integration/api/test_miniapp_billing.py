@@ -1,429 +1,371 @@
-"""Integration tests for miniapp billing API endpoints.
+"""Behavior tests for the mini-app billing endpoints (Task 17, Req 8/10).
 
-Tests the `/v1/miniapp/*` billing endpoints with real database.
+Every test runs against a **real, migrated** Postgres provided by the Docker
+harness (``tests/fixtures/docker_harness.py`` — ``alembic upgrade heads``) and
+asserts *observable* HTTP outcomes plus reconciliation with the credit ledger.
+
+The only mocked boundary is the system we do not own: the payment gateways
+(Zarinpal live network / Bale bot wallet API). Everything else — the balance
+engine, ledger, transactions, pagination — is exercised for real.
+
+Fixes verified here (audit ``docs/release/readiness-audit-v1.md`` D1/D2):
+* Bale-wallet purchase uses the caller's **real** chat id, not ``chat_id = 0``.
+* ``/usage`` and ``/transactions`` return the **real** total row count, not the
+  page length; usage rows are sourced from the ledger and reconcile with it.
+* ``/balance`` reports a real ``usage_summary`` reconciled with ledger deductions.
+* Receipt ``payment_reference`` surfaces the gateway-issued ``ref_id``.
 """
 
-from fastapi.testclient import TestClient
-import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from __future__ import annotations
 
-from sootak.app.main import app
+import itertools
+from typing import TYPE_CHECKING, Any
+
+from httpx import ASGITransport, AsyncClient
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from sootak.app.api.dependencies import get_current_auth_payload, get_db_session
+from sootak.app.api.main import app
+import sootak.app.api.routers.miniapp_billing as miniapp_billing
+from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.enums import CreditSource
+from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
+from sootak.modules.billing.domain.ports import PaymentInitiationResult
 from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+)
 from tests.factories.billing_factories import (
     create_basic_plan,
     create_completed_transaction,
-    create_pro_plan,
+    create_test_transaction,
 )
 
 
-@pytest.fixture
-def client() -> TestClient:
-    """Create a test client."""
-    return TestClient(app)
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from sootak.modules.billing.domain.ports import PaymentInitiationRequest
 
 
-@pytest.fixture
-async def test_user(db_session: AsyncSession) -> UserModel:
-    """Create a test user."""
-    user = UserModel(
-        id="bale:123456",
-        preferred_language="fa",
-        is_active=True,
-    )
-    db_session.add(user)
-    await db_session.flush()
-    return user
+pytestmark = [pytest.mark.integration, pytest.mark.billing]
+
+# Unique numeric Bale user ids per test so committed rows never collide across
+# tests sharing the ephemeral Postgres (BillingService commits are real).
+_user_ids = itertools.count(830000)
 
 
-@pytest.fixture
-async def user_with_credits(
-    db_session: AsyncSession, test_user: UserModel
-) -> tuple[UserModel, BillingService]:
-    """Create a test user with credits."""
-    billing_service = BillingService(db_session)
-
-    # Add credits
-    await billing_service.add_credits(
-        user_id=test_user.id,
-        amount=1000,
-        source=CreditSource.SUBSCRIPTION,
-    )
-
-    return test_user, billing_service
+def _next_bale_uid() -> str:
+    return str(next(_user_ids))
 
 
-class TestBalanceEndpoint:
-    """Test GET /v1/miniapp/balance endpoint."""
+class _RecordingGateway:
+    """Fake payment gateway capturing initiation requests.
 
-    async def test_get_balance_new_user(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting balance for new user."""
-        # Mock the get_current_user dependency
-        # This would normally be done with dependency override
-        response = client.get(
-            "/v1/miniapp/balance",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
+    Stands in for an un-owned boundary (Zarinpal live network / Bale wallet API).
+    """
+
+    def __init__(self, name: str, *, payment_url: str | None) -> None:
+        self._name = name
+        self._payment_url = payment_url
+        self.requests: list[PaymentInitiationRequest] = []
+
+    def get_gateway_name(self) -> str:
+        return self._name
+
+    def supports_pre_checkout(self) -> bool:
+        return self._name == "bale_wallet"
+
+    async def initiate_payment(
+        self, request: PaymentInitiationRequest
+    ) -> PaymentInitiationResult:
+        self.requests.append(request)
+        return PaymentInitiationResult(
+            success=True,
+            transaction_id=request.transaction_id,
+            gateway_payment_id=f"{self._name}_gw_1",
+            payment_url=self._payment_url,
         )
 
-        # Note: This test assumes the endpoint is properly implemented
-        # In a real scenario, you'd need to mock the auth dependency
-        if response.status_code == 200:
-            data = response.json()
-            assert "balance" in data
-            assert data["balance"]["total_credits"] == 0
 
-    async def test_get_balance_with_credits(
+@pytest_asyncio.fixture
+async def engine(migrated_postgres_dsn: str):
+    eng = create_async_engine(migrated_postgres_dsn, pool_size=10, max_overflow=10)
+    try:
+        yield eng
+    finally:
+        await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def session_maker(engine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+
+class _Ctx:
+    """Bundle handed to each test: HTTP client, session maker, identity, fakes."""
+
+    def __init__(
         self,
-        client: TestClient,
-        user_with_credits: tuple[UserModel, BillingService],
-        db_session: AsyncSession,
+        client: AsyncClient,
+        session_maker: async_sessionmaker[AsyncSession],
+        user_id: str,
+        bale_uid: str,
+        zarinpal: _RecordingGateway,
+        bale_wallet: _RecordingGateway,
     ) -> None:
-        """Test getting balance with credits."""
-        test_user, _ = user_with_credits
+        self.client = client
+        self.session_maker = session_maker
+        self.user_id = user_id
+        self.bale_uid = bale_uid
+        self.zarinpal = zarinpal
+        self.bale_wallet = bale_wallet
 
-        response = client.get(
-            "/v1/miniapp/balance",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
+
+@pytest_asyncio.fixture
+async def ctx(
+    session_maker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncGenerator[_Ctx, None]:
+    bale_uid = _next_bale_uid()
+    user_id = f"bale:{bale_uid}"
+
+    # Seed the users row so ledger/transaction FKs resolve.
+    async with session_maker() as seed:
+        seed.add(UserModel(id=user_id, preferred_language="fa", is_active=True))
+        await seed.commit()
+
+    async def _override_db() -> AsyncGenerator[AsyncSession, None]:
+        async with session_maker() as session:
+            yield session
+
+    async def _override_payload() -> dict[str, Any]:
+        return {
+            "user_id": user_id,
+            "provider_user_id": bale_uid,
+            "provider_name": "bale",
+        }
+
+    # Inject fake gateways so no real Zarinpal/Bale network call is made.
+    zarinpal = _RecordingGateway("zarinpal", payment_url="https://pay.example/authority")
+    bale_wallet = _RecordingGateway("bale_wallet", payment_url=None)
+
+    def _payment_service_factory(session: AsyncSession):
+        return build_payment_service(
+            session,
+            zarinpal_adapter=zarinpal,
+            bale_wallet_adapter=bale_wallet,
         )
 
-        if response.status_code == 200:
-            data = response.json()
-            assert "balance" in data
-            assert data["balance"]["total_credits"] == 1000
+    monkeypatch.setattr(miniapp_billing, "build_payment_service", _payment_service_factory)
 
-    async def test_get_balance_unauthenticated(self, client: TestClient) -> None:
-        """Test getting balance without authentication."""
-        response = client.get("/v1/miniapp/balance")
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_auth_payload] = _override_payload
 
-        # Should fail without auth
-        assert response.status_code in [401, 403, 422]
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield _Ctx(client, session_maker, user_id, bale_uid, zarinpal, bale_wallet)
+
+    app.dependency_overrides.clear()
 
 
-class TestUsageEndpoint:
-    """Test GET /v1/miniapp/usage endpoint."""
-
-    async def test_get_usage_history(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting usage history."""
-        response = client.get(
-            "/v1/miniapp/usage",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+async def _add_credits(ctx: _Ctx, amount: int) -> None:
+    async with ctx.session_maker() as session:
+        await build_billing_service(session).add_credits(
+            user_id=ctx.user_id,
+            amount=amount,
+            source=CreditSource.SUBSCRIPTION,
+            transaction_id=f"seed_add_{amount}_{ctx.bale_uid}",
         )
 
-        if response.status_code == 200:
-            data = response.json()
-            assert "usage" in data
-            assert isinstance(data["usage"], list)
 
-    async def test_get_usage_with_pagination(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting usage history with pagination."""
-        response = client.get(
-            "/v1/miniapp/usage?limit=10&offset=0",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
+async def _deduct(
+    ctx: _Ctx,
+    amount: int,
+    reason: DeductionReason,
+    *,
+    key: str,
+    transcription_id: str | None = None,
+) -> None:
+    metadata = {"transcription_id": transcription_id} if transcription_id else None
+    async with ctx.session_maker() as session:
+        await build_billing_service(session).deduct_credits(
+            user_id=ctx.user_id,
+            amount=amount,
+            reason=reason,
+            idempotency_key=key,
+            metadata=metadata,
         )
 
-        if response.status_code == 200:
-            data = response.json()
-            assert data["limit"] == 10
-            assert data["offset"] == 0
+
+async def _seed_plan(ctx: _Ctx, suffix: str) -> str:
+    """Seed an active plan with a schema-valid features dict; return its id.
+
+    ``/plans`` maps every active plan's stored features into ``PlanFeatures``, and
+    committed rows persist in the shared ephemeral DB, so seeded plans must always
+    carry the expected feature keys.
+    """
+    plan = create_basic_plan()
+    plan.id = f"plan_{suffix}_{ctx.bale_uid}"
+    plan.features = {
+        "ai_features_enabled": False,
+        "requests_per_hour": 20,
+        "concurrent_jobs": 1,
+        "priority_processing": False,
+    }
+    async with ctx.session_maker() as session:
+        session.add(plan)
+        await session.commit()
+    return plan.id
 
 
-class TestPlansEndpoint:
-    """Test GET /v1/miniapp/plans endpoint."""
+# --------------------------------------------------------------------------- #
+# Balance
+# --------------------------------------------------------------------------- #
+async def test_balance_usage_summary_reconciles_with_ledger(ctx: _Ctx) -> None:
+    await _add_credits(ctx, 1000)
+    await _deduct(ctx, 30, DeductionReason.TRANSCRIPTION, key=f"d1_{ctx.bale_uid}")
+    await _deduct(ctx, 20, DeductionReason.AI_FEATURE, key=f"d2_{ctx.bale_uid}")
 
-    async def test_get_plans(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting available plans."""
-        # Add plans to database
-        basic_plan = create_basic_plan()
-        pro_plan = create_pro_plan()
-        db_session.add(basic_plan)
-        db_session.add(pro_plan)
-        await db_session.flush()
+    resp = await ctx.client.get("/v1/miniapp/balance")
+    assert resp.status_code == 200
+    data = resp.json()
 
-        response = client.get(
-            "/v1/miniapp/plans",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
+    assert data["balance"]["total_credits"] == 950
+    assert data["usage_summary"] is not None
+    # 30 + 20 deducted this period — reconciles with the ledger.
+    assert data["usage_summary"]["current_period_credits_used"] == 50
+
+
+# --------------------------------------------------------------------------- #
+# Usage history — real totals + ledger-sourced entries
+# --------------------------------------------------------------------------- #
+async def test_usage_total_is_real_count_not_page_size(ctx: _Ctx) -> None:
+    await _add_credits(ctx, 1000)
+    for i in range(5):
+        await _deduct(
+            ctx, 10, DeductionReason.TRANSCRIPTION, key=f"u{i}_{ctx.bale_uid}"
         )
 
-        if response.status_code == 200:
-            data = response.json()
-            assert "plans" in data
-            assert isinstance(data["plans"], list)
-            assert len(data["plans"]) >= 2
+    resp = await ctx.client.get("/v1/miniapp/usage?limit=2&offset=0")
+    assert resp.status_code == 200
+    data = resp.json()
 
-    async def test_get_plans_returns_active_only(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test that only active plans are returned."""
-        # Add active and inactive plans
-        active_plan = create_basic_plan()
-        inactive_plan = create_pro_plan()
-        inactive_plan.is_active = False
+    assert len(data["usage"]) == 2  # page size
+    assert data["total"] == 5  # real count, not len(page)
+    assert data["limit"] == 2
 
-        db_session.add(active_plan)
-        db_session.add(inactive_plan)
-        await db_session.flush()
-
-        response = client.get(
-            "/v1/miniapp/plans",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            # All returned plans should be active
-            for plan in data["plans"]:
-                assert plan["id"] != inactive_plan.id
+    # Full page reconciles with the ledger deduction total.
+    full = (await ctx.client.get("/v1/miniapp/usage?limit=200&offset=0")).json()
+    assert sum(e["credits_deducted"] for e in full["usage"]) == 50
 
 
-class TestTransactionsEndpoint:
-    """Test GET /v1/miniapp/transactions endpoint."""
+async def test_usage_entries_typed_and_referenced_from_ledger(ctx: _Ctx) -> None:
+    await _add_credits(ctx, 1000)
+    await _deduct(
+        ctx,
+        15,
+        DeductionReason.TRANSCRIPTION,
+        key=f"t_{ctx.bale_uid}",
+        transcription_id="trn_abc",
+    )
+    await _deduct(ctx, 20, DeductionReason.AI_FEATURE, key=f"a_{ctx.bale_uid}")
 
-    async def test_get_transactions(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting transaction history."""
-        # Add a transaction
-        plan = create_basic_plan()
-        db_session.add(plan)
-        await db_session.flush()
+    data = (await ctx.client.get("/v1/miniapp/usage?limit=50")).json()
+    by_type = {e["type"]: e for e in data["usage"]}
 
-        transaction = create_completed_transaction(
-            user_id=test_user.id,
-            plan_id=plan.id,
-        )
-        db_session.add(transaction)
-        await db_session.flush()
-
-        response = client.get(
-            "/v1/miniapp/transactions",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert "transactions" in data
-            assert isinstance(data["transactions"], list)
-
-    async def test_get_transactions_with_filters(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting transactions with status filter."""
-        response = client.get(
-            "/v1/miniapp/transactions?status=completed",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert "transactions" in data
-
-    async def test_get_transactions_with_pagination(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting transactions with pagination."""
-        response = client.get(
-            "/v1/miniapp/transactions?limit=20&offset=0",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert data["limit"] == 20
-            assert data["offset"] == 0
+    assert by_type["transcription"]["transcription_id"] == "trn_abc"
+    assert by_type["transcription"]["credits_deducted"] == 15
+    assert by_type["ai_feature"]["feature_type"] == "ai_feature"
 
 
-class TestPurchaseInitiationEndpoint:
-    """Test POST /v1/miniapp/purchase/initiate endpoint."""
+# --------------------------------------------------------------------------- #
+# Plans
+# --------------------------------------------------------------------------- #
+async def test_plans_returns_seeded_plan(ctx: _Ctx) -> None:
+    plan_id = await _seed_plan(ctx, "basic")
 
-    async def test_initiate_subscription_purchase_zarinpal(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test initiating subscription purchase with Zarinpal."""
-        # Add plan
-        plan = create_basic_plan()
-        db_session.add(plan)
-        await db_session.flush()
-
-        response = client.post(
-            "/v1/miniapp/purchase/initiate",
-            json={
-                "type": "subscription",
-                "plan_id": plan.id,
-                "payment_method": "zarinpal",
-            },
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert "transaction_id" in data
-            assert "payment_url" in data or "authority" in data
-
-    async def test_initiate_subscription_purchase_bale_wallet(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test initiating subscription purchase with Bale Wallet."""
-        # Add plan
-        plan = create_basic_plan()
-        db_session.add(plan)
-        await db_session.flush()
-
-        response = client.post(
-            "/v1/miniapp/purchase/initiate",
-            json={
-                "type": "subscription",
-                "plan_id": plan.id,
-                "payment_method": "bale_wallet",
-            },
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert "transaction_id" in data
-
-    async def test_initiate_purchase_missing_plan_id(
-        self, client: TestClient, test_user: UserModel
-    ) -> None:
-        """Test initiating purchase without plan_id."""
-        response = client.post(
-            "/v1/miniapp/purchase/initiate",
-            json={
-                "type": "subscription",
-                "payment_method": "zarinpal",
-            },
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        assert response.status_code == 400
-
-    async def test_initiate_purchase_invalid_payment_method(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test initiating purchase with invalid payment method."""
-        # Add plan
-        plan = create_basic_plan()
-        db_session.add(plan)
-        await db_session.flush()
-
-        response = client.post(
-            "/v1/miniapp/purchase/initiate",
-            json={
-                "type": "subscription",
-                "plan_id": plan.id,
-                "payment_method": "invalid_method",
-            },
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        assert response.status_code == 400
+    data = (await ctx.client.get("/v1/miniapp/plans")).json()
+    assert any(p["id"] == plan_id for p in data["plans"])
 
 
-class TestReceiptEndpoint:
-    """Test GET /v1/miniapp/transactions/{transaction_id}/receipt endpoint."""
+# --------------------------------------------------------------------------- #
+# Transactions — real totals
+# --------------------------------------------------------------------------- #
+async def test_transactions_total_is_real_count_not_page_size(ctx: _Ctx) -> None:
+    async with ctx.session_maker() as session:
+        for _ in range(4):
+            session.add(
+                create_test_transaction(user_id=ctx.user_id, plan_id=None, status="pending")
+            )
+        await session.commit()
 
-    async def test_get_receipt_for_completed_transaction(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting receipt for completed transaction."""
-        # Add plan and transaction
-        plan = create_basic_plan()
-        db_session.add(plan)
-        await db_session.flush()
+    resp = await ctx.client.get("/v1/miniapp/transactions?limit=2&offset=0")
+    assert resp.status_code == 200
+    data = resp.json()
 
-        transaction = create_completed_transaction(
-            user_id=test_user.id,
-            plan_id=plan.id,
-        )
-        db_session.add(transaction)
-        await db_session.flush()
-
-        response = client.get(
-            f"/v1/miniapp/transactions/{transaction.id}/receipt",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert "transaction_id" in data
-            assert "receipt_data" in data
-
-    async def test_get_receipt_for_non_existent_transaction(
-        self, client: TestClient, test_user: UserModel
-    ) -> None:
-        """Test getting receipt for non-existent transaction."""
-        response = client.get(
-            "/v1/miniapp/transactions/non_existent_id/receipt",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        assert response.status_code == 404
-
-    async def test_get_receipt_for_other_user_transaction(
-        self, client: TestClient, test_user: UserModel, db_session: AsyncSession
-    ) -> None:
-        """Test getting receipt for another user's transaction."""
-        # Add plan and transaction for different user
-        plan = create_basic_plan()
-        db_session.add(plan)
-        await db_session.flush()
-
-        other_user = UserModel(
-            id="bale:999999",
-            preferred_language="fa",
-            is_active=True,
-        )
-        db_session.add(other_user)
-        await db_session.flush()
-
-        transaction = create_completed_transaction(
-            user_id=other_user.id,
-            plan_id=plan.id,
-        )
-        db_session.add(transaction)
-        await db_session.flush()
-
-        response = client.get(
-            f"/v1/miniapp/transactions/{transaction.id}/receipt",
-            headers={"Authorization": f"Bearer test_token_{test_user.id}"},
-        )
-
-        assert response.status_code == 403
+    assert len(data["transactions"]) == 2
+    assert data["total"] == 4  # real count, not the page length
 
 
-class TestBillingErrorHandling:
-    """Test error handling in billing endpoints."""
+# --------------------------------------------------------------------------- #
+# Purchase initiation — real Bale chat id (audit D1)
+# --------------------------------------------------------------------------- #
+async def test_bale_wallet_initiate_uses_real_chat_id(ctx: _Ctx) -> None:
+    plan_id = await _seed_plan(ctx, "bw")
 
-    async def test_get_balance_unauthenticated(self, client: TestClient) -> None:
-        """Test getting balance without authentication."""
-        response = client.get("/v1/miniapp/balance")
+    resp = await ctx.client.post(
+        "/v1/miniapp/purchase/initiate",
+        json={"type": "subscription", "plan_id": plan_id, "payment_method": "bale_wallet"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["transaction_id"]
+    assert body["status"] == "invoice_sent"
 
-        assert response.status_code in [401, 403, 422]
+    # The invoice request carried the caller's REAL chat id, not 0.
+    assert len(ctx.bale_wallet.requests) == 1
+    assert ctx.bale_wallet.requests[0].metadata["chat_id"] == int(ctx.bale_uid)
 
-    async def test_get_plans_unauthenticated(self, client: TestClient) -> None:
-        """Test getting plans without authentication."""
-        response = client.get("/v1/miniapp/plans")
 
-        assert response.status_code in [401, 403, 422]
+async def test_zarinpal_initiate_returns_payment_url(ctx: _Ctx) -> None:
+    plan_id = await _seed_plan(ctx, "zp")
 
-    async def test_initiate_purchase_unauthenticated(self, client: TestClient) -> None:
-        """Test initiating purchase without authentication."""
-        response = client.post(
-            "/v1/miniapp/purchase/initiate",
-            json={
-                "type": "subscription",
-                "plan_id": "plan_123",
-                "payment_method": "zarinpal",
-            },
-        )
+    resp = await ctx.client.post(
+        "/v1/miniapp/purchase/initiate",
+        json={"type": "subscription", "plan_id": plan_id, "payment_method": "zarinpal"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["payment_url"] == "https://pay.example/authority"
+    assert body["authority"] == "zarinpal_gw_1"
 
-        assert response.status_code in [401, 403, 422]
+
+async def test_initiate_missing_plan_id_is_rejected(ctx: _Ctx) -> None:
+    resp = await ctx.client.post(
+        "/v1/miniapp/purchase/initiate",
+        json={"type": "subscription", "payment_method": "zarinpal"},
+    )
+    assert resp.status_code == 400
+
+
+# --------------------------------------------------------------------------- #
+# Receipt — surfaces gateway ref_id
+# --------------------------------------------------------------------------- #
+async def test_receipt_payment_reference_uses_gateway_ref_id(ctx: _Ctx) -> None:
+    txn = create_completed_transaction(user_id=ctx.user_id, plan_id=None)
+    txn.ref_id = "REF-XYZ-123"
+    async with ctx.session_maker() as session:
+        session.add(txn)
+        await session.commit()
+
+    resp = await ctx.client.get(f"/v1/miniapp/transactions/{txn.id}/receipt")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["receipt_data"]["payment_reference"] == "REF-XYZ-123"

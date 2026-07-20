@@ -1,8 +1,3 @@
-/**
- * Navigation Component
- * Bottom navigation bar with tabs for main views
- */
-
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
@@ -13,6 +8,7 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
+  { path: '/history', label: 'تاریخچه', icon: '📋' },
   { path: '/balance', label: 'موجودی', icon: '💰' },
   { path: '/usage', label: 'مصرف', icon: '📊' },
   { path: '/plans', label: 'پلن‌ها', icon: '📦' },
@@ -68,22 +64,22 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    padding: '0.75rem 0.5rem',
+    padding: '0.6rem 0.25rem',
     textDecoration: 'none',
     color: '#666',
     transition: 'color 0.2s',
-    minHeight: '60px',
+    minHeight: '56px',
   },
   navItemActive: {
     color: '#646cff',
     fontWeight: 600,
   },
   icon: {
-    fontSize: '1.5rem',
-    marginBottom: '0.25rem',
+    fontSize: '1.25rem',
+    marginBottom: '0.2rem',
   },
   label: {
-    fontSize: '0.75rem',
+    fontSize: '0.65rem',
     textAlign: 'center',
   },
 };

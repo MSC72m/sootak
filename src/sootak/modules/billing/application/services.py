@@ -1,13 +1,11 @@
 """Billing application service."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.config import get_settings
-from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import CreditBalance
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.domain.events import (
@@ -15,7 +13,17 @@ from sootak.modules.billing.domain.events import (
     CreditDeducted,
     LowBalanceDetected,
 )
+from sootak.modules.billing.domain.ports import (
+    ClockPort,
+    EventPublisherPort,
+    IdGeneratorPort,
+    SettingsPort,
+)
 from sootak.modules.billing.infrastructure.repositories import BillingRepository
+
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 
 logger = logging.getLogger(__name__)
@@ -24,10 +32,40 @@ logger = logging.getLogger(__name__)
 class BillingService:
     """Service for billing operations."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(
+        self,
+        session: AsyncSession,
+        event_publisher: EventPublisherPort | None = None,
+        *,
+        config: SettingsPort,
+        clock: ClockPort,
+        id_generator: IdGeneratorPort,
+    ):
         self._session = session
-        self._repository = BillingRepository(session)
-        self._settings = get_settings()
+        self._clock: ClockPort = clock
+        self._ids: IdGeneratorPort = id_generator
+        self._repository = BillingRepository(
+            session, clock=self._clock, id_generator=self._ids
+        )
+        self._settings: SettingsPort = config
+        self._event_publisher = event_publisher
+
+    async def _publish(self, event: Any) -> None:
+        """Publish a domain event through the injected publisher.
+
+        No-op when no publisher is wired (e.g. legacy call sites / unit tests).
+        Publishing is best-effort and must never break the billing operation:
+        a failing publisher is logged and swallowed.
+        """
+        if self._event_publisher is None:
+            return
+        try:
+            await self._event_publisher.publish(event)
+        except Exception:  # pragma: no cover - defensive; publisher owns retries
+            logger.exception(
+                "Failed to publish billing event: %s", type(event).__name__
+            )
+
 
     async def get_credit_balance(self, user_id: str) -> dict[str, Any]:
         """
@@ -61,6 +99,7 @@ class BillingService:
         transaction_id: str | None = None,
         expiration_days: int | None = None,
         metadata: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> CreditBalance:
         """
         Add credits to user's balance.
@@ -72,6 +111,10 @@ class BillingService:
             transaction_id: Related transaction ID
             expiration_days: Days until credits expire (None = never)
             metadata: Optional metadata
+            idempotency_key: Deterministic idempotency key. When omitted, a stable
+                key is derived from ``user_id``/``source``/``transaction_id``. There
+                is NO random fallback — a repeated add with the same effective key
+                is applied exactly once (see BUG-07).
 
         Returns:
             Updated credit balance
@@ -79,11 +122,13 @@ class BillingService:
         # Calculate expiration
         expiration: datetime | None = None
         if expiration_days is not None:
-            from datetime import UTC
-            expiration = datetime.now(UTC) + timedelta(days=expiration_days)
+            expiration = self._clock.now() + timedelta(days=expiration_days)
 
-        # Generate idempotency key
-        idempotency_key = f"credit_add:{user_id}:{source.value}:{transaction_id or new_id('add')}"
+        # Deterministic idempotency key (no random fallback — BUG-07). Callers
+        # that need per-user exactly-once (e.g. welcome grants) pass an explicit
+        # stable key; otherwise it is derived from the stable inputs.
+        if idempotency_key is None:
+            idempotency_key = f"credit_add:{user_id}:{source.value}:{transaction_id}"
 
         # Add credits
         balance = await self._repository.add_credits(
@@ -96,14 +141,16 @@ class BillingService:
         )
 
         # Emit domain event
-        CreditAdded(
-            event_id=new_id("evt"),
-            user_id=user_id,
-            amount=amount,
-            source=source,
-            transaction_id=transaction_id,
-            balance_after=balance.total_credits,
-            expires_at=expiration,
+        await self._publish(
+            CreditAdded(
+                event_id=self._ids.new_id("evt"),
+                user_id=user_id,
+                amount=amount,
+                source=source,
+                transaction_id=transaction_id,
+                balance_after=balance.total_credits,
+                expires_at=expiration,
+            )
         )
         logger.info(
             f"Credits added: user_id={user_id}, amount={amount}, source={source.value}, "
@@ -152,13 +199,16 @@ class BillingService:
         )
 
         # Emit domain event
-        CreditDeducted(
-            event_id=new_id("evt"),
-            user_id=user_id,
-            amount=amount,
-            reason=reason,
-            reference_id=reference_id,
-            balance_after=balance.total_credits,
+        await self._publish(
+            CreditDeducted(
+                event_id=self._ids.new_id("evt"),
+                user_id=user_id,
+                amount=amount,
+                reason=reason,
+                reference_id=reference_id,
+                balance_after=balance.total_credits,
+                idempotency_key=idempotency_key,
+            )
         )
         logger.info(
             f"Credits deducted: user_id={user_id}, amount={amount}, reason={reason.value}, "
@@ -169,6 +219,108 @@ class BillingService:
         await self._check_low_balance_internal(user_id, balance)
 
         return balance
+
+    async def reserve(
+        self,
+        user_id: str,
+        reservation_id: str,
+        amount: int,
+        reference_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Reserve credits against available balance (pre-paid model).
+
+        Holds ``amount`` credits so an in-flight job cannot be over-committed.
+        Idempotent by ``reservation_id`` — repeating the call is a no-op.
+
+        Args:
+            user_id: User ID.
+            reservation_id: Stable id used as the idempotency key.
+            amount: Credits to hold.
+            reference_id: Optional related reference (e.g. transcription id).
+
+        Returns:
+            The updated credit balance snapshot.
+
+        Raises:
+            InsufficientCreditsError: If available credits < amount.
+        """
+        balance = await self._repository.reserve(
+            user_id=user_id,
+            reservation_id=reservation_id,
+            amount=amount,
+            reference_id=reference_id,
+        )
+        logger.info(
+            "Credits reserved: user_id=%s, reservation_id=%s, amount=%s, reserved=%s",
+            user_id,
+            reservation_id,
+            amount,
+            balance.reserved_credits,
+        )
+        return self._balance_snapshot(balance)
+
+    async def settle(
+        self,
+        reservation_id: str,
+        actual_amount: int,
+        reason: DeductionReason = DeductionReason.TRANSCRIPTION,
+    ) -> dict[str, Any]:
+        """Settle a held reservation: deduct the actual cost, release the rest.
+
+        Deducts ``actual_amount`` from ``total_credits`` via the atomic ledger
+        path, releases the originally reserved hold, and writes a deduction
+        ledger entry. Idempotent by ``reservation_id`` (double-settle is a no-op).
+
+        Args:
+            reservation_id: The reservation to settle.
+            actual_amount: The actually-consumed credit amount to deduct.
+            reason: Deduction reason recorded on the ledger entry.
+
+        Returns:
+            The updated credit balance snapshot.
+        """
+        balance = await self._repository.settle(
+            reservation_id=reservation_id,
+            actual_amount=actual_amount,
+            reason=reason.value,
+        )
+        logger.info(
+            "Reservation settled: reservation_id=%s, actual_amount=%s, balance=%s",
+            reservation_id,
+            actual_amount,
+            balance.total_credits,
+        )
+        await self._check_low_balance_internal(balance.user_id, balance)
+        return self._balance_snapshot(balance)
+
+    async def release(self, reservation_id: str) -> dict[str, Any]:
+        """Release a held reservation without deducting credits.
+
+        Returns the reserved amount to available balance. Idempotent by
+        ``reservation_id`` (double-release is a no-op).
+
+        Args:
+            reservation_id: The reservation to release.
+
+        Returns:
+            The updated credit balance snapshot.
+        """
+        balance = await self._repository.release(reservation_id=reservation_id)
+        logger.info(
+            "Reservation released: reservation_id=%s, reserved=%s",
+            reservation_id,
+            balance.reserved_credits,
+        )
+        return self._balance_snapshot(balance)
+
+    def _balance_snapshot(self, balance: CreditBalance) -> dict[str, Any]:
+        """Build a serializable balance snapshot for reservation operations."""
+        return {
+            "user_id": balance.user_id,
+            "total_credits": balance.total_credits,
+            "reserved_credits": balance.reserved_credits,
+            "available_credits": balance.available_credits,
+        }
 
     async def get_transaction_history(
         self,
@@ -279,29 +431,45 @@ class BillingService:
             cost_per_minute = self._settings.billing_transcription_cost_per_minute
             minutes_remaining = available / cost_per_minute if cost_per_minute > 0 else 0
 
-            LowBalanceDetected(
-                event_id=new_id("evt"),
-                user_id=user_id,
-                current_balance=available,
-                threshold=threshold,
-                equivalent_minutes=minutes_remaining,
+            # Emit the event; the composition-root publisher turns a
+            # LowBalanceDetected into an actual queued low-balance notification
+            # (consumed by the notification worker and delivered via NotifierPort).
+            await self._publish(
+                LowBalanceDetected(
+                    event_id=self._ids.new_id("evt"),
+                    user_id=user_id,
+                    current_balance=available,
+                    threshold=threshold,
+                    equivalent_minutes=minutes_remaining,
+                )
             )
             logger.warning(
                 f"Low balance detected: user_id={user_id}, balance={available}, "
                 f"threshold={threshold}"
             )
-            # TODO: Publish event to notification queue
 
     async def grant_welcome_credits(self, user_id: str) -> CreditBalance | None:
         """
-        Grant welcome credits to new user.
+        Grant welcome credits to a new user — exactly once per user.
+
+        Uses a deterministic idempotency key (``welcome:{user_id}``) so duplicate
+        or concurrent grants credit the user exactly once. Exactly-once is
+        guaranteed by the DB-enforced unique ledger idempotency_key (atomic in
+        :meth:`add_credits`), not by a check-then-set flag.
 
         Returns:
-            Updated balance if credits were granted, None if already granted
+            Updated balance if credits were granted, ``None`` if already granted.
         """
-        # Check if already granted (this should be checked at a higher level)
         welcome_amount = self._settings.billing_welcome_credits
         expiration_days = self._settings.billing_welcome_credits_expire_days
+        idempotency_key = f"welcome:{user_id}"
+
+        # Short-circuit for callers that want to know whether this call granted
+        # (e.g. to send a one-time welcome message). This is advisory only — the
+        # money guarantee is the unique ledger key enforced atomically below, so
+        # a lost race here never produces a double grant.
+        if await self._repository.event_already_processed(idempotency_key):
+            return None
 
         balance = await self.add_credits(
             user_id=user_id,
@@ -310,6 +478,7 @@ class BillingService:
             transaction_id=None,
             expiration_days=expiration_days,
             metadata={"welcome_grant": True},
+            idempotency_key=idempotency_key,
         )
 
         logger.info(f"Welcome credits granted: user_id={user_id}, amount={welcome_amount}")

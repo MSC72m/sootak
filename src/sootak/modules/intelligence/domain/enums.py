@@ -5,6 +5,11 @@ class IntelligenceOutputType(StrEnum):
     SUMMARY = "summary"
     TASKS = "tasks"
     TRANSLATION = "translation"
+    CHAPTERS = "chapters"
+
+
+class ChaptersMode(StrEnum):
+    DEFAULT = "default"
 
 
 class IntelligenceRunStatus(StrEnum):

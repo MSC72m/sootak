@@ -203,17 +203,21 @@ class TestTokenHashing:
 
         assert len(stored_tokens) > 0
 
-        # Token hash should not equal the plaintext token
+        # No row may ever store the plaintext token (global invariant).
         for stored_token in stored_tokens:
             assert stored_token.token_hash != token
 
-            # Token hash should be a SHA256 hash (64 hex characters)
-            assert len(stored_token.token_hash) == 64
-            assert all(c in "0123456789abcdef" for c in stored_token.token_hash)
-
-            # Verify hash matches expected hash
-            expected_hash = hashlib.sha256(token.encode()).hexdigest()
-            assert stored_token.token_hash == expected_hash
+        # This test's token must be persisted as its SHA256 hash exactly once.
+        # (Scope to this token's row: the shared migrated DB may legitimately hold
+        # tokens minted by other tests, so asserting over every global row would be
+        # a test-isolation bug, not a security property.)
+        expected_hash = hashlib.sha256(token.encode()).hexdigest()
+        matching = [t for t in stored_tokens if t.token_hash == expected_hash]
+        assert len(matching) == 1, (
+            f"expected exactly one stored row for this token, got {len(matching)}"
+        )
+        assert len(matching[0].token_hash) == 64
+        assert all(c in "0123456789abcdef" for c in matching[0].token_hash)
 
 
 class TestJWTSignatureVerification:

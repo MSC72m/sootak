@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sootak.common.config import get_settings
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
-from sootak.modules.billing.application.entitlement_service import EntitlementService
 from sootak.modules.intelligence.application.services import (
+    ChaptersService,
     SummaryService,
     TasksService,
     TranslationService,
@@ -17,10 +17,18 @@ from sootak.modules.intelligence.application.services import (
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.application.upload_service import UploadService
+from sootak.modules.transcription.infrastructure.billing_adapter import (
+    NoopTranscriptionBilling,
+    TranscriptionBillingAdapter,
+)
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
 from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_entitlement_service,
+)
 from sootak.platform.container.providers import (
     get_asr_limit_provider as get_cached_asr_limit_provider,
     get_publisher,
@@ -47,7 +55,19 @@ def get_transcription_service(
     queue_publisher = Depends(get_publisher),
 ) -> TranscriptionService:
     repository = SqlAlchemyTranscriptionRepository(session)
-    return TranscriptionService(repository=repository, queue_publisher=queue_publisher)
+    settings = get_settings()
+    if settings.billing_enabled:
+        billing = TranscriptionBillingAdapter(
+            build_billing_service(session),
+            cost_per_minute=settings.billing_transcription_cost_per_minute,
+        )
+    else:
+        billing = NoopTranscriptionBilling()
+    return TranscriptionService(
+        repository=repository,
+        queue_publisher=queue_publisher,
+        billing=billing,
+    )
 
 
 def get_upload_service(
@@ -69,7 +89,7 @@ def get_summary_service(
         intelligence_repository=SqlAlchemyIntelligenceRepository(session),
         transcription_repository=SqlAlchemyTranscriptionRepository(session),
         queue_publisher=queue_publisher,
-        entitlement_service=EntitlementService(session),
+        entitlement_service=build_entitlement_service(session),
     )
 
 
@@ -81,7 +101,7 @@ def get_tasks_service(
         intelligence_repository=SqlAlchemyIntelligenceRepository(session),
         transcription_repository=SqlAlchemyTranscriptionRepository(session),
         queue_publisher=queue_publisher,
-        entitlement_service=EntitlementService(session),
+        entitlement_service=build_entitlement_service(session),
     )
 
 
@@ -93,7 +113,19 @@ def get_translation_service(
         intelligence_repository=SqlAlchemyIntelligenceRepository(session),
         transcription_repository=SqlAlchemyTranscriptionRepository(session),
         queue_publisher=queue_publisher,
-        entitlement_service=EntitlementService(session),
+        entitlement_service=build_entitlement_service(session),
+    )
+
+
+def get_chapters_service(
+    session: AsyncSession = Depends(get_db_session),
+    queue_publisher = Depends(get_publisher),
+) -> ChaptersService:
+    return ChaptersService(
+        intelligence_repository=SqlAlchemyIntelligenceRepository(session),
+        transcription_repository=SqlAlchemyTranscriptionRepository(session),
+        queue_publisher=queue_publisher,
+        entitlement_service=build_entitlement_service(session),
     )
 
 
@@ -173,3 +205,58 @@ async def get_current_bearer_token(
             detail="Missing bearer token",
         )
     return credentials.credentials
+
+
+def get_transcription_repository(
+    session: AsyncSession = Depends(get_db_session),
+) -> SqlAlchemyTranscriptionRepository:
+    """Read-only repository handle used by ownership guards.
+
+    Kept separate from :func:`get_transcription_service` so authorization
+    checks can resolve resource owners without constructing the full service
+    (and its billing/queue collaborators).
+    """
+    return SqlAlchemyTranscriptionRepository(session)
+
+
+async def require_transcription_owner(
+    transcription_id: str,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    repository: Annotated[
+        SqlAlchemyTranscriptionRepository, Depends(get_transcription_repository)
+    ],
+) -> str:
+    """Authorize the caller as the owner of ``transcription_id``.
+
+    Returns the authenticated ``user_id`` on success. Responds with 404 for
+    both missing rows and rows owned by another user so resource existence is
+    never disclosed across accounts (IDOR hardening).
+    """
+    entity = await repository.get_by_id(transcription_id)
+    if entity is None or entity.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="transcription not found",
+        )
+    return user_id
+
+
+async def require_upload_owner(
+    upload_id: str,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    repository: Annotated[
+        SqlAlchemyTranscriptionRepository, Depends(get_transcription_repository)
+    ],
+) -> str:
+    """Authorize the caller as the owner of ``upload_id``.
+
+    Returns the authenticated ``user_id`` on success. Responds with 404 for
+    both missing sessions and sessions owned by another user (IDOR hardening).
+    """
+    upload_session = await repository.get_upload_session(upload_id=upload_id)
+    if upload_session is None or upload_session.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="upload session not found",
+        )
+    return user_id

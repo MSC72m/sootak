@@ -9,7 +9,6 @@ import pytest
 from sootak.platform.ai_client import (
     AIClient,
     AssistantTurn,
-    ChatMessage,
     StreamChunk,
     ToolCall,
     ToolLoopAgent,
@@ -20,6 +19,8 @@ from sootak.platform.ai_client import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
+
+    from sootak.platform.ai_client import ChatMessage
 
 
 class AddToolInput(BaseModel):

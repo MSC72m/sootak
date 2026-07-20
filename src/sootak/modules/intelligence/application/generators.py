@@ -3,6 +3,7 @@ import re
 from pydantic import BaseModel, ValidationError
 
 from sootak.modules.intelligence.application.schemas import (
+    ChaptersModelOutput,
     SummaryModelOutput,
     TaskItem,
     TasksModelOutput,
@@ -115,3 +116,22 @@ class TranslationGenerator:
         if not isinstance(result, TranslationModelOutput):
             raise ValueError(f"unexpected model output type: {type(result).__name__}")
         return result
+
+
+class ChaptersGenerator:
+    def __init__(self, *, ai_client: AIClient, prompts: PromptManager | None = None) -> None:
+        self._gen = FeatureGenerator(ai_client=ai_client, prompts=prompts)
+
+    async def generate(self, *, transcript: str) -> ChaptersModelOutput:
+        result = await self._gen.generate(
+            prompt_key="chapters",
+            response_model=ChaptersModelOutput,
+            transcript=transcript,
+        )
+        if not isinstance(result, ChaptersModelOutput):
+            raise ValueError(f"unexpected model output type: {type(result).__name__}")
+        return result
+
+    @staticmethod
+    def chapters_from_output(output: ChaptersModelOutput) -> list[dict[str, object]]:
+        return [chapter.model_dump() for chapter in output.chapters]

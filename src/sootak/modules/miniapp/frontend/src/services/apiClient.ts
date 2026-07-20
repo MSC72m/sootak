@@ -106,7 +106,7 @@ export interface TransactionsResponse {
 
 export interface PurchaseInitiateRequest {
   type?: 'subscription' | 'top_up';
-  plan_id: string;
+  plan_id?: string;
   credits?: number;
   payment_method: 'zarinpal' | 'bale_wallet';
 }
@@ -116,6 +116,60 @@ export interface PurchaseInitiateResponse {
   payment_url?: string;
   authority?: string;
   invoice_message_id?: number;
+  status?: string;
+}
+
+/**
+ * Transcription API types matching backend response shapes
+ */
+export interface TranscriptionItemResponse {
+  id: string;
+  title: string | null;
+  status: string;
+  source_channel: string;
+  duration_sec: number;
+  progress_percentage: number;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  canceled_at: string | null;
+  failure_cause: string | null;
+  failure_message: string | null;
+}
+
+export interface TranscriptionDetailResponse extends TranscriptionItemResponse {
+  transcript_text: string;
+  ai_outputs: Record<string, AiOutputResponse | null> | null;
+}
+
+export interface AiOutputResponse {
+  status: string | null;
+  text: string | null;
+  payload: Record<string, unknown> | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string | null;
+  completed_at: string | null;
+}
+
+export interface TranscriptionListResponse {
+  transcriptions: TranscriptionItemResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CreateAiResponse {
+  ai_run_id: string;
+  transcription_id: string;
+  output_type: string;
+  status: string;
+  result_url?: string;
+}
+
+export interface UpdateTitleRequest {
+  id: string;
+  title: string;
 }
 
 /**
@@ -247,11 +301,80 @@ class ApiClient {
     }
   }
 
-  /**
-   * Make an authenticated request to the API
-   * @private
-   */
-  private async authenticatedRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+/**
+ * Get list of transcriptions for current user
+ */
+async listTranscriptions(limit: number = 50, offset: number = 0): Promise<TranscriptionListResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions?limit=${limit}&offset=${offset}`);
+}
+
+/**
+ * Get a single transcription with full text and AI outputs
+ */
+async getTranscription(id: string): Promise<TranscriptionDetailResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}`);
+}
+
+/**
+ * Update transcription title
+ */
+async updateTranscriptionTitle(id: string, title: string): Promise<TranscriptionItemResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+}
+
+/**
+ * Trigger AI summary generation
+ */
+async triggerSummary(id: string): Promise<CreateAiResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}/summary`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+/**
+ * Trigger AI tasks generation
+ */
+async triggerTasks(id: string): Promise<CreateAiResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+/**
+ * Trigger AI translation
+ */
+async triggerTranslation(id: string): Promise<CreateAiResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}/translation`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target_language: 'en' }),
+  });
+}
+
+/**
+ * Trigger AI chapters generation
+ */
+async triggerChapters(id: string): Promise<CreateAiResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}/chapters`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+/**
+ * Make an authenticated request to the API
+ * @private
+ */
+private async authenticatedRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
     const token = this.getToken();
     if (!token) {
       throw new Error('احراز هویت نشده‌اید. لطفاً دوباره وارد شوید.');

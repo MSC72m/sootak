@@ -135,13 +135,18 @@ async def revoke_token(
     """Revoke the bearer session token."""
     try:
         await auth_service.revoke_token(token, session)
-        return TokenRevokeResponse(
-            success=True,
-            message="Token revoked successfully",
-        )
     except Exception as exc:
+        # D3: previously this returned HTTP 200 with ``success: false`` so clients
+        # could not distinguish success from failure by status code. Surface a
+        # proper 5xx through the app's error envelope instead (the details of the
+        # underlying error are logged, not leaked to the caller).
         logger.error(f"Token revocation failed: {exc}")
-        return TokenRevokeResponse(
-            success=False,
-            message=f"Token revocation failed: {exc!s}",
-        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="token revocation failed",
+        ) from exc
+
+    return TokenRevokeResponse(
+        success=True,
+        message="Token revoked successfully",
+    )

@@ -1,0 +1,8 @@
+{
+  "data": {},
+  "errors": {
+    "message": "Session is not valid, session is not active paid try.",
+    "code": -51,
+    "validations": []
+  }
+}

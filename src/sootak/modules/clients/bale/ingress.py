@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from enum import StrEnum
 import logging
 
 from aiogram import Bot, Dispatcher, F
@@ -8,6 +9,7 @@ from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
+import httpx
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.bale.delivery import BaleDelivery
@@ -39,6 +41,208 @@ async def _safe_callback_answer(callback: CallbackQuery, text: str) -> None:
             )
             return
         raise
+
+
+# --------------------------------------------------------------------------- #
+# AI feature error taxonomy (audit C3)
+#
+# The Bale AI callbacks (summary / tasks / translation / ai_confirm / check_ai)
+# previously caught a bare ``Exception`` and showed ONE generic Persian message
+# for every failure — entitlement, insufficient credits, rate limit, and
+# provider/timeout errors all looked identical, which is confusing for users and
+# opaque to operators. The backend API surfaces these as distinct HTTP status
+# codes (``402`` insufficient credits, ``403`` not-entitled / feature-not-
+# available, ``429`` rate limit) via ``httpx.HTTPStatusError``, and the
+# entitlement layer tags its exceptions with an ``error_code``. We classify on
+# both signals so the user gets a distinct, actionable message and the log keeps
+# the full traceback.
+# --------------------------------------------------------------------------- #
+
+_AI_ERROR_MSG_NOT_ENTITLED = (
+    "این ویژگی در پلن فعلی شما فعال نیست. برای فعال‌سازی، پلن خود را ارتقا دهید: /plans"
+)
+_AI_ERROR_MSG_INSUFFICIENT_CREDITS = (
+    "اعتبار کافی برای این پردازش ندارید. لطفاً ابتدا اعتبار خریداری کنید: /balance"
+)
+_AI_ERROR_MSG_RATE_LIMIT = (
+    "تعداد درخواست‌های شما بیش از حد مجاز است. لطفاً کمی صبر کنید و دوباره تلاش کنید."
+)
+_AI_ERROR_MSG_GENERIC = "خطا در پردازش درخواست. لطفاً دوباره تلاش کنید."
+
+
+class AiErrorKind(StrEnum):
+    """Distinct, user-actionable categories for an AI-feature failure (C3)."""
+
+    NOT_ENTITLED = "not_entitled"
+    INSUFFICIENT_CREDITS = "insufficient_credits"
+    RATE_LIMIT = "rate_limit"
+    GENERIC = "generic"
+
+
+_AI_ERROR_MESSAGES: dict[AiErrorKind, str] = {
+    AiErrorKind.NOT_ENTITLED: _AI_ERROR_MSG_NOT_ENTITLED,
+    AiErrorKind.INSUFFICIENT_CREDITS: _AI_ERROR_MSG_INSUFFICIENT_CREDITS,
+    AiErrorKind.RATE_LIMIT: _AI_ERROR_MSG_RATE_LIMIT,
+    AiErrorKind.GENERIC: _AI_ERROR_MSG_GENERIC,
+}
+
+_AI_ERROR_TOASTS: dict[AiErrorKind, str] = {
+    AiErrorKind.NOT_ENTITLED: "این ویژگی در پلن شما فعال نیست",
+    AiErrorKind.INSUFFICIENT_CREDITS: "اعتبار کافی ندارید",
+    AiErrorKind.RATE_LIMIT: "محدودیت تعداد درخواست",
+    AiErrorKind.GENERIC: "خطا در پردازش",
+}
+
+# ``error_code`` strings emitted by the billing entitlement layer.
+_AI_ERROR_CODE_KINDS: dict[str, AiErrorKind] = {
+    "feature_not_available": AiErrorKind.NOT_ENTITLED,
+    "insufficient_credits": AiErrorKind.INSUFFICIENT_CREDITS,
+    "rate_limit_exceeded": AiErrorKind.RATE_LIMIT,
+}
+
+# HTTP status codes surfaced by the Bale backend API client.
+_AI_ERROR_STATUS_KINDS: dict[int, AiErrorKind] = {
+    402: AiErrorKind.INSUFFICIENT_CREDITS,
+    403: AiErrorKind.NOT_ENTITLED,
+    429: AiErrorKind.RATE_LIMIT,
+}
+
+
+def _classify_ai_error(exc: BaseException) -> AiErrorKind:
+    """Map an AI-handler failure onto a distinct :class:`AiErrorKind`."""
+    error_code = getattr(exc, "error_code", None)
+    if isinstance(error_code, str):
+        kind = _AI_ERROR_CODE_KINDS.get(error_code)
+        if kind is not None:
+            return kind
+    if isinstance(exc, httpx.HTTPStatusError):
+        kind = _AI_ERROR_STATUS_KINDS.get(exc.response.status_code)
+        if kind is not None:
+            return kind
+    return AiErrorKind.GENERIC
+
+
+def _ai_error_message(exc: BaseException, *, feature_label: str | None = None) -> str:
+    """Return the actionable Persian message for ``exc``.
+
+    A generic failure keeps its per-feature wording (e.g. "خلاصه ناموفق بود…")
+    when ``feature_label`` is supplied; the entitlement/credit/rate-limit
+    categories always use their specific, category-level message.
+    """
+    kind = _classify_ai_error(exc)
+    if kind is AiErrorKind.GENERIC and feature_label:
+        return f"{feature_label} ناموفق بود. لطفاً دوباره تلاش کنید."
+    return _AI_ERROR_MESSAGES[kind]
+
+
+def _ai_error_toast(exc: BaseException, *, generic_toast: str | None = None) -> str:
+    """Return the short callback-answer toast for ``exc``."""
+    kind = _classify_ai_error(exc)
+    if kind is AiErrorKind.GENERIC and generic_toast:
+        return generic_toast
+    return _AI_ERROR_TOASTS[kind]
+
+
+async def _handle_ai_callback_error(
+    command_service: "BaleCommandService",
+    callback: CallbackQuery,
+    exc: BaseException,
+    *,
+    feature_label: str | None,
+    log_message: str,
+    generic_toast: str | None = None,
+) -> None:
+    """Log an AI-handler failure and deliver a distinct, actionable message (C3)."""
+    logger.exception(log_message)
+    await _safe_callback_answer(callback, _ai_error_toast(exc, generic_toast=generic_toast))
+    if callback.message is None:
+        return
+    await command_service.send_error_message(
+        chat_id=str(callback.message.chat.id),
+        text=_ai_error_message(exc, feature_label=feature_label),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Inbound media size ceiling (audit B3)
+# --------------------------------------------------------------------------- #
+def _oversized_media_message(max_upload_bytes: int) -> str:
+    """Persian rejection message for media exceeding the configured ceiling."""
+    max_mb = max_upload_bytes / (1024 * 1024)
+    return (
+        f"حجم فایل ارسالی بیش از حد مجاز است. حداکثر حجم قابل قبول {max_mb:.0f} مگابایت است. "
+        "لطفاً فایل کوچک‌تری ارسال کنید."
+    )
+
+
+async def _process_media(
+    command_service: "BaleCommandService",
+    message: Message,
+    *,
+    max_upload_bytes: int,
+) -> None:
+    """Validate and enqueue an inbound media message.
+
+    Enforces a configurable upload-size ceiling (``max_upload_bytes``; ``0``
+    disables it) BEFORE enqueue so oversized/abusive uploads never reach the ASR
+    or storage pipeline (audit B3).
+    """
+    chat_id = str(message.chat.id)
+    media = message.voice or message.audio or message.document
+    if media is None:
+        logger.warning("media update matched but no voice/audio/document payload chat_id=%s", chat_id)
+        return
+
+    file_id = media.file_id
+    file_size = int(getattr(media, "file_size", 0) or 0)
+    file_name = _resolve_filename(message)
+    logger.info(
+        "received media from bale chat_id=%s file_id=%s file_size=%s file_name=%s",
+        chat_id,
+        file_id,
+        file_size,
+        file_name,
+        extra={
+            "trace_id": "n/a",
+            "chat_id": chat_id,
+            "transcription_id": "n/a",
+            "message_id": str(message.message_id),
+        },
+    )
+
+    if max_upload_bytes > 0 and file_size > max_upload_bytes:
+        logger.warning(
+            "rejecting oversized bale media chat_id=%s file_size=%s max=%s",
+            chat_id,
+            file_size,
+            max_upload_bytes,
+            extra={
+                "trace_id": "n/a",
+                "chat_id": chat_id,
+                "transcription_id": "n/a",
+                "message_id": str(message.message_id),
+            },
+        )
+        await command_service.send_error_message(
+            chat_id=chat_id,
+            text=_oversized_media_message(max_upload_bytes),
+        )
+        return
+
+    try:
+        await command_service.enqueue_media_ingest(
+            chat_id=chat_id,
+            file_id=file_id,
+            filename=file_name,
+            file_size_bytes=max(1, file_size),
+            update_key=f"msg:{chat_id}:{message.message_id}:media",
+        )
+    except Exception:
+        logger.exception(f"Error enqueueing media ingest for chat_id={chat_id}")
+        await command_service.send_error_message(
+            chat_id=chat_id,
+            text="خطا در پردازش فایل صوتی. لطفاً دوباره ارسال کنید.",
+        )
 
 
 def _build_bot() -> Bot:
@@ -291,12 +495,14 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
             )
-        except Exception:
-            logger.exception(f"Error showing summary for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در تولید خلاصه")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در تولید خلاصه. لطفاً دوباره تلاش کنید.",
+        except Exception as exc:
+            await _handle_ai_callback_error(
+                command_service,
+                callback,
+                exc,
+                feature_label="خلاصه",
+                log_message=f"Error showing summary for chat_id={chat_id}",
+                generic_toast="خطا در تولید خلاصه",
             )
 
     @dp.callback_query(F.data.startswith("tasks:"))
@@ -312,12 +518,14 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
             )
-        except Exception:
-            logger.exception(f"Error showing tasks for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در استخراج وظایف")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در استخراج وظایف. لطفاً دوباره تلاش کنید.",
+        except Exception as exc:
+            await _handle_ai_callback_error(
+                command_service,
+                callback,
+                exc,
+                feature_label="استخراج وظایف",
+                log_message=f"Error showing tasks for chat_id={chat_id}",
+                generic_toast="خطا در استخراج وظایف",
             )
 
     @dp.callback_query(F.data.startswith("translation:"))
@@ -333,12 +541,14 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
             )
-        except Exception:
-            logger.exception(f"Error showing translation languages for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در نمایش زبان‌ها")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در نمایش زبان‌ها. لطفاً دوباره تلاش کنید.",
+        except Exception as exc:
+            await _handle_ai_callback_error(
+                command_service,
+                callback,
+                exc,
+                feature_label="نمایش زبان‌ها",
+                log_message=f"Error showing translation languages for chat_id={chat_id}",
+                generic_toast="خطا در نمایش زبان‌ها",
             )
 
     @dp.callback_query(F.data.startswith("translate_lang:"))
@@ -355,12 +565,14 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 transcription_id=transcription_id,
                 lang=lang,
             )
-        except Exception:
-            logger.exception(f"Error handling translation language for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در انتخاب زبان")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در انتخاب زبان. لطفاً دوباره تلاش کنید.",
+        except Exception as exc:
+            await _handle_ai_callback_error(
+                command_service,
+                callback,
+                exc,
+                feature_label="انتخاب زبان",
+                log_message=f"Error handling translation language for chat_id={chat_id}",
+                generic_toast="خطا در انتخاب زبان",
             )
 
     @dp.callback_query(F.data.startswith("translate_cancel:"))
@@ -388,12 +600,14 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 chat_id=chat_id,
                 confirmation_id=confirmation_id,
             )
-        except Exception:
-            logger.exception(f"Error handling AI confirm for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در ایجاد درخواست")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در ایجاد درخواست. لطفاً دوباره تلاش کنید.",
+        except Exception as exc:
+            await _handle_ai_callback_error(
+                command_service,
+                callback,
+                exc,
+                feature_label="ایجاد درخواست",
+                log_message=f"Error handling AI confirm for chat_id={chat_id}",
+                generic_toast="خطا در ایجاد درخواست",
             )
 
     @dp.callback_query(F.data.startswith("ai_cancel:"))
@@ -427,12 +641,14 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 feature_type=feature_type,
                 target_language=target_language,
             )
-        except Exception:
-            logger.exception(f"Error checking AI result for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در بررسی نتیجه")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در بررسی نتیجه. لطفاً دوباره تلاش کنید.",
+        except Exception as exc:
+            await _handle_ai_callback_error(
+                command_service,
+                callback,
+                exc,
+                feature_label="بررسی نتیجه",
+                log_message=f"Error checking AI result for chat_id={chat_id}",
+                generic_toast="خطا در بررسی نتیجه",
             )
 
     @dp.callback_query(F.data.startswith("nav:"))
@@ -477,44 +693,89 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 text="خطا در انجام عملیات. لطفاً دوباره تلاش کنید.",
             )
 
-    @dp.message(F.voice | F.audio | F.document)
-    async def on_media(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        media = message.voice or message.audio or message.document
-        if media is None:
-            logger.warning("media update matched but no voice/audio/document payload chat_id=%s", chat_id)
+    @dp.callback_query(F.data == "show_plans")
+    async def on_show_plans(callback: CallbackQuery) -> None:
+        if callback.message is None:
             return
-
-        file_id = media.file_id
-        file_size = int(getattr(media, "file_size", 0) or 0)
-        file_name = _resolve_filename(message)
-        logger.info(
-            "received media from bale chat_id=%s file_id=%s file_size=%s file_name=%s",
-            chat_id,
-            file_id,
-            file_size,
-            file_name,
-            extra={
-                "trace_id": "n/a",
-                "chat_id": chat_id,
-                "transcription_id": "n/a",
-                "message_id": str(message.message_id),
-            },
-        )
+        await _safe_callback_answer(callback, "در حال بارگذاری پلن‌ها")
+        chat_id = str(callback.message.chat.id)
         try:
-            await command_service.enqueue_media_ingest(
-                chat_id=chat_id,
-                file_id=file_id,
-                filename=file_name,
-                file_size_bytes=max(1, file_size),
-                update_key=f"msg:{chat_id}:{message.message_id}:media",
-            )
+            await command_service.plans(chat_id=chat_id)
         except Exception:
-            logger.exception(f"Error enqueueing media ingest for chat_id={chat_id}")
+            logger.exception(f"Error showing plans for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در نمایش پلن‌ها")
+
+    @dp.callback_query(F.data.startswith("open_app:"))
+    async def on_open_app(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال باز کردن داشبورد")
+        chat_id = str(callback.message.chat.id)
+        view = callback.data.split(":", 1)[1] or None
+        try:
+            await command_service.open_app_view(chat_id=chat_id, view=view)
+        except Exception:
+            logger.exception(f"Error opening app view for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در باز کردن داشبورد")
+
+    @dp.callback_query(F.data.startswith("purchase_plan:"))
+    async def on_purchase_plan(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال آماده‌سازی پرداخت")
+        chat_id = str(callback.message.chat.id)
+        plan_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.choose_payment_method(chat_id=chat_id, plan_id=plan_id)
+        except Exception:
+            logger.exception(f"Error preparing purchase for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در آماده‌سازی پرداخت")
             await command_service.send_error_message(
                 chat_id=chat_id,
-                text="خطا در پردازش فایل صوتی. لطفاً دوباره ارسال کنید.",
+                text="خطا در آماده‌سازی پرداخت. لطفاً دوباره تلاش کنید.",
             )
+
+    @dp.callback_query(F.data.startswith("pay_zp:"))
+    async def on_pay_zarinpal(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال ایجاد لینک پرداخت")
+        chat_id = str(callback.message.chat.id)
+        plan_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.purchase_plan_zarinpal(chat_id=chat_id, plan_id=plan_id)
+        except Exception:
+            logger.exception(f"Error initiating Zarinpal purchase for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در ایجاد لینک پرداخت")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در ایجاد لینک پرداخت. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.callback_query(F.data.startswith("pay_bw:"))
+    async def on_pay_bale_wallet(callback: CallbackQuery) -> None:
+        if callback.message is None or not callback.data:
+            return
+        await _safe_callback_answer(callback, "در حال ارسال فاکتور")
+        chat_id = str(callback.message.chat.id)
+        plan_id = callback.data.split(":", 1)[1]
+        try:
+            await command_service.purchase_plan_bale_wallet(chat_id=chat_id, plan_id=plan_id)
+        except Exception:
+            logger.exception(f"Error initiating Bale wallet purchase for chat_id={chat_id}")
+            await _safe_callback_answer(callback, "خطا در ارسال فاکتور")
+            await command_service.send_error_message(
+                chat_id=chat_id,
+                text="خطا در ارسال فاکتور پرداخت. لطفاً دوباره تلاش کنید.",
+            )
+
+    @dp.message(F.voice | F.audio | F.document)
+    async def on_media(message: Message) -> None:
+        await _process_media(
+            command_service,
+            message,
+            max_upload_bytes=get_settings().bale_max_upload_bytes,
+        )
 
     @dp.pre_checkout_query()
     async def on_pre_checkout_query(pre_checkout_query: PreCheckoutQuery) -> None:

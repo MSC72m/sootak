@@ -1,27 +1,160 @@
 """Mini app billing endpoints."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.app.api.dependencies import get_current_user_id, get_db_session
-from sootak.modules.billing.application.entitlement_service import EntitlementService
-from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.enums import TransactionStatus
-from sootak.modules.billing.infrastructure.repositories import (
-    PlanRepository,
-    TransactionRepository,
+from sootak.app.api.dependencies import (
+    get_current_auth_payload,
+    get_current_user_id,
+    get_db_session,
+)
+from sootak.common.config import get_settings
+from sootak.modules.billing.domain.enums import DeductionReason, TransactionStatus
+from sootak.modules.billing.infrastructure.models import (
+    CreditLedgerModel,
+    TransactionModel,
+)
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_entitlement_service,
+    build_payment_service,
+    build_plan_repository,
+    build_transaction_repository,
 )
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/miniapp", tags=["miniapp-billing"])
+
+
+async def get_current_bale_chat_id(
+    payload: Annotated[dict[str, Any], Depends(get_current_auth_payload)],
+) -> int:
+    """Resolve the caller's real Bale chat id from the authenticated session.
+
+    In a Bale (Telegram-compatible) private chat with the bot, the chat id equals
+    the user's numeric Bale id. That id is carried as ``provider_user_id`` in the
+    validated session token, so we can derive the delivery chat id server-side.
+
+    This replaces the ``chat_id = 0  # Placeholder`` used in the wallet
+    purchase/initiate path (audit finding D1), which meant the invoice could not
+    be delivered to the real chat.
+    """
+    if payload.get("provider_name") != "bale":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bale Wallet payments require a Bale-authenticated session",
+        )
+    provider_user_id = payload.get("provider_user_id")
+    try:
+        return int(provider_user_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Could not resolve a Bale chat id from the session identity",
+        ) from None
+
+
+async def _current_period_start() -> datetime:
+    """Start of the current billing period (current UTC calendar month)."""
+    now = datetime.now(UTC)
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+async def _compute_usage_summary(
+    session: AsyncSession, user_id: str, cost_per_minute: int
+) -> "UsageSummary":
+    """Summarize the current period's usage straight from the credit ledger.
+
+    Sums the ``deduction`` ledger rows in the current period so the reported
+    figure always reconciles with the append-only ledger (Req 8 / Req 10:
+    "totals reconcile with ledger") — no separate, drift-prone counter.
+    """
+    period_start = await _current_period_start()
+    total_used = await session.scalar(
+        select(func.coalesce(func.sum(CreditLedgerModel.amount), 0)).where(
+            CreditLedgerModel.user_id == user_id,
+            CreditLedgerModel.transaction_type == "deduction",
+            CreditLedgerModel.created_at >= period_start,
+        )
+    )
+    credits_used = int(total_used or 0)
+    minutes = round(credits_used / cost_per_minute, 2) if cost_per_minute > 0 else 0.0
+    return UsageSummary(
+        current_period_credits_used=credits_used,
+        current_period_minutes=minutes,
+        period_start=period_start,
+    )
+
+
+async def _fetch_usage_page(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    limit: int,
+    offset: int,
+    start_date: datetime | None,
+    end_date: datetime | None,
+    cost_per_minute: int,
+) -> tuple[list["UsageEntry"], int]:
+    """Return one page of usage entries plus the *real* total row count.
+
+    Usage is derived from the credit ledger's ``deduction`` entries (the source
+    of truth) rather than the removed placeholder ``get_usage_history`` (audit
+    finding D2/c). The total is a real ``COUNT(*)`` over the same filter, not the
+    page length, so pagination is correct.
+    """
+    conditions = [
+        CreditLedgerModel.user_id == user_id,
+        CreditLedgerModel.transaction_type == "deduction",
+    ]
+    if start_date is not None:
+        conditions.append(CreditLedgerModel.created_at >= start_date)
+    if end_date is not None:
+        conditions.append(CreditLedgerModel.created_at <= end_date)
+
+    total = await session.scalar(
+        select(func.count()).select_from(CreditLedgerModel).where(*conditions)
+    )
+
+    result = await session.execute(
+        select(CreditLedgerModel)
+        .where(*conditions)
+        .order_by(CreditLedgerModel.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = result.scalars().all()
+
+    entries: list[UsageEntry] = []
+    for row in rows:
+        is_transcription = row.source == DeductionReason.TRANSCRIPTION.value
+        extra = row.extra_data or {}
+        duration = extra.get("duration_sec")
+        entries.append(
+            UsageEntry(
+                id=row.id,
+                type="transcription" if is_transcription else "ai_feature",
+                transcription_id=row.reference_id if is_transcription else None,
+                duration_sec=float(duration) if duration is not None else None,
+                feature_type=None
+                if is_transcription
+                else (extra.get("feature_type") or row.source),
+                credits_deducted=row.amount,
+                equivalent_minutes=round(row.amount / cost_per_minute, 2)
+                if cost_per_minute > 0
+                else None,
+                created_at=row.created_at,
+            )
+        )
+    return entries, int(total or 0)
 
 
 # Request/Response Schemas
@@ -139,6 +272,10 @@ class PurchaseInitiationResponse(BaseModel):
     payment_url: str | None = None
     authority: str | None = None
     invoice_message_id: int | None = None
+    status: str | None = Field(
+        None,
+        description="Gateway-side status (e.g. 'invoice_sent' for Bale Wallet)",
+    )
 
 
 class TransactionInfo(BaseModel):
@@ -196,8 +333,8 @@ async def get_balance(
 
     Returns user's credit balance, current plan, and usage statistics.
     """
-    billing_service = BillingService(session)
-    entitlement_service = EntitlementService(session)
+    billing_service = build_billing_service(session)
+    entitlement_service = build_entitlement_service(session)
 
     # Get balance
     balance_data = await billing_service.get_credit_balance(user_id)
@@ -224,8 +361,12 @@ async def get_balance(
             features=PlanFeatures(**plan_data["features"]),
         )
 
-    # TODO: Implement usage summary calculation
-    usage_summary = None
+    # Usage summary for the current period, derived from the credit ledger so it
+    # always reconciles with recorded deductions (audit D2 — no more None TODO).
+    settings = get_settings()
+    usage_summary = await _compute_usage_summary(
+        session, user_id, settings.billing_transcription_cost_per_minute
+    )
 
     return BalanceResponse(
         balance=balance_info,
@@ -246,36 +387,23 @@ async def get_usage_history(
     """
     Get usage history with filtering.
 
-    Returns list of transcription and AI feature usage events.
+    Returns list of transcription and AI feature usage events, sourced from the
+    credit ledger's deduction entries so the figures reconcile with the ledger.
     """
-    billing_service = BillingService(session)
-
-    # Get usage history
-    usage_data = await billing_service.get_usage_history(
-        user_id=user_id,
+    settings = get_settings()
+    usage_entries, total = await _fetch_usage_page(
+        session,
+        user_id,
         limit=limit,
         offset=offset,
+        start_date=start_date,
+        end_date=end_date,
+        cost_per_minute=settings.billing_transcription_cost_per_minute,
     )
-
-    # Convert to response format
-    usage_entries = []
-    for entry in usage_data:
-        usage_entries.append(
-            UsageEntry(
-                id=entry["id"],
-                type=entry["type"],
-                transcription_id=entry.get("transcription_id"),
-                duration_sec=entry.get("duration_sec"),
-                feature_type=entry.get("feature_type"),
-                credits_deducted=entry["credits_deducted"],
-                equivalent_minutes=entry.get("equivalent_minutes"),
-                created_at=entry["created_at"],
-            )
-        )
 
     return UsageHistoryResponse(
         usage=usage_entries,
-        total=len(usage_entries),  # TODO: Get actual total count
+        total=total,
         limit=limit,
         offset=offset,
     )
@@ -291,7 +419,7 @@ async def get_plans(
 
     Returns all active plans with pricing and features.
     """
-    plan_repo = PlanRepository(session)
+    plan_repo = build_plan_repository(session)
 
     # Get all active plans
     plans = await plan_repo.get_all_active_plans()
@@ -314,11 +442,16 @@ async def get_plans(
             )
         )
 
-    # Define top-up options
+    # Build top-up options from the single pricing source of truth (config;
+    # see BUG-16). No hardcoded prices here — display price == charged price.
+    settings = get_settings()
     top_up_options = [
-        TopUpOption(credits=100, price_toman=12000, price_per_credit_toman=120),
-        TopUpOption(credits=500, price_toman=55000, price_per_credit_toman=110),
-        TopUpOption(credits=1000, price_toman=100000, price_per_credit_toman=100),
+        TopUpOption(
+            credits=credits,
+            price_toman=price_toman,
+            price_per_credit_toman=round(price_toman / credits, 2) if credits > 0 else 0,
+        )
+        for credits, price_toman in sorted(settings.billing_top_up_options.items())
     ]
 
     return PlansResponse(
@@ -331,6 +464,7 @@ async def get_plans(
 async def initiate_purchase(
     request: PurchaseInitiationRequest,
     user_id: Annotated[str, Depends(get_current_user_id)],
+    chat_id: Annotated[int, Depends(get_current_bale_chat_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> PurchaseInitiationResponse:
     """
@@ -338,7 +472,7 @@ async def initiate_purchase(
 
     Creates a transaction and returns payment URL or invoice details.
     """
-    payment_service = PaymentService(session)
+    payment_service = build_payment_service(session)
 
     # Validate request
     if request.type == "subscription" and not request.plan_id:
@@ -387,19 +521,26 @@ async def initiate_purchase(
                 detail="Bale Wallet only supports subscription purchases",
             )
 
-        # TODO: Get chat_id from user context
-        chat_id = 0  # Placeholder
-
+        # Use the caller's real Bale chat id (resolved from the session identity)
+        # so the invoice is delivered to the right chat — replaces the previous
+        # ``chat_id = 0`` placeholder (audit finding D1).
         assert request.plan_id is not None
-        result = await payment_service.initiate_bale_wallet_payment(
-            user_id=user_id,
-            chat_id=chat_id,
-            plan_id=request.plan_id,
-        )
+        try:
+            result = await payment_service.initiate_bale_wallet_payment(
+                user_id=user_id,
+                chat_id=chat_id,
+                plan_id=request.plan_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
 
         return PurchaseInitiationResponse(
             transaction_id=result["transaction_id"],
             invoice_message_id=result.get("invoice_message_id"),
+            status=result.get("status"),
         )
 
     raise HTTPException(
@@ -423,8 +564,8 @@ async def get_transactions(
 
     Returns list of payment transactions with filtering options.
     """
-    transaction_repo = TransactionRepository(session)
-    plan_repo = PlanRepository(session)
+    transaction_repo = build_transaction_repository(session)
+    plan_repo = build_plan_repository(session)
 
     # Parse status filter
     status_enum = None
@@ -443,6 +584,14 @@ async def get_transactions(
         status=status_enum,
         limit=limit,
         offset=offset,
+    )
+
+    # Real total row count for correct pagination (audit D2 — was len(page)).
+    count_conditions = [TransactionModel.user_id == user_id]
+    if status_enum is not None:
+        count_conditions.append(TransactionModel.status == status_enum.value)
+    total = await session.scalar(
+        select(func.count()).select_from(TransactionModel).where(*count_conditions)
     )
 
     # Convert to response format
@@ -474,7 +623,7 @@ async def get_transactions(
 
     return TransactionsResponse(
         transactions=transaction_infos,
-        total=len(transaction_infos),  # TODO: Get actual total count
+        total=int(total or 0),
         limit=limit,
         offset=offset,
     )
@@ -491,7 +640,7 @@ async def get_receipt(
 
     Returns receipt data and download URL.
     """
-    transaction_repo = TransactionRepository(session)
+    transaction_repo = build_transaction_repository(session)
 
     # Get transaction
     transaction = await transaction_repo.get_transaction(transaction_id)
@@ -516,17 +665,21 @@ async def get_receipt(
             detail="Receipt only available for completed transactions",
         )
 
-    # Build receipt data
+    # Build receipt data. Prefer the gateway-issued receipt/reference id
+    # (``ref_id`` — persisted per BUG-14) which is the value a user reconciles
+    # against their bank/wallet statement; fall back to the raw gateway id.
     receipt_data = ReceiptData(
         user_id=transaction.user_id,
         transaction_date=transaction.completed_at or transaction.created_at,
         amount_toman=transaction.amount_toman,
         credits_added=transaction.credits_added,
         payment_method=transaction.payment_method.value,
-        payment_reference=transaction.payment_gateway_id,
+        payment_reference=transaction.ref_id or transaction.payment_gateway_id,
     )
 
-    # TODO: Generate PDF receipt and upload to storage
+    # PDF rendering + storage upload is a presentation-only enhancement tracked
+    # separately; the structured, ledger-accurate receipt_data above is the
+    # authoritative record returned to the client.
     receipt_url = None
 
     return ReceiptResponse(

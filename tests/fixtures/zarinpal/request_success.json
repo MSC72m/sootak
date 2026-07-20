@@ -1,0 +1,10 @@
+{
+  "data": {
+    "authority": "S00000000000000000000000000000e3vqwl",
+    "fee": 1000,
+    "fee_type": "Merchant",
+    "code": 100,
+    "message": "Success"
+  },
+  "errors": []
+}

@@ -53,6 +53,7 @@ class CreditSource(StrEnum):
     REFUND = "refund"
     TRANSCRIPTION = "transcription"
     AI_FEATURE = "ai_feature"
+    EXPIRATION = "expiration"
 
 
 class DeductionReason(StrEnum):
@@ -60,6 +61,14 @@ class DeductionReason(StrEnum):
 
     TRANSCRIPTION = "transcription"
     AI_FEATURE = "ai_feature"
+
+
+class ReservationState(StrEnum):
+    """Lifecycle state of a pre-paid credit reservation."""
+
+    HELD = "held"
+    SETTLED = "settled"
+    RELEASED = "released"
 
 
 class AIFeatureType(StrEnum):

@@ -132,6 +132,11 @@ class TestBugCondition:
         """
         # Import lazily
         from sootak.modules.billing.application.payment_service import PaymentService
+        from sootak.platform.container.billing_adapters import (
+            billing_clock,
+            billing_config,
+            billing_id_generator,
+        )
 
         # Try to create a mock adapter that implements the protocol
         # without inheriting from concrete adapter classes
@@ -184,7 +189,10 @@ class TestBugCondition:
                     # Fixed code path - should work
                     PaymentService(
                         session=None,  # type: ignore
-                        payment_gateways={"mock_gateway": mock_adapter}
+                        payment_gateways={"mock_gateway": mock_adapter},
+                        config=billing_config(),
+                        clock=billing_clock(),
+                        id_generator=billing_id_generator(),
                     )
                     mock_injection_works = True
                 else:

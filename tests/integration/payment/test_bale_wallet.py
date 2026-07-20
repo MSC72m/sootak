@@ -11,20 +11,37 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.application.payment_service import PaymentService
+from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import (
+    CreditSource,
     PaymentMethod,
     TransactionStatus,
 )
 from sootak.modules.billing.infrastructure.models import (
+    CreditLedgerModel,
     PlanModel,
     TransactionModel,
 )
-from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
+from sootak.modules.billing.infrastructure.payment_adapters import (
+    BALE_INVOICE_CURRENCY,
+    TOMAN_TO_RIAL,
+    BaleWalletAdapter,
+)
 from sootak.modules.billing.infrastructure.repositories import (
     TransactionRepository,
 )
-from sootak.transcription.infrastructure.models import UserModel
+from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_transaction_repository,
+)
 from tests.factories.billing_factories import create_basic_plan, create_pro_plan
+
+
+# Select these into the payment-gateway suite (`pytest -m payment`); the
+# integration marker is applied automatically by path (tests/conftest.py).
+pytestmark = pytest.mark.payment
 
 
 @pytest.fixture
@@ -78,10 +95,7 @@ async def payment_service(
     db_session: AsyncSession, bale_wallet_adapter: BaleWalletAdapter
 ) -> PaymentService:
     """Create payment service with Bale Wallet adapter."""
-    return PaymentService(
-        session=db_session,
-        payment_gateways={"bale_wallet": bale_wallet_adapter},
-    )
+    return build_payment_service(db_session, bale_wallet_adapter=bale_wallet_adapter)
 
 
 class TestBaleWalletInvoiceCreation:
@@ -107,7 +121,7 @@ class TestBaleWalletInvoiceCreation:
         assert result["status"] == "invoice_sent"
 
         # Verify transaction was created
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(result["transaction_id"])
         assert transaction is not None
         assert transaction.user_id == test_user.id
@@ -155,7 +169,7 @@ class TestBaleWalletInvoiceCreation:
                 )
 
             # Verify transaction was marked as failed
-            TransactionRepository(db_session)
+            build_transaction_repository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )
@@ -246,7 +260,7 @@ class TestBaleWalletSuccessfulPayment:
         assert completion_result["transaction_id"] == transaction_id
 
         # Verify transaction was completed
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(transaction_id)
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
@@ -304,7 +318,7 @@ class TestBaleWalletPaymentIdempotency:
         assert result2["status"] == "already_completed"
 
         # Verify only one completion occurred
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(transaction_id)
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
@@ -334,7 +348,7 @@ class TestBaleWalletPaymentIdempotency:
         assert result1["transaction_id"] != result2["transaction_id"]
 
         # Verify both transactions exist
-        TransactionRepository(db_session)
+        build_transaction_repository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -420,7 +434,7 @@ class TestBaleWalletPaymentIntegration:
         assert completion_result["status"] == "completed"
 
         # Step 4: Verify transaction is completed
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(transaction_id)
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
@@ -458,7 +472,155 @@ class TestBaleWalletPaymentIntegration:
             assert completion_result["status"] == "completed"
 
             # Verify transaction has correct plan
-            transaction_repo = TransactionRepository(db_session)
+            transaction_repo = build_transaction_repository(db_session)
             transaction = await transaction_repo.get_transaction(transaction_id)
             assert transaction.plan_id == plan.id
-            assert transaction.amount_toman == plan.price.amount
+            assert transaction.amount_toman == plan.price_toman
+
+
+class TestBaleWalletObservableOutcomes:
+    """Task 13 (Req 7) behavior tests: assert observable outcomes, not internals.
+
+    The Bale bot API is the only mocked (un-owned) boundary; credits, ledger, and
+    transaction state are asserted against the real database.
+    """
+
+    async def test_invoice_sent_in_rial_matching_declared_currency(
+        self,
+        payment_service: PaymentService,
+        test_user: UserModel,
+        basic_plan: PlanModel,
+        mock_bot: MagicMock,
+    ) -> None:
+        """BUG-21 / Req 7.3: the invoice currency and numeric amount must agree.
+
+        Prices are stored in Toman; the invoice declares IRR (Rial), so the sent
+        amount must be Toman x10 — consistent with the Zarinpal boundary.
+        """
+        await payment_service.initiate_bale_wallet_payment(
+            user_id=test_user.id,
+            chat_id=123456789,
+            plan_id=basic_plan.id,
+        )
+
+        mock_bot.send_invoice.assert_awaited_once()
+        kwargs = mock_bot.send_invoice.await_args.kwargs
+        assert kwargs["currency"] == BALE_INVOICE_CURRENCY == "IRR"
+        assert kwargs["prices"][0].amount == basic_plan.price_toman * TOMAN_TO_RIAL
+
+    async def test_pre_checkout_approved_answers_ok_true(
+        self,
+        payment_service: PaymentService,
+        test_user: UserModel,
+        basic_plan: PlanModel,
+        mock_bot: MagicMock,
+    ) -> None:
+        """Req 7.1: a valid, pending transaction is approved with ok=True."""
+        init = await payment_service.initiate_bale_wallet_payment(
+            user_id=test_user.id,
+            chat_id=123456789,
+            plan_id=basic_plan.id,
+        )
+
+        approved = await payment_service.handle_pre_checkout_query(
+            {"id": "pcq_1", "invoice_payload": init["transaction_id"]}
+        )
+
+        assert approved is True
+        mock_bot.answer_pre_checkout_query.assert_awaited_once()
+        assert mock_bot.answer_pre_checkout_query.await_args.kwargs["ok"] is True
+
+    async def test_pre_checkout_rejected_answers_ok_false(
+        self,
+        payment_service: PaymentService,
+        mock_bot: MagicMock,
+    ) -> None:
+        """Req 7.1: an unknown/invalid transaction is REJECTED with ok=False.
+
+        Answering ok=False is required so Bale does not charge the user for a
+        transaction we cannot honor.
+        """
+        approved = await payment_service.handle_pre_checkout_query(
+            {"id": "pcq_2", "invoice_payload": "txn_does_not_exist"}
+        )
+
+        assert approved is False
+        mock_bot.answer_pre_checkout_query.assert_awaited_once()
+        assert mock_bot.answer_pre_checkout_query.await_args.kwargs["ok"] is False
+
+    async def test_successful_payment_credits_user_exactly_once(
+        self,
+        payment_service: PaymentService,
+        test_user: UserModel,
+        basic_plan: PlanModel,
+        db_session: AsyncSession,
+    ) -> None:
+        """Req 7.2: a successful payment credits the user exactly once."""
+        init = await payment_service.initiate_bale_wallet_payment(
+            user_id=test_user.id,
+            chat_id=123456789,
+            plan_id=basic_plan.id,
+        )
+        transaction_id = init["transaction_id"]
+
+        result = await payment_service.handle_successful_payment(
+            {
+                "invoice_payload": transaction_id,
+                "telegram_payment_charge_id": "charge_1",
+                "provider_payment_charge_id": "provider_1",
+            }
+        )
+        assert result["status"] == "completed"
+
+        # Observable outcome: balance credited exactly the plan credits.
+        billing_service = build_billing_service(db_session)
+        balance = await billing_service.get_credit_balance(test_user.id)
+        assert balance["total_credits"] == basic_plan.credits
+        assert balance["available_credits"] == basic_plan.credits
+
+        # Exactly one credit-addition ledger row for this user.
+        stmt = select(CreditLedgerModel).where(
+            CreditLedgerModel.user_id == test_user.id,
+            CreditLedgerModel.source == CreditSource.SUBSCRIPTION,
+        )
+        rows = (await db_session.execute(stmt)).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].amount == basic_plan.credits
+
+    async def test_duplicate_successful_payment_is_idempotent(
+        self,
+        payment_service: PaymentService,
+        test_user: UserModel,
+        basic_plan: PlanModel,
+        db_session: AsyncSession,
+    ) -> None:
+        """Req 7.2 / Req 4.3: a duplicate successful-payment callback credits once."""
+        init = await payment_service.initiate_bale_wallet_payment(
+            user_id=test_user.id,
+            chat_id=123456789,
+            plan_id=basic_plan.id,
+        )
+        transaction_id = init["transaction_id"]
+        payment = {
+            "invoice_payload": transaction_id,
+            "telegram_payment_charge_id": "charge_1",
+            "provider_payment_charge_id": "provider_1",
+        }
+
+        first = await payment_service.handle_successful_payment(payment)
+        second = await payment_service.handle_successful_payment(payment)
+
+        assert first["status"] == "completed"
+        assert second["status"] == "already_completed"
+
+        # Observable outcome: credited exactly once despite the duplicate callback.
+        billing_service = build_billing_service(db_session)
+        balance = await billing_service.get_credit_balance(test_user.id)
+        assert balance["total_credits"] == basic_plan.credits
+
+        stmt = select(CreditLedgerModel).where(
+            CreditLedgerModel.user_id == test_user.id,
+            CreditLedgerModel.source == CreditSource.SUBSCRIPTION,
+        )
+        rows = (await db_session.execute(stmt)).scalars().all()
+        assert len(rows) == 1

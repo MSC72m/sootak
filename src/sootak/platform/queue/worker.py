@@ -4,7 +4,13 @@ import logging
 from typing import Any
 
 from sootak.common.config import get_settings
-from sootak.modules.billing.application.services import BillingService
+from sootak.modules.billing.workers.notification_worker import handle_notification_message
+from sootak.modules.billing.workers.scheduled_jobs import (
+    run_cleanup_expired_tokens_job,
+    run_expire_credits_job,
+    run_expire_subscriptions_job,
+    run_send_expiration_warnings_job,
+)
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
@@ -12,7 +18,12 @@ from sootak.modules.clients.bale.worker_services import (
     BaleOrchestrateWorkerService,
 )
 from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
-from sootak.modules.intelligence.application.generators import SummaryGenerator, TasksGenerator, TranslationGenerator
+from sootak.modules.intelligence.application.generators import (
+    ChaptersGenerator,
+    SummaryGenerator,
+    TasksGenerator,
+    TranslationGenerator,
+)
 from sootak.modules.intelligence.application.worker_services import IntelligenceRunWorkerService
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
 from sootak.modules.transcription.application.worker_services import (
@@ -20,13 +31,24 @@ from sootak.modules.transcription.application.worker_services import (
     TranscribeChunkWorkerService,
 )
 from sootak.modules.transcription.domain.failures import FailureCause
+from sootak.modules.transcription.infrastructure.billing_adapter import (
+    NoopTranscriptionBilling,
+    TranscriptionBillingAdapter,
+)
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
+)
+from sootak.platform.container.billing_adapters import (
+    billing_clock,
+    billing_config,
+    billing_identity,
+    build_billing_service,
 )
 from sootak.platform.container.providers import (
     get_ai_client,
     get_asr_adapter,
     get_asr_call_limiter,
+    get_billing_notifier,
     get_chunking,
     get_publisher,
     get_storage,
@@ -68,7 +90,11 @@ async def _record_queue_lag(envelope: MessageEnvelope, *, queue_name: str) -> No
     )
 
 
-@broker.task(task_name=MessageType.TRANSCRIPTION_PREPARE_V1)
+@broker.task(
+    task_name=MessageType.TRANSCRIPTION_PREPARE_V1,
+    retry_on_error=True,
+    max_retries=settings.task_retry_prepare_max,
+)
 async def transcription_prepare_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = PreparePayload.model_validate(envelope.payload)
@@ -85,7 +111,11 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
         await service.handle(envelope, payload)
 
 
-@broker.task(task_name=MessageType.TRANSCRIPTION_CHUNK_V1)
+@broker.task(
+    task_name=MessageType.TRANSCRIPTION_CHUNK_V1,
+    retry_on_error=True,
+    max_retries=settings.task_retry_chunk_max,
+)
 async def transcription_chunk_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = ChunkPayload.model_validate(envelope.payload)
@@ -93,12 +123,20 @@ async def transcription_chunk_task(message: dict[str, Any]) -> None:
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
+        if settings.billing_enabled:
+            billing = TranscriptionBillingAdapter(
+                build_billing_service(session),
+                cost_per_minute=settings.billing_transcription_cost_per_minute,
+            )
+        else:
+            billing = NoopTranscriptionBilling()
         service = TranscribeChunkWorkerService(
             repository=repository,
             storage=get_storage(),
             asr_adapter=get_asr_adapter(),
             publisher=get_publisher(),
             asr_call_limiter=get_asr_call_limiter(),
+            billing=billing,
         )
         await service.handle(envelope, payload)
 
@@ -188,6 +226,77 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
             summary_generator=SummaryGenerator(ai_client=ai_client),
             tasks_generator=TasksGenerator(ai_client=ai_client),
             translation_generator=TranslationGenerator(ai_client=ai_client),
-            billing_service=BillingService(session),
+            chapters_generator=ChaptersGenerator(ai_client=ai_client),
+            billing_service=build_billing_service(session),
         )
         await service.handle(envelope, payload)
+
+
+# --------------------------------------------------------------------------- #
+# Billing notification delivery
+#
+# Consumes the ``billing.notification.v1`` queue (fed by the composition-root
+# EventPublisher when a ``LowBalanceDetected`` event is published during a
+# deduction/settlement) and delivers the user-facing message through the
+# injected NotifierPort. Billing never imports the Bale transport directly;
+# the concrete notifier is wired in the composition root (Task 9 / Req 5).
+# --------------------------------------------------------------------------- #
+@broker.task(
+    task_name="billing.notification.v1",
+    retry_on_error=True,
+    max_retries=settings.billing_worker_retry_max,
+)
+async def billing_notification_task(message: dict[str, Any]) -> dict[str, Any]:
+    """Deliver a queued billing notification via the injected NotifierPort."""
+    return await handle_notification_message(
+        message,
+        notifier=get_billing_notifier(),
+        config=billing_config(),
+        identity=billing_identity(),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Scheduled (cron) tasks
+#
+# Registered on the shared broker so the worker process can execute them and
+# the Taskiq scheduler (``sootak.platform.queue.scheduler:scheduler``) can
+# enqueue them on a cron. The ``schedule`` label is read by
+# ``LabelScheduleSource``. Task 8 wired the FIFO credit-expiration job
+# (Task 8 / Req 3); Task 22 completes the wiring for the remaining maintenance
+# jobs (subscription expiry, expiration warnings, auth-token cleanup — audit G1).
+# --------------------------------------------------------------------------- #
+@broker.task(
+    task_name="billing.expire_credits",
+    schedule=[{"cron": settings.billing_expire_credits_cron}],
+)
+async def scheduled_expire_credits_task() -> dict[str, Any]:
+    """Cron entry point: expire past-due FIFO buckets and reconcile balances."""
+    return await run_expire_credits_job(billing_clock())
+
+
+@broker.task(
+    task_name="billing.expire_subscriptions",
+    schedule=[{"cron": settings.billing_expire_subscriptions_cron}],
+)
+async def scheduled_expire_subscriptions_task() -> dict[str, Any]:
+    """Cron entry point: move expired subscriptions to grace/expired (audit G1)."""
+    return await run_expire_subscriptions_job()
+
+
+@broker.task(
+    task_name="billing.expiration_warnings",
+    schedule=[{"cron": settings.billing_expiration_warnings_cron}],
+)
+async def scheduled_send_expiration_warnings_task() -> dict[str, Any]:
+    """Cron entry point: emit warnings for credits expiring soon (audit G1)."""
+    return await run_send_expiration_warnings_job()
+
+
+@broker.task(
+    task_name="auth.cleanup_expired_tokens",
+    schedule=[{"cron": settings.auth_token_cleanup_cron}],
+)
+async def scheduled_cleanup_expired_tokens_task() -> dict[str, Any]:
+    """Cron entry point: prune expired auth tokens (audit A5/G1)."""
+    return await run_cleanup_expired_tokens_job()

@@ -1,15 +1,16 @@
-"""Notification worker for sending billing-related notifications."""
+"""Notification worker for sending billing-related notifications.
+
+Delivery is performed through an injected :class:`NotifierPort` so this worker
+never imports a concrete messaging transport (Bale/aiogram) or another feature
+module (Req 9.1). The concrete notifier adapter is wired in the app composition
+root and passed in by the broker task.
+"""
 
 from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from taskiq import TaskiqDepends
-
-from sootak.common.config import get_settings
-from sootak.modules.clients.bale.service import BaleAdapterService
-from sootak.platform.db.session import get_async_session
+from sootak.modules.billing.domain.ports import IdentityPort, NotifierPort, SettingsPort
 
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,10 @@ def _mark_notification_sent(user_id: str, notification_type: str) -> None:
 
 async def process_low_balance_notification(
     notification_data: dict[str, Any],
-    session: AsyncSession = TaskiqDepends(get_async_session),
+    notifier: NotifierPort,
+    *,
+    config: SettingsPort,
+    identity: IdentityPort,
 ) -> dict[str, Any]:
     """
     Process low balance notification.
@@ -50,11 +54,14 @@ async def process_low_balance_notification(
             - current_balance: Current credit balance
             - threshold: Low balance threshold
             - minutes_remaining: Estimated minutes remaining
+        notifier: Injected transport used to deliver the message.
+        config: Injected billing settings (from the composition root).
+        identity: Injected resolver mapping a user id to a delivery target.
 
     Returns:
         dict with processing result
     """
-    settings = get_settings()
+    settings = config
 
     # Check if billing is enabled
     if not settings.billing_enabled:
@@ -77,12 +84,9 @@ async def process_low_balance_notification(
     logger.info(f"Sending low balance notification: user_id={user_id}, balance={current_balance}")
 
     try:
-        # Get user's Bale chat ID (this would need to be stored in user profile)
-        # For now, we'll use user_id as chat_id (assuming they're the same)
-        chat_id = user_id
-
-        # Create Bale adapter
-        adapter = BaleAdapterService()
+        # Resolve the delivery target through the injected IdentityPort instead
+        # of assuming chat_id == user_id (removes the latent identity coupling).
+        chat_id = await identity.resolve_delivery_target(user_id)
 
         # Send notification message
         message_text = (
@@ -91,11 +95,7 @@ async def process_low_balance_notification(
             f"برای شارژ اعتبار، از دستور /plans استفاده کنید یا به مینی‌اپ مراجعه کنید."
         )
 
-        await adapter.delivery.send_message(
-            chat_id=chat_id,
-            text=message_text,
-            markup=None,
-        )
+        await notifier.send_message(chat_id=chat_id, text=message_text)
 
         # Mark notification as sent
         _mark_notification_sent(user_id, "low_balance")
@@ -120,7 +120,10 @@ async def process_low_balance_notification(
 
 async def process_expiration_warning_notification(
     notification_data: dict[str, Any],
-    session: AsyncSession = TaskiqDepends(get_async_session),
+    notifier: NotifierPort,
+    *,
+    config: SettingsPort,
+    identity: IdentityPort,
 ) -> dict[str, Any]:
     """
     Process credit expiration warning notification.
@@ -131,11 +134,14 @@ async def process_expiration_warning_notification(
             - expiring_credits: Amount of credits expiring
             - expires_at: Expiration date
             - days_until_expiry: Days until expiration
+        notifier: Injected transport used to deliver the message.
+        config: Injected billing settings (from the composition root).
+        identity: Injected resolver mapping a user id to a delivery target.
 
     Returns:
         dict with processing result
     """
-    settings = get_settings()
+    settings = config
 
     # Check if billing is enabled
     if not settings.billing_enabled:
@@ -164,11 +170,8 @@ async def process_expiration_warning_notification(
     )
 
     try:
-        # Get user's Bale chat ID
-        chat_id = user_id
-
-        # Create Bale adapter
-        adapter = BaleAdapterService()
+        # Resolve the delivery target through the injected IdentityPort.
+        chat_id = await identity.resolve_delivery_target(user_id)
 
         # Format expiration date
         if expires_at:
@@ -196,11 +199,7 @@ async def process_expiration_warning_notification(
             f"برای تمدید اشتراک، از دستور /plans استفاده کنید."
         )
 
-        await adapter.delivery.send_message(
-            chat_id=chat_id,
-            text=message_text,
-            markup=None,
-        )
+        await notifier.send_message(chat_id=chat_id, text=message_text)
 
         # Mark notification as sent
         _mark_notification_sent(user_id, f"expiration_{days_until_expiry}d")
@@ -224,30 +223,40 @@ async def process_expiration_warning_notification(
         }
 
 
-async def handle_notification_message(message: dict[str, Any]) -> dict[str, Any]:
+async def handle_notification_message(
+    message: dict[str, Any],
+    notifier: NotifierPort,
+    *,
+    config: SettingsPort,
+    identity: IdentityPort,
+) -> dict[str, Any]:
     """
     Handle notification message from queue.
 
-    This is the entry point for the Taskiq worker.
+    This is the entry point for the Taskiq worker. The concrete ``notifier``,
+    ``config`` and ``identity`` are all provided explicitly by the app
+    composition root (see ``sootak.platform.queue.worker``).
     """
     notification_type = message.get("type")
 
-    async for session in get_async_session():
-        if notification_type == "low_balance":
-            return await process_low_balance_notification(
-                notification_data=message,
-                session=session,
-            )
-        if notification_type == "expiration_warning":
-            return await process_expiration_warning_notification(
-                notification_data=message,
-                session=session,
-            )
-        logger.error(f"Unknown notification type: {notification_type}")
-        return {
-            "status": "error",
-            "reason": "unknown_notification_type",
-            "type": notification_type,
-        }
-    return None
+    if notification_type == "low_balance":
+        return await process_low_balance_notification(
+            notification_data=message,
+            notifier=notifier,
+            config=config,
+            identity=identity,
+        )
+    if notification_type == "expiration_warning":
+        return await process_expiration_warning_notification(
+            notification_data=message,
+            notifier=notifier,
+            config=config,
+            identity=identity,
+        )
+    logger.error(f"Unknown notification type: {notification_type}")
+    return {
+        "status": "error",
+        "reason": "unknown_notification_type",
+        "type": notification_type,
+    }
 

@@ -33,6 +33,12 @@ from sootak.modules.billing.infrastructure.repositories import (
     TransactionRepository,
 )
 from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_subscription_repository,
+    build_transaction_repository,
+)
 from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
@@ -95,19 +101,17 @@ async def payment_service(
     bale_wallet_adapter: BaleWalletAdapter,
 ) -> PaymentService:
     """Create payment service with both adapters."""
-    return PaymentService(
-        session=db_session,
-        payment_gateways={
-            "zarinpal": zarinpal_adapter,
-            "bale_wallet": bale_wallet_adapter,
-        },
+    return build_payment_service(
+        db_session,
+        zarinpal_adapter=zarinpal_adapter,
+        bale_wallet_adapter=bale_wallet_adapter,
     )
 
 
 @pytest.fixture
 async def billing_service(db_session: AsyncSession) -> BillingService:
     """Create billing service."""
-    return BillingService(db_session)
+    return build_billing_service(db_session)
 
 
 class TestCreditAdditionAfterPayment:
@@ -158,7 +162,7 @@ class TestCreditAdditionAfterPayment:
             )
 
         # Verify credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == basic_plan.credits
         assert balance["available_credits"] == basic_plan.credits
@@ -208,7 +212,7 @@ class TestCreditAdditionAfterPayment:
         await payment_service.handle_successful_payment(payment)
 
         # Verify credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == basic_plan.credits
         assert balance["available_credits"] == basic_plan.credits
@@ -272,7 +276,7 @@ class TestSubscriptionCreationAfterPayment:
             )
 
         # Verify subscription was created
-        subscription_repo = SubscriptionRepository(db_session)
+        subscription_repo = build_subscription_repository(db_session)
         subscription = await subscription_repo.get_user_subscription(test_user.id)
         assert subscription is not None
         assert subscription.user_id == test_user.id
@@ -313,7 +317,7 @@ class TestSubscriptionCreationAfterPayment:
         await payment_service.handle_successful_payment(payment)
 
         # Verify subscription was created
-        subscription_repo = SubscriptionRepository(db_session)
+        subscription_repo = build_subscription_repository(db_session)
         subscription = await subscription_repo.get_user_subscription(test_user.id)
         assert subscription is not None
         assert subscription.user_id == test_user.id
@@ -339,7 +343,7 @@ class TestTransactionStatusUpdates:
         - Transaction moves to COMPLETED after verification
         - Completed transaction has completed_at timestamp
         """
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
 
         # Step 1: Initiate - status should be PENDING
         with patch.object(
@@ -394,7 +398,7 @@ class TestTransactionStatusUpdates:
         - Transaction moves to COMPLETED after payment completion
         - Completed transaction has completed_at timestamp
         """
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         chat_id = 123456789
 
         # Step 1: Initiate - status should be PENDING
@@ -439,7 +443,7 @@ class TestPaymentFailureHandling:
         - No subscription is created on payment failure
         - Error message is stored in transaction
         """
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
 
         # Initiate payment
         with patch.object(
@@ -468,12 +472,12 @@ class TestPaymentFailureHandling:
         assert transaction.status == TransactionStatus.FAILED
 
         # Verify no credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == 0
 
         # Verify no subscription was created
-        subscription_repo = SubscriptionRepository(db_session)
+        subscription_repo = build_subscription_repository(db_session)
         subscription = await subscription_repo.get_user_subscription(test_user.id)
         assert subscription is None
 
@@ -508,7 +512,7 @@ class TestPaymentFailureHandling:
                 )
 
         # Verify transaction is marked as failed
-        TransactionRepository(db_session)
+        build_transaction_repository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -519,7 +523,7 @@ class TestPaymentFailureHandling:
         assert transactions[0].error_message is not None
 
         # Verify no credits were added
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == 0
 
@@ -547,7 +551,7 @@ class TestConcurrentPaymentOperations:
         # because the test fixture uses a single transaction-wrapped session.
         # In production, each payment would use its own connection.
 
-        TransactionRepository(db_session)
+        build_transaction_repository(db_session)
 
         # First payment
         with patch.object(
@@ -622,7 +626,7 @@ class TestConcurrentPaymentOperations:
         assert all(t.status == TransactionStatus.COMPLETED for t in transactions)
 
         # Verify credits were added correctly
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         expected_credits = basic_plan.credits + pro_plan.credits
         assert balance["total_credits"] == expected_credits
@@ -673,7 +677,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         assert result2["status"] == "already_completed"
 
         # Verify credits were only added once
-        billing_service = BillingService(db_session)
+        billing_service = build_billing_service(db_session)
         balance = await billing_service.get_credit_balance(test_user.id)
         assert balance["total_credits"] == basic_plan.credits
         assert balance["available_credits"] == basic_plan.credits
@@ -725,7 +729,7 @@ class TestPaymentIdempotencyWithDuplicateRequests:
         assert result1["transaction_id"] != result2["transaction_id"]
 
         # Verify both transactions exist
-        TransactionRepository(db_session)
+        build_transaction_repository(db_session)
         stmt = select(TransactionModel).where(
             TransactionModel.user_id == test_user.id
         )
@@ -752,7 +756,7 @@ class TestTransactionCompletionWithGatewayResponse:
         - Response includes ref_id and other gateway data
         - Response is accessible for audit and debugging
         """
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
 
         # Initiate payment
         with patch.object(
@@ -804,7 +808,7 @@ class TestTransactionCompletionWithGatewayResponse:
         - Response is accessible for audit
         """
         chat_id = 123456789
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
 
         # Initiate payment
         init_result = await payment_service.initiate_bale_wallet_payment(

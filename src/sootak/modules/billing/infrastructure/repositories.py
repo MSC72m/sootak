@@ -1,34 +1,41 @@
 """Repositories for billing module."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import (
     CreditBalance,
     CreditExpiration,
     CreditLedgerEntry,
+    CreditReservation,
+    InsufficientCreditsError,
     Plan,
     Subscription,
     Transaction,
 )
 from sootak.modules.billing.domain.enums import (
     CreditSource,
+    DeductionReason,
     PaymentMethod,
     PlanTier,
+    ReservationState,
     SubscriptionStatus,
     TransactionStatus,
     TransactionType,
 )
+from sootak.modules.billing.domain.ports import ClockPort, IdGeneratorPort
 from sootak.modules.billing.domain.value_objects import Price
 from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
     CreditExpirationModel,
     CreditLedgerModel,
+    CreditReservationModel,
     PlanModel,
     SubscriptionModel,
     TransactionModel,
@@ -41,8 +48,16 @@ logger = logging.getLogger(__name__)
 class BillingRepository:
     """Repository for credit balance and ledger operations."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        clock: ClockPort,
+        id_generator: IdGeneratorPort,
+    ):
         self._session = session
+        self._clock: ClockPort = clock
+        self._ids: IdGeneratorPort = id_generator
 
     async def get_credit_balance(self, user_id: str) -> CreditBalance | None:
         """Get credit balance for a user."""
@@ -69,6 +84,34 @@ class BillingRepository:
             balance = await self.create_credit_balance(user_id)
         return balance
 
+    async def _ensure_balance_row(self, user_id: str) -> None:
+        """Idempotently ensure a balance row exists (concurrency-safe upsert).
+
+        Uses ``INSERT ... ON CONFLICT DO NOTHING`` so two concurrent callers for
+        a brand-new user cannot both create the row (avoids a PK race). The row
+        is subsequently locked with ``SELECT ... FOR UPDATE``.
+        """
+        stmt = (
+            pg_insert(CreditBalanceModel)
+            .values(user_id=user_id, total_credits=0, reserved_credits=0, version=0)
+            .on_conflict_do_nothing(index_elements=["user_id"])
+        )
+        await self._session.execute(stmt)
+
+    async def _lock_balance_row(self, user_id: str) -> CreditBalanceModel | None:
+        """Acquire a row-level lock (``FOR UPDATE``) on the balance row.
+
+        Serializes concurrent mutations for the same user: a second transaction
+        blocks here until the first commits, then reads the fresh totals.
+        """
+        stmt = (
+            select(CreditBalanceModel)
+            .where(CreditBalanceModel.user_id == user_id)
+            .with_for_update()
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def add_credits(
         self,
         user_id: str,
@@ -78,65 +121,80 @@ class BillingRepository:
         expiration: datetime | None,
         idempotency_key: str | None = None,
     ) -> CreditBalance:
-        """Add credits to user balance with expiration tracking."""
-        # Idempotency check
-        if idempotency_key and await self.event_already_processed(idempotency_key):
-            balance = await self.get_credit_balance(user_id)
-            if balance is None:
-                raise ValueError(f"User {user_id} has no credit balance")
-            return balance
+        """Add credits to user balance atomically (single transaction).
 
-        # Get or create balance
-        balance = await self.get_credit_balance(user_id)
-        if balance is None:
-            balance = await self.create_credit_balance(user_id)
-
-        # Update balance
-        balance.add(amount)
-
-        # Update database
-        stmt = (
-            update(CreditBalanceModel)
-            .where(CreditBalanceModel.user_id == user_id)
-            .values(
-                total_credits=balance.total_credits,
-                last_addition_at=balance.last_addition_at,
-                updated_at=datetime.now(UTC),
+        Concurrency & idempotency guarantees:
+        * The whole operation is one DB transaction with exactly one commit.
+        * The balance row is locked ``FOR UPDATE`` so concurrent mutations on the
+          same balance serialize (no lost updates).
+        * A repeated ``idempotency_key`` applies the effect exactly once — the
+          unique ``credit_ledger`` index is the ultimate backstop, and an
+          ``IntegrityError`` on a racing duplicate is swallowed idempotently.
+        """
+        effective_idempotency_key = idempotency_key or transaction_id
+        if effective_idempotency_key is None:
+            # No random fallback (BUG-07): a missing key would defeat idempotency
+            # and allow duplicate/welcome double-grants. Callers must supply a
+            # deterministic key or a transaction id.
+            raise ValueError(
+                "add_credits requires a deterministic idempotency_key or transaction_id"
             )
-        )
-        await self._session.execute(stmt)
 
-        # Create ledger entry
-        ledger_id = new_id("cld")
-        effective_idempotency_key = idempotency_key or transaction_id or new_id("idem")
+        # Ensure the row exists, then lock it for the duration of the mutation.
+        await self._ensure_balance_row(user_id)
+        row = await self._lock_balance_row(user_id)
+        if row is None:  # pragma: no cover - row was just ensured above
+            raise ValueError(f"User {user_id} has no credit balance")
+
+        # Idempotency: under the row lock, a duplicate key is a no-op.
+        if await self.event_already_processed(effective_idempotency_key):
+            await self._session.commit()
+            return _credit_balance_to_entity(row)
+
+        if amount <= 0:
+            raise ValueError(f"Amount must be positive: {amount}")
+
+        now = self._clock.now()
+        row.total_credits += amount
+        row.version += 1
+        row.last_addition_at = now
+        row.updated_at = now
+
         ledger = CreditLedgerModel(
-            id=ledger_id,
+            id=self._ids.new_id("cld"),
             user_id=user_id,
             transaction_type="addition",
             amount=amount,
-            balance_after=balance.total_credits,
+            balance_after=row.total_credits,
             source=source.value,
             reference_id=transaction_id,
             idempotency_key=effective_idempotency_key,
-            metadata={"expiration": expiration.isoformat() if expiration else None},
+            extra_data={"expiration": expiration.isoformat() if expiration else None},
         )
         self._session.add(ledger)
 
-        # Create expiration tracking if applicable
+        # Create expiration tracking if applicable (FIFO bucket).
         if expiration:
-            exp_id = new_id("exp")
-            expiration_row = CreditExpirationModel(
-                id=exp_id,
-                user_id=user_id,
-                credits=amount,
-                expires_at=expiration,
-                source=source.value,
-                source_id=transaction_id,
+            self._session.add(
+                CreditExpirationModel(
+                    id=self._ids.new_id("exp"),
+                    user_id=user_id,
+                    credits=amount,
+                    expires_at=expiration,
+                    source=source.value,
+                    source_id=transaction_id,
+                )
             )
-            self._session.add(expiration_row)
 
-        await self._session.commit()
-        return balance
+        entity = _credit_balance_to_entity(row)
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A concurrent transaction inserted the same idempotency_key first;
+            # treat as an idempotent no-op and return the persisted balance.
+            await self._session.rollback()
+            return await self._get_balance_or_raise(user_id)
+        return entity
 
     async def deduct_credits(
         self,
@@ -146,46 +204,51 @@ class BillingRepository:
         idempotency_key: str,
         metadata: dict[str, Any] | None = None,
     ) -> CreditBalance:
-        """Deduct credits from user balance with FIFO expiration."""
-        # Check idempotency
-        if await self.event_already_processed(idempotency_key):
-            logger.info(f"Event {idempotency_key} already processed, skipping deduction")
-            balance = await self.get_credit_balance(user_id)
-            if balance is None:
-                raise ValueError(f"User {user_id} has no credit balance")
-            return balance
+        """Deduct credits from user balance atomically (single transaction).
 
-        # Get balance
-        balance = await self.get_credit_balance(user_id)
-        if balance is None:
+        Concurrency & invariant guarantees:
+        * One DB transaction, exactly one commit.
+        * The balance row is locked ``FOR UPDATE`` so concurrent deductions on the
+          same balance serialize — no lost updates, balance never driven negative.
+        * The available-credits invariant is enforced in the domain before write
+          and by the DB ``CHECK`` constraint as a backstop.
+        * FIFO expiration buckets are drawn down in the same transaction so the
+          ledger/balance/bucket sums stay reconciled.
+        * A repeated ``idempotency_key`` applies the deduction exactly once.
+        """
+        row = await self._lock_balance_row(user_id)
+        if row is None:
             raise ValueError(f"User {user_id} has no credit balance")
 
-        # Deduct from balance
-        balance.deduct(amount)
+        # Idempotency: under the row lock, a duplicate key is a no-op.
+        if await self.event_already_processed(idempotency_key):
+            logger.info("Event %s already processed, skipping deduction", idempotency_key)
+            await self._session.commit()
+            return _credit_balance_to_entity(row)
 
-        # Process FIFO expiration
+        available = row.total_credits - row.reserved_credits
+        if available < amount:
+            await self._session.rollback()
+            raise InsufficientCreditsError(
+                f"Insufficient credits: available={available}, required={amount}",
+                details={"available_credits": available, "required_credits": amount},
+            )
+
+        now = self._clock.now()
+        row.total_credits -= amount
+        row.version += 1
+        row.last_deduction_at = now
+        row.updated_at = now
+
+        # Draw down FIFO expiration buckets in the same transaction.
         await self._deduct_from_expirations(user_id, amount)
 
-        # Update balance
-        stmt = (
-            update(CreditBalanceModel)
-            .where(CreditBalanceModel.user_id == user_id)
-            .values(
-                total_credits=balance.total_credits,
-                last_deduction_at=balance.last_deduction_at,
-                updated_at=datetime.now(UTC),
-            )
-        )
-        await self._session.execute(stmt)
-
-        # Create ledger entry
-        ledger_id = new_id("cld")
         ledger = CreditLedgerModel(
-            id=ledger_id,
+            id=self._ids.new_id("cld"),
             user_id=user_id,
             transaction_type="deduction",
             amount=amount,
-            balance_after=balance.total_credits,
+            balance_after=row.total_credits,
             source=reason,
             reference_id=metadata.get("transcription_id") if metadata else None,
             idempotency_key=idempotency_key,
@@ -193,7 +256,21 @@ class BillingRepository:
         )
         self._session.add(ledger)
 
-        await self._session.commit()
+        entity = _credit_balance_to_entity(row)
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A concurrent transaction applied the same idempotency_key first;
+            # treat as an idempotent no-op and return the persisted balance.
+            await self._session.rollback()
+            return await self._get_balance_or_raise(user_id)
+        return entity
+
+    async def _get_balance_or_raise(self, user_id: str) -> CreditBalance:
+        """Return the persisted balance or raise if it is missing."""
+        balance = await self.get_credit_balance(user_id)
+        if balance is None:
+            raise ValueError(f"User {user_id} has no credit balance")
         return balance
 
     async def _deduct_from_expirations(self, user_id: str, amount: int) -> None:
@@ -204,7 +281,7 @@ class BillingRepository:
             .where(
                 and_(
                     CreditExpirationModel.user_id == user_id,
-                    not CreditExpirationModel.is_expired,
+                    CreditExpirationModel.is_expired.is_(False),
                     CreditExpirationModel.credits > 0,
                 )
             )
@@ -223,7 +300,9 @@ class BillingRepository:
             remaining -= deducted
 
             if exp_row.credits == 0:
-                exp_row.is_expired = True
+                # A fully-drained bucket must not linger at 0 (violates the
+                # credits > 0 CHECK); drop it so sum(live buckets) == total.
+                await self._session.delete(exp_row)
 
         await self._session.flush()
 
@@ -252,7 +331,7 @@ class BillingRepository:
             .where(
                 and_(
                     CreditExpirationModel.user_id == user_id,
-                    not CreditExpirationModel.is_expired,
+                    CreditExpirationModel.is_expired.is_(False),
                 )
             )
             .order_by(CreditExpirationModel.expires_at.asc())
@@ -269,12 +348,230 @@ class BillingRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none() is not None
 
+    # ------------------------------------------------------------------ #
+    # Pre-paid reservation lifecycle (reserve -> settle -> release).
+    #
+    # Reuses the Task 6 discipline: one DB transaction with a single commit,
+    # the balance row locked ``FOR UPDATE`` for the whole mutation, and
+    # idempotency backed by the unique ``credit_reservations.idempotency_key``
+    # index (a racing duplicate key is swallowed as an exactly-once no-op).
+    # ------------------------------------------------------------------ #
+    async def _lock_reservation_row(
+        self, reservation_id: str
+    ) -> CreditReservationModel | None:
+        """Acquire a ``FOR UPDATE`` lock on a reservation row by its id (idempotency key).
+
+        Serializes concurrent settle/release for the same reservation: a second
+        transaction blocks here until the first commits, then sees the updated
+        state and treats the transition as a no-op.
+        """
+        stmt = (
+            select(CreditReservationModel)
+            .where(CreditReservationModel.idempotency_key == reservation_id)
+            .with_for_update()
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_reservation(self, reservation_id: str) -> CreditReservation | None:
+        """Return a reservation by its id (idempotency key), or ``None``."""
+        stmt = select(CreditReservationModel).where(
+            CreditReservationModel.idempotency_key == reservation_id
+        )
+        result = await self._session.execute(stmt)
+        row = result.scalar_one_or_none()
+        if row is None:
+            return None
+        return _credit_reservation_to_entity(row)
+
+    async def reserve(
+        self,
+        user_id: str,
+        reservation_id: str,
+        amount: int,
+        reference_id: str | None = None,
+    ) -> CreditBalance:
+        """Reserve ``amount`` credits against the user's available balance.
+
+        Increments ``reserved_credits`` (guarded by available balance) and
+        persists a ``held`` reservation row. Idempotent by ``reservation_id``:
+        a repeated call is a no-op that returns the current balance.
+
+        Raises:
+            InsufficientCreditsError: if available < amount.
+        """
+        if amount <= 0:
+            raise ValueError(f"Reservation amount must be positive: {amount}")
+
+        await self._ensure_balance_row(user_id)
+        row = await self._lock_balance_row(user_id)
+        if row is None:  # pragma: no cover - row was just ensured above
+            raise ValueError(f"User {user_id} has no credit balance")
+
+        # Idempotency: a reservation with this id already exists -> no-op.
+        existing = await self._lock_reservation_row(reservation_id)
+        if existing is not None:
+            await self._session.commit()
+            return _credit_balance_to_entity(row)
+
+        available = row.total_credits - row.reserved_credits
+        if available < amount:
+            await self._session.rollback()
+            raise InsufficientCreditsError(
+                f"Insufficient credits to reserve: available={available}, required={amount}",
+                details={"available_credits": available, "required_credits": amount},
+            )
+
+        now = self._clock.now()
+        row.reserved_credits += amount
+        row.version += 1
+        row.updated_at = now
+
+        self._session.add(
+            CreditReservationModel(
+                id=self._ids.new_id("crv"),
+                user_id=user_id,
+                amount_reserved=amount,
+                state=ReservationState.HELD.value,
+                reference_id=reference_id,
+                idempotency_key=reservation_id,
+            )
+        )
+
+        entity = _credit_balance_to_entity(row)
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A concurrent transaction inserted the same reservation id first;
+            # treat as an idempotent no-op and return the persisted balance.
+            await self._session.rollback()
+            return await self._get_balance_or_raise(user_id)
+        return entity
+
+    async def settle(
+        self,
+        reservation_id: str,
+        actual_amount: int,
+        reason: str = DeductionReason.TRANSCRIPTION.value,
+    ) -> CreditBalance:
+        """Settle a held reservation: deduct ``actual_amount``, release the hold.
+
+        Deducts ``actual_amount`` from ``total_credits`` (Task 6 atomic path),
+        releases the *entire* originally reserved amount from ``reserved_credits``
+        (returning any unused remainder), draws down FIFO expiration buckets by
+        ``actual_amount``, and writes a deduction ledger entry. Idempotent by
+        ``reservation_id``: a second settle (or a settle after release) is a no-op.
+
+        Raises:
+            ValueError: if the reservation does not exist.
+        """
+        if actual_amount < 0:
+            raise ValueError(f"Settle amount must be non-negative: {actual_amount}")
+
+        # Lock the reservation first, then the balance (consistent lock order).
+        resv = await self._lock_reservation_row(reservation_id)
+        if resv is None:
+            raise ValueError(f"Reservation {reservation_id} not found")
+
+        row = await self._lock_balance_row(resv.user_id)
+        if row is None:  # pragma: no cover - reservation implies a balance row
+            raise ValueError(f"User {resv.user_id} has no credit balance")
+
+        # Idempotency: only a held reservation transitions; otherwise no-op.
+        if resv.state != ReservationState.HELD.value:
+            await self._session.commit()
+            return _credit_balance_to_entity(row)
+
+        now = self._clock.now()
+        reserved = resv.amount_reserved
+
+        # Release the full hold first so available is restored, then deduct the
+        # actually-consumed amount from the total.
+        row.reserved_credits -= reserved
+
+        if actual_amount > 0:
+            row.total_credits -= actual_amount
+            row.last_deduction_at = now
+            # Draw down FIFO expiration buckets in the same transaction so the
+            # ledger/balance/bucket sums stay reconciled (Task 6 path).
+            # TODO(Task 8): refine FIFO-aware settle semantics (partial-expiry,
+            # cross-bucket rounding) once the expiration engine lands.
+            await self._deduct_from_expirations(resv.user_id, actual_amount)
+
+            self._session.add(
+                CreditLedgerModel(
+                    id=self._ids.new_id("cld"),
+                    user_id=resv.user_id,
+                    transaction_type="deduction",
+                    amount=actual_amount,
+                    balance_after=row.total_credits,
+                    source=reason,
+                    reference_id=resv.reference_id,
+                    idempotency_key=f"settle:{reservation_id}",
+                    extra_data={
+                        "reservation_id": reservation_id,
+                        "amount_reserved": reserved,
+                        "actual_amount": actual_amount,
+                    },
+                )
+            )
+
+        row.version += 1
+        row.updated_at = now
+
+        resv.state = ReservationState.SETTLED.value
+        resv.updated_at = now
+
+        entity = _credit_balance_to_entity(row)
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A concurrent settle applied the same ledger key first; no-op.
+            await self._session.rollback()
+            return await self._get_balance_or_raise(resv.user_id)
+        return entity
+
+    async def release(self, reservation_id: str) -> CreditBalance:
+        """Release a held reservation: return the reserved amount, no deduction.
+
+        Idempotent by ``reservation_id``: a second release (or a release after
+        settle) is a no-op.
+
+        Raises:
+            ValueError: if the reservation does not exist.
+        """
+        resv = await self._lock_reservation_row(reservation_id)
+        if resv is None:
+            raise ValueError(f"Reservation {reservation_id} not found")
+
+        row = await self._lock_balance_row(resv.user_id)
+        if row is None:  # pragma: no cover - reservation implies a balance row
+            raise ValueError(f"User {resv.user_id} has no credit balance")
+
+        # Idempotency: only a held reservation transitions; otherwise no-op.
+        if resv.state != ReservationState.HELD.value:
+            await self._session.commit()
+            return _credit_balance_to_entity(row)
+
+        now = self._clock.now()
+        row.reserved_credits -= resv.amount_reserved
+        row.version += 1
+        row.updated_at = now
+
+        resv.state = ReservationState.RELEASED.value
+        resv.updated_at = now
+
+        entity = _credit_balance_to_entity(row)
+        await self._session.commit()
+        return entity
+
 
 class PlanRepository:
     """Repository for subscription plan operations."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, *, clock: ClockPort):
         self._session = session
+        self._clock: ClockPort = clock
 
     async def get_plan(self, plan_id: str) -> Plan | None:
         """Get a plan by ID."""
@@ -318,7 +615,7 @@ class PlanRepository:
             if hasattr(row, key):
                 setattr(row, key, value)
 
-        row.updated_at = datetime.now(UTC)
+        row.updated_at = self._clock.now()
         await self._session.commit()
         await self._session.refresh(row)
         return _plan_to_entity(row)
@@ -327,8 +624,9 @@ class PlanRepository:
 class SubscriptionRepository:
     """Repository for subscription operations."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, *, clock: ClockPort):
         self._session = session
+        self._clock: ClockPort = clock
 
     async def get_user_subscription(self, user_id: str) -> Subscription | None:
         """Get active subscription for a user."""
@@ -383,14 +681,14 @@ class SubscriptionRepository:
                 else:
                     setattr(row, key, value)
 
-        row.updated_at = datetime.now(UTC)
+        row.updated_at = self._clock.now()
         await self._session.commit()
         await self._session.refresh(row)
         return _subscription_to_entity(row)
 
     async def get_expiring_subscriptions(self, days_until_expiry: int) -> list[Subscription]:
         """Get subscriptions expiring within specified days."""
-        cutoff = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        cutoff = self._clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
         target = cutoff + timedelta(days=days_until_expiry)
 
         stmt = (
@@ -422,8 +720,9 @@ class SubscriptionRepository:
 class TransactionRepository:
     """Repository for payment transaction operations."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, *, clock: ClockPort):
         self._session = session
+        self._clock: ClockPort = clock
 
     async def create_transaction(self, transaction: Transaction) -> Transaction:
         """Create a new transaction."""
@@ -476,7 +775,7 @@ class TransactionRepository:
                 else:
                     setattr(row, key, value)
 
-        row.updated_at = datetime.now(UTC)
+        row.updated_at = self._clock.now()
         await self._session.commit()
         await self._session.refresh(row)
         return _transaction_to_entity(row)
@@ -510,6 +809,7 @@ def _credit_balance_to_entity(row: CreditBalanceModel) -> CreditBalance:
         user_id=row.user_id,
         total_credits=row.total_credits,
         reserved_credits=row.reserved_credits,
+        version=row.version,
         last_deduction_at=row.last_deduction_at,
         last_addition_at=row.last_addition_at,
         created_at=row.created_at,
@@ -530,6 +830,20 @@ def _credit_ledger_to_entity(row: CreditLedgerModel) -> CreditLedgerEntry:
         idempotency_key=row.idempotency_key,
         metadata=row.metadata,
         created_at=row.created_at,
+    )
+
+
+def _credit_reservation_to_entity(row: CreditReservationModel) -> CreditReservation:
+    """Convert CreditReservationModel to CreditReservation entity."""
+    return CreditReservation(
+        id=row.id,
+        user_id=row.user_id,
+        amount_reserved=row.amount_reserved,
+        state=ReservationState(row.state),
+        reference_id=row.reference_id,
+        idempotency_key=row.idempotency_key,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )
 
 
@@ -592,6 +906,7 @@ def _transaction_to_entity(row: TransactionModel) -> Transaction:
         status=TransactionStatus(row.status),
         plan_id=row.plan_id,
         payment_gateway_id=row.payment_gateway_id,
+        ref_id=row.ref_id,
         payment_gateway_response=row.payment_gateway_response,
         error_message=row.error_message,
         completed_at=row.completed_at,

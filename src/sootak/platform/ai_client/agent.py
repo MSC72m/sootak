@@ -5,13 +5,15 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel
 
-from sootak.platform.ai_client.base import AIClient
 from sootak.platform.ai_client.errors import ToolLoopError, ToolLoopExceededError, UnknownToolError
-from sootak.platform.ai_client.types import ChatMessage, StreamChunk, ToolCall, ToolSpec
+from sootak.platform.ai_client.types import ChatMessage, StreamChunk
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
+
+    from sootak.platform.ai_client.base import AIClient
+    from sootak.platform.ai_client.types import ToolCall, ToolSpec
 
 OutputModelT = TypeVar("OutputModelT", bound=BaseModel)
 

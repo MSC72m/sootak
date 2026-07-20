@@ -15,13 +15,11 @@ from sqlalchemy import select
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
-from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.clients.bale.formatter import (
+    _WELCOME_TEXT,
     BaleNavFormatter,
     BaleStatusFormatter,
     reply_keyboard,
-    _WELCOME_TEXT,
 )
 from sootak.modules.clients.bale.nav_service import BaleNavService
 from sootak.modules.clients.bale.service import BaleAdapterService
@@ -45,6 +43,11 @@ from sootak.modules.transcription.application.contracts import (
 from sootak.modules.transcription.domain.enums import TranscriptionStatus
 from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_plan_repository,
+)
 from sootak.platform.container.providers import get_publisher
 from sootak.platform.db.session import get_async_session
 from sootak.platform.metrics.store import get_metrics_store
@@ -111,6 +114,11 @@ def _bale_user_id(chat_id: str) -> str:
     return f"bale:{chat_id}"
 
 
+def _plan_name_persian(tier: str) -> str:
+    """Persian display name for a plan tier (mirrors the command modules)."""
+    return {"basic": "پایه", "pro": "حرفه‌ای", "enterprise": "سازمانی"}.get(tier, tier)
+
+
 def _is_pending_transcription_id(value: str | None) -> bool:
     return bool(value and value.startswith(_PENDING_TRANSCRIPTION_PREFIX))
 
@@ -126,7 +134,7 @@ async def _check_balance(
     user_id = _bale_user_id(chat_id)
     async for session in get_async_session():
         try:
-            billing_service = BillingService(session)
+            billing_service = build_billing_service(session)
             cost_result = cost_calculator(billing_service)
             estimated_cost = await cost_result if inspect.isawaitable(cost_result) else cost_result
             balance = await billing_service.get_credit_balance(user_id)
@@ -650,19 +658,26 @@ class BaleCommandService:
         await send_chunked_text(self._adapter.delivery, chat_id=chat_id, result_text=result_text)
 
     async def _grant_welcome_credits_if_needed(self, *, chat_id: str) -> None:
-        """Grant welcome credits to user if not already granted."""
+        """Grant welcome credits to a user, exactly once.
+
+        Exactly-once is guaranteed by the deterministic ledger idempotency key
+        (``welcome:{user_id}``) enforced atomically in the billing service — NOT
+        by a check-then-set on ``users.welcome_credits_granted`` (which raced
+        under concurrent ``/start`` updates; see BUG-08). We always call the
+        idempotent grant and use its return value (``None`` when already granted)
+        to decide whether to send the one-time welcome message.
+        """
         user_id = _bale_user_id(chat_id)
 
         async for session in get_async_session():
             try:
-                # Check if user exists and if welcome credits already granted
+                # Ensure the user row exists (FK target for the balance/ledger).
                 result = await session.execute(
                     select(UserModel).where(UserModel.id == user_id)
                 )
                 user = result.scalar_one_or_none()
 
                 if user is None:
-                    # Create user if doesn't exist
                     user = UserModel(
                         id=user_id,
                         preferred_language="fa",
@@ -673,33 +688,36 @@ class BaleCommandService:
                     await session.commit()
                     await session.refresh(user)
 
-                # Grant welcome credits if not already granted
-                if not user.welcome_credits_granted:
-                    billing_service = BillingService(session)
-                    await billing_service.grant_welcome_credits(user_id)
+                # Idempotent grant: relies on the unique ledger idempotency_key,
+                # not a prior read. Returns None when already granted for this user.
+                billing_service = build_billing_service(session)
+                balance = await billing_service.grant_welcome_credits(user_id)
+                if balance is None:
+                    return
 
-                    # Mark as granted
+                # Best-effort UX flag (money correctness does not depend on it).
+                if not user.welcome_credits_granted:
                     user.welcome_credits_granted = True
                     await session.commit()
 
-                    # Send welcome message
-                    welcome_amount = self._settings.billing_welcome_credits
-                    cost_per_minute = self._settings.billing_transcription_cost_per_minute
-                    equivalent_minutes = welcome_amount / cost_per_minute if cost_per_minute > 0 else 0
+                # Send welcome message
+                welcome_amount = self._settings.billing_welcome_credits
+                cost_per_minute = self._settings.billing_transcription_cost_per_minute
+                equivalent_minutes = welcome_amount / cost_per_minute if cost_per_minute > 0 else 0
 
-                    await self._adapter.delivery.send_message(
-                        chat_id=chat_id,
-                        text=(
-                            f"🎁 اعتبار هدیه!\n\n"
-                            f"به شما {welcome_amount:,} واحد اعتبار هدیه داده شد.\n"
-                            f"معادل {equivalent_minutes:.0f} دقیقه رونویسی رایگان!\n\n"
-                            f"برای مشاهده موجودی: /balance\n"
-                            f"برای خرید اعتبار بیشتر: /plans"
-                        ),
-                        markup=None,
-                    )
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        f"🎁 اعتبار هدیه!\n\n"
+                        f"به شما {welcome_amount:,} واحد اعتبار هدیه داده شد.\n"
+                        f"معادل {equivalent_minutes:.0f} دقیقه رونویسی رایگان!\n\n"
+                        f"برای مشاهده موجودی: /balance\n"
+                        f"برای خرید اعتبار بیشتر: /plans"
+                    ),
+                    markup=None,
+                )
 
-                    logger.info(f"Welcome credits granted to user: {user_id}")
+                logger.info(f"Welcome credits granted to user: {user_id}")
             except Exception as exc:
                 logger.error(f"Error granting welcome credits: {exc}")
                 # Don't fail the start command if welcome credits fail
@@ -935,6 +953,154 @@ class BaleCommandService:
                 text="خطا در باز کردن داشبورد. لطفا بعدا تلاش کنید.",
                 markup=None,
             )
+
+    async def open_app_view(self, *, chat_id: str, view: str | None = None) -> None:
+        """Open the mini app deep-linked to a specific ``view`` (balance/plans/...)."""
+        from sootak.modules.clients.bale.commands.app import handle_app_command
+
+        try:
+            await handle_app_command(
+                chat_id=chat_id,
+                user_id=_bale_user_id(chat_id),
+                delivery=self._adapter.delivery,
+                state_store=self._adapter.state_store,
+                view=view,
+                transcription_id=None,
+            )
+        except Exception as exc:
+            logger.error(f"Error opening app view {view}: {exc}")
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="خطا در باز کردن داشبورد. لطفا بعدا تلاش کنید.",
+                markup=None,
+            )
+
+    async def show_purchase_options(self, *, chat_id: str) -> None:
+        """Alias for the plans listing (entry point of the in-bot purchase flow)."""
+        await self.plans(chat_id=chat_id)
+
+    async def choose_payment_method(self, *, chat_id: str, plan_id: str) -> None:
+        """Present payment-method choices (Zarinpal link vs Bale wallet) for a plan.
+
+        This is the first purchase step: the user has picked a plan and now
+        chooses how to pay. No transaction is created yet — that happens once a
+        concrete method is selected (see :meth:`purchase_plan_zarinpal` /
+        :meth:`purchase_plan_bale_wallet`).
+        """
+        async for session in get_async_session():
+            try:
+                plan = await build_plan_repository(session).get_plan(plan_id)
+            except Exception as exc:
+                logger.error(f"Error loading plan {plan_id} for purchase: {exc}")
+                plan = None
+
+            if plan is None:
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="پلن انتخاب‌شده یافت نشد. لطفاً دوباره از /plans انتخاب کنید.",
+                    markup=None,
+                )
+                return
+
+            plan_name = _plan_name_persian(plan.tier.value)
+            text = (
+                f"🛒 خرید پلن {plan_name}\n"
+                f"💰 مبلغ: {plan.price.amount:,} تومان\n"
+                f"🪙 اعتبار: {plan.credits:,} واحد\n\n"
+                "روش پرداخت را انتخاب کنید:"
+            )
+            markup = DeliveryMarkup(
+                rows=[
+                    [DeliveryMarkupButton(label="💳 پرداخت با زرین‌پال", action=f"pay_zp:{plan_id}")],
+                    [DeliveryMarkupButton(label="👛 پرداخت با کیف پول بله", action=f"pay_bw:{plan_id}")],
+                ]
+            )
+            await self._adapter.delivery.send_message(chat_id=chat_id, text=text, markup=markup)
+            return
+
+    async def purchase_plan_zarinpal(self, *, chat_id: str, plan_id: str) -> None:
+        """Initiate a Zarinpal payment for ``plan_id`` and deliver the payment link.
+
+        Calls :class:`PaymentService` to create a real transaction and obtain the
+        gateway payment URL, then sends it to the chat as a tappable link (the
+        Bale delivery layer cannot render URL buttons).
+        """
+        user_id = _bale_user_id(chat_id)
+        async for session in get_async_session():
+            payment_service = build_payment_service(session)
+            try:
+                result = await payment_service.initiate_zarinpal_payment(user_id, plan_id)
+            except Exception as exc:
+                logger.error(f"Zarinpal purchase initiation failed for {user_id}/{plan_id}: {exc}")
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="خطا در ایجاد لینک پرداخت. لطفاً بعداً دوباره تلاش کنید.",
+                    markup=None,
+                )
+                return
+
+            payment_url = result.get("payment_url")
+            if not payment_url:
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="در حال حاضر امکان پرداخت با زرین‌پال وجود ندارد. لطفاً بعداً تلاش کنید.",
+                    markup=None,
+                )
+                return
+
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=(
+                    "✅ لینک پرداخت زرین‌پال ایجاد شد.\n\n"
+                    "برای تکمیل خرید، روی لینک زیر بزنید:\n"
+                    f"💳 {payment_url}\n\n"
+                    "پس از پرداخت موفق، اعتبار شما به‌صورت خودکار شارژ می‌شود."
+                ),
+                markup=None,
+            )
+            return
+
+    async def purchase_plan_bale_wallet(self, *, chat_id: str, plan_id: str) -> None:
+        """Initiate a Bale wallet payment for ``plan_id`` (sends an in-bot invoice).
+
+        The invoice is delivered by the Bale wallet gateway adapter through the
+        Bale bot API; here we create the transaction via :class:`PaymentService`
+        and confirm the invoice was sent.
+        """
+        from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
+
+        user_id = _bale_user_id(chat_id)
+        bot = getattr(self._adapter.delivery, "bot", None)
+        bale_wallet_adapter = BaleWalletAdapter(bot=bot) if bot is not None else None
+
+        async for session in get_async_session():
+            payment_service = build_payment_service(
+                session, bale_wallet_adapter=bale_wallet_adapter
+            )
+            try:
+                await payment_service.initiate_bale_wallet_payment(
+                    user_id=user_id,
+                    chat_id=int(chat_id),
+                    plan_id=plan_id,
+                )
+            except Exception as exc:
+                logger.error(f"Bale wallet purchase initiation failed for {user_id}/{plan_id}: {exc}")
+                await self._adapter.delivery.send_message(
+                    chat_id=chat_id,
+                    text="خطا در ارسال فاکتور کیف پول بله. لطفاً بعداً دوباره تلاش کنید.",
+                    markup=None,
+                )
+                return
+
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=(
+                    "👛 فاکتور پرداخت کیف پول بله ارسال شد.\n"
+                    "برای تکمیل خرید، فاکتور بالا را پرداخت کنید."
+                ),
+                markup=None,
+            )
+            return
 
     async def handle_nav(self, *, chat_id: str, nav_type: str, transcription_id: str | None = None) -> None:
         if nav_type == "root" and transcription_id:
@@ -2052,6 +2218,8 @@ class BaleCommandService:
 
     async def handle_pre_checkout_query(self, pre_checkout_query) -> None:
         """Handle pre-checkout query for Bale Wallet payments."""
+        from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
+
         query_data = {
             "id": pre_checkout_query.id,
             "from_user": pre_checkout_query.from_user,
@@ -2060,8 +2228,16 @@ class BaleCommandService:
             "invoice_payload": pre_checkout_query.invoice_payload,
         }
 
+        # Wire the Bale wallet gateway to the live bot (same pattern as
+        # ``purchase_plan_bale_wallet``). Without it, PaymentService cannot find
+        # the ``bale_wallet`` gateway and auto-REJECTS the payment (Req 7.1).
+        bot = getattr(self._adapter.delivery, "bot", None)
+        bale_wallet_adapter = BaleWalletAdapter(bot=bot) if bot is not None else None
+
         async for session in get_async_session():
-            payment_service = PaymentService(session)
+            payment_service = build_payment_service(
+                session, bale_wallet_adapter=bale_wallet_adapter
+            )
             try:
                 approved = await payment_service.handle_pre_checkout_query(query_data)
                 if not approved:
@@ -2081,6 +2257,8 @@ class BaleCommandService:
 
     async def handle_successful_payment(self, chat_id: str, payment) -> None:
         """Handle successful payment from Bale Wallet."""
+        from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
+
         payment_data = {
             "invoice_payload": payment.invoice_payload,
             "telegram_payment_charge_id": payment.telegram_payment_charge_id,
@@ -2089,8 +2267,16 @@ class BaleCommandService:
             "currency": payment.currency,
         }
 
+        # Wire the Bale wallet gateway to the live bot (same pattern as
+        # ``purchase_plan_bale_wallet``). Without it, PaymentService cannot find
+        # the ``bale_wallet`` gateway and a paid charge would never credit the user.
+        bot = getattr(self._adapter.delivery, "bot", None)
+        bale_wallet_adapter = BaleWalletAdapter(bot=bot) if bot is not None else None
+
         async for session in get_async_session():
-            payment_service = PaymentService(session)
+            payment_service = build_payment_service(
+                session, bale_wallet_adapter=bale_wallet_adapter
+            )
             try:
                 result = await payment_service.handle_successful_payment(payment_data)
                 logger.info(f"Payment completed: {result}")

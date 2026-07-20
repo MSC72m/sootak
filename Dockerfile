@@ -48,17 +48,40 @@ RUN if [ "$USE_MIRROR" = "true" ]; then \
       fi; \
     fi
 
-# Build deps for packages that need compilation
+# Build deps for packages that need compilation.
+#
+# The Debian CDN (deb.debian.org) is slow and intermittently returns 503 from
+# this host. Without using any package mirror we harden apt so the build
+# survives the flaky CDN:
+#   * prefer the https path (Fastly) which tends to be healthier than plain http,
+#   * raise apt's own retry count and connection timeouts, and
+#   * wrap update+install in a bounded shell retry loop with backoff and
+#     `--fix-missing` so partial/aborted fetches recover instead of failing.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get -o Acquire::Check-Valid-Until=false update && \
-    apt-get install -y --no-install-recommends \
-      build-essential \
-      gcc \
-      pkg-config \
-      python3-dev \
-      libffi-dev \
-      libssl-dev && \
+    set -eux; \
+    if [ "$USE_MIRROR" != "true" ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    fi; \
+    printf 'Acquire::Retries "10";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\nAcquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99-flaky-cdn; \
+    n=0; \
+    until [ "$n" -ge 5 ]; do \
+      if apt-get update && \
+         apt-get install -y --no-install-recommends \
+           build-essential \
+           gcc \
+           pkg-config \
+           python3-dev \
+           libffi-dev \
+           libssl-dev; then \
+        break; \
+      fi; \
+      n=$((n + 1)); \
+      echo "apt build-deps step failed (attempt ${n}/5); backing off before retry"; \
+      sleep 10; \
+      apt-get update --fix-missing || true; \
+    done; \
+    if [ "$n" -ge 5 ]; then echo "apt build-deps step failed after retries" >&2; exit 1; fi; \
     rm -rf /var/lib/apt/lists/*
 
 # Install uv (from selected mirror strategy)
@@ -132,22 +155,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Optional: replace Debian apt sources with mirror URLs
-RUN if [ "$USE_MIRROR" = "true" ]; then \
-      if [ -n "$APT_SECURITY_MIRROR" ]; then \
-        sed -i "s|^URIs: http://deb.debian.org/debian-security$|URIs: $APT_SECURITY_MIRROR|g" /etc/apt/sources.list.d/debian.sources || true; \
-      fi; \
-      if [ -n "$APT_MIRROR" ]; then \
-        sed -i "s|^URIs: http://deb.debian.org/debian$|URIs: $APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
-      fi; \
-    fi
+# NOTE: The runtime stage no longer runs apt at all (ffmpeg is copied as a static
+# binary below), so there is nothing to point at a mirror here. The mirror ARGs
+# are retained dormant for parity with the builder stage / opt-in compatibility.
 
-# Runtime-only dependency
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get -o Acquire::Check-Valid-Until=false update && \
-    apt-get install -y --no-install-recommends ffmpeg && \
-    rm -rf /var/lib/apt/lists/*
+# ffmpeg is provided as a self-contained, statically linked binary copied from a
+# well-known prebuilt image (mwader/static-ffmpeg). This removes the large ffmpeg
+# apt dependency tree entirely and avoids the flaky Debian CDN for the runtime
+# stage. The app invokes the `ffmpeg` binary via PATH (settings.ffmpeg_binary,
+# default "ffmpeg"); ffprobe is copied too for completeness. No apt is needed in
+# this stage as a result.
+COPY --from=mwader/static-ffmpeg:7.0 /ffmpeg /usr/local/bin/ffmpeg
+COPY --from=mwader/static-ffmpeg:7.0 /ffprobe /usr/local/bin/ffprobe
 
 ############################
 # Runtime stage

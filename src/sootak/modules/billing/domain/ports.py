@@ -6,7 +6,8 @@ must follow. This allows easy addition of new payment providers without changing
 the payment service logic, following the Dependency Inversion Principle.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -131,3 +132,182 @@ class PaymentGatewayPort(Protocol):
     def supports_pre_checkout(self) -> bool:
         """Check if this gateway supports pre-checkout queries."""
         ...
+
+
+@runtime_checkable
+class EventPublisherPort(Protocol):
+    """Port for publishing billing domain events.
+
+    The billing module constructs domain events (``CreditAdded`` /
+    ``CreditDeducted`` / ``LowBalanceDetected`` / ...) and publishes them through
+    this port. The concrete adapter (e.g. a Taskiq/queue-backed publisher) lives
+    in the app composition root — billing never depends on the broker directly.
+
+    Implementations MUST be side-effect-only: a publish failure should not be
+    allowed to corrupt the caller's transaction, so adapters are expected to
+    handle their own errors (log/retry) rather than propagate.
+    """
+
+    async def publish(self, event: Any) -> None:
+        """Publish a single billing domain event."""
+        ...
+
+
+@runtime_checkable
+class NotifierPort(Protocol):
+    """Port for delivering a user-facing message to a chat/notification address.
+
+    Decouples billing (and its notification worker) from any concrete messaging
+    transport (Bale/aiogram). The concrete adapter is wired in the app
+    composition root; billing must never import a feature module such as
+    ``sootak.modules.clients.bale`` directly (Req 9.1).
+    """
+
+    async def send_message(self, *, chat_id: str, text: str) -> None:
+        """Deliver ``text`` to the given ``chat_id``."""
+        ...
+
+
+# --------------------------------------------------------------------------- #
+# Injected ports extracted in Task 18 (Req 9.1-9.2).
+#
+# These replace billing's direct reach into ``sootak.common`` / ``sootak.platform``
+# and any other feature module. Concrete adapters live at the app composition
+# root (``sootak.platform.container.billing_adapters``); billing depends only on
+# the protocols below. Every dependency is injected explicitly — services take
+# their ports through the composition-root factory and there is no implicit
+# default-adapter fallback.
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class BillingConfig:
+    """Settings DTO — the concrete :class:`SettingsPort` contract.
+
+    Billing reads only these typed fields (see the decoupling audit §1.1). A
+    dedicated DTO is passed in instead of the app-wide ``Settings`` global so the
+    module never calls ``get_settings()`` on its hot path, and so a service holds
+    its OWN copy (mutating a service's config no longer mutates the shared,
+    lru-cached ``Settings`` singleton). The real app builds this from its
+    ``Settings`` at the composition root; tests pass a hand-built instance.
+    """
+
+    billing_enabled: bool = True
+    billing_welcome_credits: int = 100
+    billing_welcome_credits_expire_days: int = 30
+    billing_low_balance_threshold: int = 50
+    billing_transcription_cost_per_minute: int = 10
+    billing_ai_summary_cost: int = 20
+    billing_ai_translation_cost: int = 30
+    billing_ai_tasks_cost: int = 25
+    billing_ai_chapters_cost: int = 30
+    billing_subscription_grace_period_days: int = 3
+    billing_subscription_credits_expire_days: int = 30
+    billing_topup_credits_expire_days: int = 365
+    billing_top_up_options: dict[int, int] = field(default_factory=dict)
+    zarinpal_merchant_id: str = ""
+    zarinpal_sandbox: bool = True
+    zarinpal_callback_url: str = ""
+    bale_payment_provider_token: str = ""
+
+
+@runtime_checkable
+class SettingsPort(Protocol):
+    """Read-only access to the billing configuration fields.
+
+    Structurally satisfied by :class:`BillingConfig` (and by the app-wide
+    ``Settings`` object, which exposes the same attributes) so callers may inject
+    either. Billing never imports ``sootak.common.config`` directly.
+    """
+
+    billing_enabled: bool
+    billing_welcome_credits: int
+    billing_welcome_credits_expire_days: int
+    billing_low_balance_threshold: int
+    billing_transcription_cost_per_minute: int
+    billing_ai_summary_cost: int
+    billing_ai_translation_cost: int
+    billing_ai_tasks_cost: int
+    billing_ai_chapters_cost: int
+    billing_subscription_grace_period_days: int
+    billing_topup_credits_expire_days: int
+    billing_top_up_options: dict[int, int]
+    zarinpal_merchant_id: str
+    zarinpal_sandbox: bool
+    zarinpal_callback_url: str
+    bale_payment_provider_token: str
+
+
+@runtime_checkable
+class ClockPort(Protocol):
+    """Abstract source of the current time (tz-aware UTC).
+
+    Replaces direct ``datetime.now(UTC)`` / ``datetime.utcnow()`` calls so
+    time-dependent behaviour (credit expiration, timestamps) is deterministic
+    under test. Structurally identical to ``sootak.common.clock.ClockPort`` so
+    the existing ``SystemClock`` satisfies it without an import.
+    """
+
+    def now(self) -> datetime:
+        """Return the current time as a timezone-aware UTC ``datetime``."""
+        ...
+
+
+@runtime_checkable
+class IdGeneratorPort(Protocol):
+    """Abstract prefixed-id generator (replaces ``sootak.common.ids.new_id``)."""
+
+    def new_id(self, prefix: str) -> str:
+        """Return a new unique id string for ``prefix``."""
+        ...
+
+
+@runtime_checkable
+class RateLimiterPort(Protocol):
+    """Windowed request-rate counter (Task 27, BUG-17).
+
+    Billing enforces per-plan request limits without knowing the backend. The
+    concrete adapter (Redis-backed, in
+    ``sootak.modules.billing.infrastructure.rate_limiter``) owns the
+    window/TTL/atomicity mechanics; billing only supplies an ``identity`` plus
+    the window size and gets back the post-increment count. This keeps billing
+    depending on a protocol rather than reaching into ``sootak.platform`` on its
+    hot path (Req 9.1), mirroring the other Task 18/26 injected ports.
+    """
+
+    async def hit(self, *, identity: str, window_sec: int) -> int | None:
+        """Record one request for ``identity`` in the current window.
+
+        Returns the number of requests counted in the active window (including
+        this one), or ``None`` when the backend is disabled/unreachable so the
+        caller can fail open instead of blocking traffic.
+        """
+        ...
+
+
+@runtime_checkable
+class IdentityPort(Protocol):
+    """Resolve a billing ``user_id`` to a delivery/notification address.
+
+    Removes the latent ``chat_id = user_id`` assumption: billing asks the host
+    app to map its user id to a transport address rather than assuming equality.
+    """
+
+    async def resolve_delivery_target(self, user_id: str) -> str:
+        """Return the delivery target (e.g. chat id) for ``user_id``."""
+        ...
+
+
+@runtime_checkable
+class UnitOfWork(Protocol):
+    """Transactional session provider.
+
+    Billing application services already receive their ``AsyncSession`` by
+    injection from every call site (never via a module global), so the session
+    itself is the unit of work. This protocol documents the contract a host must
+    satisfy — commit/rollback are owned by the session the caller passes in.
+    """
+
+    async def commit(self) -> None: ...
+
+    async def rollback(self) -> None: ...

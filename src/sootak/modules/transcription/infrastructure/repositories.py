@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,7 +60,8 @@ class SqlAlchemyTranscriptionRepository:
         source_channel: SourceChannel,
         audio_object_key: str,
         status: TranscriptionStatus,
-        idempotency_key: str | None,
+        title: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Transcription:
         if idempotency_key:
             stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
@@ -85,6 +86,7 @@ class SqlAlchemyTranscriptionRepository:
             source_channel=SourceChannel(source_channel),
             status=status,
             audio_object_key=audio_object_key,
+            title=title,
         )
         self._session.add(row)
 
@@ -106,6 +108,49 @@ class SqlAlchemyTranscriptionRepository:
         row = await self._session.get(TranscriptionModel, transcription_id)
         if row is None:
             return None
+        return _to_entity(row)
+
+    async def list_by_user_id(
+        self,
+        *,
+        user_id: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Transcription]:
+        stmt = (
+            select(TranscriptionModel)
+            .where(TranscriptionModel.user_id == user_id)
+            .order_by(TranscriptionModel.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_entity(r) for r in rows]
+
+    async def list_by_user_id_count(
+        self,
+        *,
+        user_id: str,
+    ) -> int:
+        stmt = (
+            select(TranscriptionModel)
+            .where(TranscriptionModel.user_id == user_id)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return len(rows)
+
+    async def update_title(
+        self,
+        *,
+        transcription_id: str,
+        title: str,
+    ) -> Transcription | None:
+        row = await self._session.get(TranscriptionModel, transcription_id)
+        if row is None:
+            return None
+        row.title = title
+        await self._session.commit()
+        await self._session.refresh(row)
         return _to_entity(row)
 
     async def record_failure_info(
@@ -668,6 +713,24 @@ class SqlAlchemyTranscriptionRepository:
             return False
         return bool(transcription.status == TranscriptionStatus.CANCELED)
 
+    async def get_transcription_duration_sec(self, *, transcription_id: str) -> float:
+        """Sum the real audio duration (seconds) across the job's chunks.
+
+        Fixes BUG-20: settlement must use the actual chunk time-spans
+        (``end_sec - start_sec``) rather than a fabricated ``chunk_total * 25.0``
+        estimate. Returns ``0.0`` when the job has no chunks.
+        """
+        stmt = select(
+            func.coalesce(
+                func.sum(
+                    TranscriptionChunkModel.end_sec - TranscriptionChunkModel.start_sec
+                ),
+                0.0,
+            )
+        ).where(TranscriptionChunkModel.transcription_id == transcription_id)
+        total = (await self._session.execute(stmt)).scalar_one()
+        return max(0.0, float(total or 0.0))
+
     async def are_prior_chunks_finalized(
         self,
         *,
@@ -892,6 +955,7 @@ def _to_entity(row: TranscriptionModel) -> Transcription:
         source_channel=row.source_channel,
         status=row.status,
         audio_object_key=row.audio_object_key,
+        title=row.title,
         progress_percentage=row.progress_percentage,
         chunk_total=row.chunk_total,
         chunk_done=row.chunk_done,

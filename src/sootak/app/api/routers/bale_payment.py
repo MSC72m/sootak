@@ -1,20 +1,41 @@
 """Bale payment callback endpoints."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.app.api.dependencies import get_db_session
+from sootak.app.api.dependencies import get_db_metrics_store, get_db_session
 from sootak.common.config import get_settings
-from sootak.modules.billing.application.payment_service import PaymentService
+from sootak.common.ids import new_id
+from sootak.platform.container.billing_adapters import build_payment_service
 
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/v1/bale/payment", tags=["bale-payment"])
+# Money-path metric emitted for every Zarinpal callback outcome (Req 11.3). The
+# ``outcome`` tag is one of: completed | already_completed | failed | error.
+METRIC_PAYMENT_CALLBACK = "payment_callback"
+
+# NOTE: main.py includes this router with ``prefix=settings.api_v1_prefix``
+# (``/v1``). The router prefix must therefore NOT repeat ``/v1`` or the callback
+# path becomes ``/v1/v1/bale/payment/callback`` and Zarinpal's configured
+# callback 404s (routing bug fixed for Req 6.6). Final path: ``/v1/bale/payment/callback``.
+router = APIRouter(prefix="/bale/payment", tags=["bale-payment"])
+
+
+async def _record_callback_metric(*, outcome: str) -> None:
+    """Emit a money-path metric for a callback outcome (never raises)."""
+    try:
+        await get_db_metrics_store().record(
+            metric_name=METRIC_PAYMENT_CALLBACK,
+            value=1.0,
+            tags={"gateway": "zarinpal", "outcome": outcome},
+        )
+    except Exception:  # pragma: no cover - metrics must never break the money path
+        logger.debug("failed to record payment callback metric", exc_info=True)
 
 
 @router.get("/callback")
@@ -26,9 +47,11 @@ async def zarinpal_callback(
     """
     Handle Zarinpal payment callback.
 
-    This endpoint receives the callback from Zarinpal after user completes
-    or cancels the payment. It verifies the payment and redirects to the
-    mini app with the transaction status.
+    This endpoint receives the callback from Zarinpal after the user completes or
+    cancels the payment. It verifies the payment and redirects to the mini app
+    with the transaction status. Every outcome — including unexpected errors — is
+    logged with a trace id and emits a structured money-path metric (Req 11.3);
+    exceptions are classified and surfaced rather than silently swallowed.
 
     Args:
         session: Database session
@@ -39,15 +62,17 @@ async def zarinpal_callback(
         Redirect to mini app with transaction status
     """
     settings = get_settings()
-    payment_service = PaymentService(session)
+    payment_service = build_payment_service(session)
+    trace_id = new_id("trc")
+    miniapp_url = settings.bale_miniapp_url
 
     logger.info(
-        f"Zarinpal callback received: Authority={Authority}, Status={Status}"
+        "zarinpal callback received",
+        extra={"trace_id": trace_id, "authority": Authority, "status": Status},
     )
 
     try:
-        # Verify payment
-        result = await payment_service.verify_zarinpal_callback(
+        result: dict[str, Any] = await payment_service.verify_zarinpal_callback(
             authority=Authority,
             status=Status,
         )
@@ -56,31 +81,34 @@ async def zarinpal_callback(
         payment_status = result["status"]
         verified = result.get("verified", False)
 
-        # Build redirect URL to mini app
-        miniapp_url = settings.bale_miniapp_url
-
         if verified and payment_status == "completed":
-            # Success
+            outcome = "completed"
             redirect_url = (
                 f"{miniapp_url}?payment=success"
                 f"&transaction_id={transaction_id}"
                 f"&ref_id={result.get('ref_id', '')}"
             )
             logger.info(
-                f"Payment successful: transaction_id={transaction_id}, "
-                f"ref_id={result.get('ref_id')}"
+                "payment completed",
+                extra={
+                    "trace_id": trace_id,
+                    "transaction_id": transaction_id,
+                    "ref_id": result.get("ref_id"),
+                },
             )
 
         elif payment_status == "already_completed":
-            # Already processed
+            outcome = "already_completed"
             redirect_url = (
-                f"{miniapp_url}?payment=already_completed"
-                f"&transaction_id={transaction_id}"
+                f"{miniapp_url}?payment=already_completed&transaction_id={transaction_id}"
             )
-            logger.info(f"Payment already completed: transaction_id={transaction_id}")
+            logger.info(
+                "payment already completed",
+                extra={"trace_id": trace_id, "transaction_id": transaction_id},
+            )
 
         else:
-            # Failed or cancelled
+            outcome = "failed"
             error_message = result.get("error", "Payment failed")
             redirect_url = (
                 f"{miniapp_url}?payment=failed"
@@ -88,17 +116,32 @@ async def zarinpal_callback(
                 f"&error={error_message}"
             )
             logger.warning(
-                f"Payment failed: transaction_id={transaction_id}, "
-                f"error={error_message}"
+                "payment failed",
+                extra={
+                    "trace_id": trace_id,
+                    "transaction_id": transaction_id,
+                    "error": error_message,
+                },
             )
 
+        await _record_callback_metric(outcome=outcome)
         return RedirectResponse(url=redirect_url, status_code=303)
 
     except Exception as exc:
-        logger.error(f"Error processing Zarinpal callback: {exc}", exc_info=True)
+        # Do NOT silently swallow: classify, log with a trace id, and emit a
+        # money-path error metric so callback failures are observable (audit #9).
+        logger.error(
+            "error processing zarinpal callback",
+            extra={
+                "trace_id": trace_id,
+                "authority": Authority,
+                "error_type": type(exc).__name__,
+            },
+            exc_info=True,
+        )
+        await _record_callback_metric(outcome="error")
 
-        # Redirect to mini app with error
-        miniapp_url = settings.bale_miniapp_url
-        redirect_url = f"{miniapp_url}?payment=error&message=Processing error"
-
+        redirect_url = (
+            f"{miniapp_url}?payment=error&message=Processing error&trace_id={trace_id}"
+        )
         return RedirectResponse(url=redirect_url, status_code=303)

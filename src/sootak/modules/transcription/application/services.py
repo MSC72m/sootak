@@ -17,17 +17,25 @@ from sootak.common.config import get_settings
 from sootak.common.contracts import utcnow
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
+from sootak.modules.billing.domain.entities import (
+    InsufficientCreditsError as BillingInsufficientCreditsError,
+)
 from sootak.modules.transcription.application.contracts import (
     CachePort,
     QueuePublisherPort,
+    TranscriptionBillingPort,
     TranscriptionRepository,
 )
+from sootak.modules.transcription.application.errors import InsufficientCreditsError
 from sootak.modules.transcription.domain.enums import (
     SourceChannel,
     TranscriptionStatus,
     UploadStatus,
 )
 from sootak.modules.transcription.domain.events import TranscriptionEvent
+from sootak.modules.transcription.infrastructure.billing_adapter import (
+    NoopTranscriptionBilling,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -44,10 +52,23 @@ class TranscriptionService:
         repository: TranscriptionRepository,
         queue_publisher: QueuePublisherPort,
         cache: CachePort | None = None,
+        billing: TranscriptionBillingPort | None = None,
     ):
         self._repository = repository
         self._queue_publisher = queue_publisher
         self._cache = cache
+        self._billing = billing or NoopTranscriptionBilling()
+        self._settings = get_settings()
+
+    def _estimate_duration_sec(self, *, expected_size_bytes: int) -> float:
+        """Estimate audio duration (seconds) from the uploaded file size.
+
+        Used to size the pre-paid reservation at creation time, before the audio
+        is decoded/chunked (Req 8.1). The real cost is settled from actual chunk
+        durations on completion (Req 8.2).
+        """
+        bytes_per_sec = max(1, int(self._settings.billing_estimated_audio_bytes_per_sec))
+        return max(1.0, float(max(0, int(expected_size_bytes))) / bytes_per_sec)
 
     async def create_transcription(
         self,
@@ -106,6 +127,27 @@ class TranscriptionService:
             return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
         trace_id = new_id("trc")
+        # Pre-paid reservation (Req 8.1): reserve estimated credits before the
+        # job is queued. If the balance is insufficient the job is rejected and
+        # the just-created row is canceled so no unpaid work is ever dispatched.
+        estimated_duration_sec = self._estimate_duration_sec(
+            expected_size_bytes=upload_context.expected_size_bytes
+        )
+        try:
+            await self._billing.reserve(
+                user_id=upload_context.user_id,
+                transcription_id=entity.id,
+                estimated_duration_sec=estimated_duration_sec,
+            )
+        except BillingInsufficientCreditsError as exc:
+            await self._repository.cancel_transcription(
+                transcription_id=entity.id,
+                trace_id=trace_id,
+                source="billing",
+                reason="insufficient_credits",
+            )
+            raise InsufficientCreditsError(str(exc.args[0]) if exc.args else str(exc)) from exc
+
         await self._repository.append_event(
             event=TranscriptionEvent.job_created(
                 transcription_id=entity.id,
@@ -286,6 +328,9 @@ class TranscriptionService:
         if entity.status != TranscriptionStatus.CANCELED:
             raise ConflictError("transcription cannot be canceled in current state")
         canceled_at = entity.canceled_at or entity.updated_at
+        # Release the pre-paid reservation on cancel (Req 8.3). Idempotent, and a
+        # no-op when the job had no reservation.
+        await self._billing.release(transcription_id=entity.id)
         if entity.source_channel == SourceChannel.BALE:
             await self._queue_publisher.publish_adapter_bale_orchestrate(
                 transcription_id=entity.id,
@@ -311,6 +356,7 @@ class TranscriptionService:
             source_channel=session.source_channel,
             object_key=session.object_key,
             transcription_id=transcription_id,
+            expected_size_bytes=session.expected_size_bytes,
         )
 
     def _create_response(
@@ -375,3 +421,4 @@ class UploadedSessionContext:
     source_channel: SourceChannel
     object_key: str
     transcription_id: str | None
+    expected_size_bytes: int = 0

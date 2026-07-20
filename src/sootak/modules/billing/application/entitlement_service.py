@@ -5,9 +5,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.config import get_settings
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import AIFeatureType
+from sootak.modules.billing.domain.ports import (
+    ClockPort,
+    IdGeneratorPort,
+    RateLimiterPort,
+    SettingsPort,
+)
 from sootak.modules.billing.infrastructure.repositories import (
     BillingRepository,
     PlanRepository,
@@ -58,12 +63,23 @@ class RateLimitExceededError(EntitlementError):
 class EntitlementService:
     """Service for checking user entitlements and permissions."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        config: SettingsPort,
+        clock: ClockPort,
+        id_generator: IdGeneratorPort,
+        rate_limiter: RateLimiterPort | None = None,
+    ):
         self._session = session
-        self._billing_repo = BillingRepository(session)
-        self._plan_repo = PlanRepository(session)
-        self._subscription_repo = SubscriptionRepository(session)
-        self._settings = get_settings()
+        self._billing_repo = BillingRepository(
+            session, clock=clock, id_generator=id_generator
+        )
+        self._plan_repo = PlanRepository(session, clock=clock)
+        self._subscription_repo = SubscriptionRepository(session, clock=clock)
+        self._settings: SettingsPort = config
+        self._rate_limiter = rate_limiter
 
     async def check_transcription_entitlement(
         self, user_id: str, estimated_duration_sec: float
@@ -180,6 +196,12 @@ class EntitlementService:
         """
         Check if user is within rate limits.
 
+        Enforces a per-plan request budget (``requests_per_hour`` from the plan,
+        or a conservative default for users without a plan) using the injected
+        :class:`RateLimiterPort` (a Redis-backed fixed-window counter). Each call
+        counts as one request in the current hourly window; once the plan's limit
+        is exceeded a :class:`RateLimitExceededError` is raised.
+
         Args:
             user_id: User ID
             operation: Operation type (e.g., 'transcription', 'ai_feature')
@@ -190,21 +212,44 @@ class EntitlementService:
         Raises:
             RateLimitExceededError: If rate limit exceeded
         """
-        # Get user's plan
+        # Resolve the effective limit from the user's plan/config (never hardcoded
+        # per user): fall back to a low anonymous default for no-plan users.
         plan = await self._get_user_plan(user_id)
-
         if plan is None:
-            # Default limits for users without plan
             requests_per_hour = 10
         else:
             requests_per_hour = plan.get_requests_per_hour() or 20
 
-        # TODO: Implement actual rate limit checking with Redis
-        # For now, just return the limits
+        window_sec = 3600
+        remaining: int | None = None
+
+        # Fail open when no limiter is wired or the backend is unavailable: a
+        # cache outage must not hard-block billing traffic.
+        if self._rate_limiter is not None:
+            count = await self._rate_limiter.hit(
+                identity=f"{operation}:{user_id}", window_sec=window_sec
+            )
+            if count is not None:
+                if count > requests_per_hour:
+                    logger.info(
+                        "rate limit exceeded",
+                        extra={
+                            "user_id": user_id,
+                            "operation": operation,
+                            "count": count,
+                            "limit": requests_per_hour,
+                        },
+                    )
+                    raise RateLimitExceededError(
+                        limit=requests_per_hour, period="ساعت"
+                    )
+                remaining = max(0, requests_per_hour - count)
+
         return {
             "allowed": True,
             "requests_per_hour": requests_per_hour,
             "operation": operation,
+            "remaining": remaining,
         }
 
     async def get_user_plan(self, user_id: str) -> dict[str, Any] | None:

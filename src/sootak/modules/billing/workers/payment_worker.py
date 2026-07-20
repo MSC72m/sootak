@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from taskiq import TaskiqDepends
 
 from sootak.common.config import get_settings
-from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.platform.db.session import get_async_session
 
 
@@ -48,8 +47,10 @@ async def process_payment_completion(
 
     logger.info(f"Processing payment completion: transaction_id={transaction_id}")
 
-    # Create payment service
-    payment_service = PaymentService(session)
+    # Create payment service through the composition root.
+    from sootak.platform.container.billing_adapters import build_payment_service
+
+    payment_service = build_payment_service(session)
 
     try:
         # Get transaction
@@ -70,14 +71,14 @@ async def process_payment_completion(
 
         logger.info(
             f"Payment processed successfully: transaction_id={transaction_id}, "
-            f"user_id={transaction.user_id}, credits={transaction.credits_added.value}"
+            f"user_id={transaction.user_id}, credits={transaction.credits_added}"
         )
 
         return {
             "status": "success",
             "transaction_id": transaction_id,
             "user_id": transaction.user_id,
-            "credits_added": transaction.credits_added.value,
+            "credits_added": transaction.credits_added,
         }
 
     except Exception:

@@ -1,0 +1,11 @@
+{
+  "note": "Query parameters appended by Zarinpal to the merchant callback_url after the payer returns from StartPay. These are query-string params, NOT JSON body. Verify MUST still be called server-side even when Status=OK.",
+  "ok": {
+    "Authority": "S0000000000000000000000000000036p876",
+    "Status": "OK"
+  },
+  "nok": {
+    "Authority": "S0000000000000000000000000000036p876",
+    "Status": "NOK"
+  }
+}

@@ -8,6 +8,7 @@ from sootak.modules.billing.domain.enums import (
     CreditSource,
     PaymentMethod,
     PlanTier,
+    ReservationState,
     SubscriptionStatus,
     TransactionStatus,
     TransactionType,
@@ -119,6 +120,7 @@ class CreditBalance:
     user_id: str
     total_credits: int
     reserved_credits: int = 0
+    version: int = 0
     last_deduction_at: datetime | None = None
     last_addition_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -212,6 +214,7 @@ class Transaction:
     status: TransactionStatus
     plan_id: str | None = None
     payment_gateway_id: str | None = None
+    ref_id: str | None = None
     payment_gateway_response: dict[str, Any] | None = None
     error_message: str | None = None
     completed_at: datetime | None = None
@@ -330,3 +333,25 @@ class CreditExpiration:
     def mark_expired(self) -> None:
         """Mark this expiration bucket as expired."""
         self.is_expired = True
+
+
+@dataclass
+class CreditReservation:
+    """Pre-paid credit reservation held against available balance.
+
+    Records the reserved amount and lifecycle state so that
+    reserve -> settle -> release transitions are idempotent by reservation id.
+    """
+
+    id: str
+    user_id: str
+    amount_reserved: int
+    state: ReservationState = ReservationState.HELD
+    reference_id: str | None = None
+    idempotency_key: str = ""
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def is_held(self) -> bool:
+        """Whether the reservation is still holding credits (open)."""
+        return self.state == ReservationState.HELD

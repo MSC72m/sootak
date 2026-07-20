@@ -4,7 +4,6 @@ import logging
 from typing import TYPE_CHECKING
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
 
 
 if TYPE_CHECKING:
@@ -77,32 +76,25 @@ async def handle_app_command(
     else:
         full_url = miniapp_url
 
-    # Determine message based on view
+    # Determine message based on view. The Bale delivery layer renders inline
+    # buttons as callback buttons only (``DeliveryMarkupButton`` has no ``url``
+    # field), so the mini-app link is embedded directly in the message text as a
+    # tappable link rather than an (unsupported) URL button.
     if view == "balance":
-        message = "💰 برای مشاهده موجودی و تاریخچه، داشبورد را باز کنید:"
+        heading = "💰 برای مشاهده موجودی و تاریخچه، داشبورد را باز کنید:"
     elif view == "plans":
-        message = "📦 برای مشاهده و خرید پلن‌ها، داشبورد را باز کنید:"
+        heading = "📦 برای مشاهده و خرید پلن‌ها، داشبورد را باز کنید:"
     elif view == "transactions":
-        message = "📊 برای مشاهده تراکنش‌ها، داشبورد را باز کنید:"
+        heading = "📊 برای مشاهده تراکنش‌ها، داشبورد را باز کنید:"
     else:
-        message = "📱 برای باز کردن داشبورد کامل:"
+        heading = "📱 برای باز کردن داشبورد کامل:"
 
-    # Create inline button
-    markup = DeliveryMarkup(
-        rows=[
-            [
-                DeliveryMarkupButton(
-                    label="🚀 باز کردن داشبورد",
-                    url=full_url,
-                ),
-            ],
-        ]
-    )
+    message = f"{heading}\n\n🚀 {full_url}"
 
     await delivery.send_message(
         chat_id=chat_id,
         text=message,
-        markup=markup,
+        markup=None,
     )
 
     logger.info(

@@ -1,61 +1,47 @@
 """Integration test configuration.
 
-Overrides the session-scoped ``test_engine`` with a function-scoped version so
-that each test gets its own event loop and connection pool.
+Integration tests run against the real, **Alembic-migrated, Docker-backed**
+Postgres provided by the harness (``tests/fixtures/docker_harness.py`` —
+Requirement 10.1). This replaces the legacy localhost:5432 + ``create_all``
+setup so integration tests exercise the same migrated schema as production.
 
-Uses the TEST_DATABASE_URL (sootak_test) to avoid wiping production tables.
+Isolation: each test runs on its own connection inside an outer transaction.
+The session joins that transaction with ``join_transaction_mode="create_savepoint"``
+so every ``session.commit()`` issued by the service code under test is a
+SAVEPOINT release that is transparently restarted. Nothing the test commits
+survives teardown — the outer ``rollback()`` unwinds it — keeping the
+session-scoped migrated DB pristine across tests even though tests commit rows.
 """
-import os
-from collections.abc import AsyncGenerator
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from sootak.platform.db.base import Base
-import sootak.modules.transcription.infrastructure.models  # noqa: F401 — register tables on Base.metadata
-import sootak.modules.billing.infrastructure.models  # noqa: F401
-import sootak.modules.intelligence.infrastructure.models  # noqa: F401
 
-TEST_DATABASE_URL = os.getenv(
-    "TEST_DATABASE_URL",
-    "postgresql+asyncpg://postgres:postgres@localhost:5432/sootak_test",
-)
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
 
 
 @pytest_asyncio.fixture
-async def test_engine() -> AsyncGenerator:
-    engine = create_async_engine(
-        TEST_DATABASE_URL,
-        echo=False,
-        pool_pre_ping=False,
-        pool_size=5,
-        max_overflow=10,
-    )
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-
-    yield engine
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-
-    await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
-    async with test_engine.connect() as connection:
-        transaction = await connection.begin()
-        async_session_maker = async_sessionmaker(
-            bind=connection,
-            class_=AsyncSession,
-            expire_on_commit=False,
-        )
-        session = async_session_maker()
-        try:
-            yield session
-        finally:
-            await session.close()
-            await transaction.rollback()
+async def db_session(migrated_postgres_dsn: str) -> AsyncGenerator[AsyncSession, None]:
+    """Per-test session on the migrated Docker Postgres with SAVEPOINT isolation."""
+    engine = create_async_engine(migrated_postgres_dsn, pool_pre_ping=False)
+    try:
+        async with engine.connect() as connection:
+            transaction = await connection.begin()
+            session = AsyncSession(
+                bind=connection,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )
+            try:
+                yield session
+            finally:
+                await session.close()
+                if transaction.is_active:
+                    await transaction.rollback()
+    finally:
+        await engine.dispose()

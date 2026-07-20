@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 from pydantic import BaseModel
@@ -11,11 +12,14 @@ import pytest
 from sootak.platform.ai_client import (
     ChatMessage,
     PromptManager,
-    StreamChunk,
     ToolLoopAgent,
     ToolSpec,
 )
 from sootak.platform.ai_client.openai_client import OpenAIChatClient
+
+
+if TYPE_CHECKING:
+    from sootak.platform.ai_client import StreamChunk
 
 
 load_dotenv()

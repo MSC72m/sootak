@@ -46,7 +46,7 @@ services:
       context: .
       args:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim-bookworm}
-        USE_MIRROR: ${USE_MIRROR:-true}
+        USE_MIRROR: ${USE_MIRROR:-false}
         APT_MIRROR: ${APT_MIRROR:-https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/}
         APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/}
         PYPI_MIRROR: ${PYPI_MIRROR:-https://package-mirror.liara.ir/repository/pypi/}
@@ -120,7 +120,7 @@ services:
       context: .
       args:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim-bookworm}
-        USE_MIRROR: ${USE_MIRROR:-true}
+        USE_MIRROR: ${USE_MIRROR:-false}
         APT_MIRROR: ${APT_MIRROR:-https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/}
         APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/}
         PYPI_MIRROR: ${PYPI_MIRROR:-https://package-mirror.liara.ir/repository/pypi/}
@@ -202,12 +202,27 @@ services:
       - .:/app
     command: taskiq worker sootak.platform.queue.broker:broker sootak.platform.queue.worker --workers ${WORKER_PROCESSES:-4} --max-async-tasks ${WORKER_MAX_ASYNC_TASKS:-25} --max-prefetch ${WORKER_MAX_PREFETCH:-100}
 
+  # Taskiq scheduler process (Task 22 / audit G1). Registered cron jobs
+  # (credit + subscription expiration, expiration warnings, auth-token cleanup)
+  # only fire when this scheduler process runs; the worker executes them.
+  scheduler:
+    extends:
+      service: worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    command: taskiq scheduler sootak.platform.queue.scheduler:scheduler
+
   bale-ingress:
     build:
       context: .
       args:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim-bookworm}
-        USE_MIRROR: ${USE_MIRROR:-true}
+        USE_MIRROR: ${USE_MIRROR:-false}
         APT_MIRROR: ${APT_MIRROR:-https://repo.ito.gov.ir/repo/package/Debian/Bookworm-12/}
         APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-https://repo.ito.gov.ir/repo/package/Debian-security/Bookworm-12/updates/}
         PYPI_MIRROR: ${PYPI_MIRROR:-https://package-mirror.liara.ir/repository/pypi/}

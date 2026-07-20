@@ -12,6 +12,7 @@ from sootak.modules.audio_chunking.config import ChunkConfig
 from sootak.modules.transcription.application.contracts import (
     AudioChunkingPort,
     QueuePublisherPort,
+    TranscriptionBillingPort,
     WorkerStoragePort,
     WorkerTranscriptionRepository,
 )
@@ -23,6 +24,9 @@ from sootak.modules.transcription.domain.enums import SourceChannel, Transcripti
 from sootak.modules.transcription.domain.events import TranscriptionEvent
 from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.value_objects import ChunkCreateInput
+from sootak.modules.transcription.infrastructure.billing_adapter import (
+    NoopTranscriptionBilling,
+)
 from sootak.platform.asr.contracts import AsrAdapter
 from sootak.platform.metrics.store import get_metrics_store
 from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, PreparePayload
@@ -375,6 +379,7 @@ class TranscribeChunkWorkerService:
         publisher: QueuePublisherPort | None = None,
         asr_call_limiter: BaseLimiter | None = None,
         cancel_audit: ChunkCancelAuditPort | None = None,
+        billing: TranscriptionBillingPort | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
@@ -382,6 +387,7 @@ class TranscribeChunkWorkerService:
         self._publisher = publisher
         self._asr_call_limiter = asr_call_limiter
         self._cancel_audit = cancel_audit or NoopChunkCancelAudit()
+        self._billing = billing or NoopTranscriptionBilling()
         self._settings = get_settings()
 
     async def handle(self, envelope: MessageEnvelope, payload: ChunkPayload) -> None:
@@ -473,14 +479,9 @@ class TranscribeChunkWorkerService:
             )
             entity = await self._repository.get_by_id(payload.transcription_id)
 
-            # Emit usage event if transcription just completed
-            if entity is not None and entity.status == TranscriptionStatus.COMPLETED and self._publisher is not None:
-                await self._emit_usage_event_for_completed_transcription(
-                    transcription_id=entity.id,
-                    user_id=entity.user_id,
-                    chunk_total=entity.chunk_total,
-                    trace_id=envelope.trace_id,
-                )
+            # Settle actual cost on completion / release on failure (Req 8.2, 8.3).
+            if entity is not None:
+                await self._finalize_billing(entity=entity)
             if (
                 entity is not None
                 and entity.source_channel == SourceChannel.BALE
@@ -554,6 +555,9 @@ class TranscribeChunkWorkerService:
                 },
             )
             entity = await self._repository.get_by_id(payload.transcription_id)
+            # Release the reservation if this failure drove the job terminal (Req 8.3).
+            if entity is not None:
+                await self._finalize_billing(entity=entity)
             if (
                 entity is not None
                 and entity.source_channel == SourceChannel.BALE
@@ -669,38 +673,23 @@ class TranscribeChunkWorkerService:
             error_message=self._ORPHANED_CHUNK_ERROR,
         )
 
-    async def _emit_usage_event_for_completed_transcription(
-        self,
-        *,
-        transcription_id: str,
-        user_id: str,
-        chunk_total: int,
-        trace_id: str,
-    ) -> None:
-        """Emit usage event when transcription completes."""
-        if self._publisher is None:
-            return
+    async def _finalize_billing(self, *, entity) -> None:
+        """Settle actual cost on completion, release reservation on failure.
 
-        # Get transcription details to calculate duration
-        entity = await self._repository.get_by_id(transcription_id)
-        if entity is None:
-            return
-
-        # Calculate total duration from chunks
-        # For now, we'll use a simple estimation based on chunk count
-        # In a real implementation, you might want to sum up actual chunk durations
-        estimated_duration_sec = chunk_total * 25.0  # Assuming average chunk is 25 seconds
-
-        # Publish usage event to billing queue
-        await self._publisher.publish_usage_event(
-            user_id=user_id,
-            transcription_id=transcription_id,
-            duration_sec=estimated_duration_sec,
-            trace_id=trace_id,
-        )
-
-        logger.info(
-            f"Usage event emitted for completed transcription: "
-            f"transcription_id={transcription_id}, user_id={user_id}, "
-            f"duration_sec={estimated_duration_sec:.2f}, chunks={chunk_total}"
-        )
+        Replaces the old post-paid emit-usage-event flow. On COMPLETED, the
+        actual audio duration (summed from real chunk time-spans -- BUG-20 fix)
+        drives the settlement; the reservation's unused remainder is released.
+        On FAILED, the full reservation is released. Both operations are
+        idempotent by reservation id, so retries and duplicate terminal
+        transitions are safe no-ops.
+        """
+        if entity.status == TranscriptionStatus.COMPLETED:
+            actual_duration_sec = await self._repository.get_transcription_duration_sec(
+                transcription_id=entity.id
+            )
+            await self._billing.settle(
+                transcription_id=entity.id,
+                actual_duration_sec=actual_duration_sec,
+            )
+        elif entity.status == TranscriptionStatus.FAILED:
+            await self._billing.release(transcription_id=entity.id)

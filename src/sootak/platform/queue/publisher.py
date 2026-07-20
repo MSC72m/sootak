@@ -207,3 +207,17 @@ class QueuePublisher:
             labels={"queue_name": self._settings.queue_name_intelligence_run},
         )
         await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_billing_notification(self, notification: dict[str, Any]) -> None:
+        """Enqueue a billing notification for the notification worker to deliver.
+
+        ``notification`` must carry a ``type`` (e.g. ``"low_balance"`` /
+        ``"expiration_warning"``) plus the fields the corresponding handler
+        expects (``user_id``, ``current_balance``, ``minutes_remaining``, ...).
+        """
+        kicker: Any = AsyncKicker(
+            task_name="billing.notification.v1",
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_billing_notifications},
+        )
+        await kicker.kiq(notification)

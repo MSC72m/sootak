@@ -4,10 +4,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from sootak.modules.intelligence.domain.enums import (
+    TRANSLATION_LANGUAGES,
+    ChaptersMode,
     IntelligenceOutputType,
     IntelligenceRunSource,
     IntelligenceRunStatus,
-    TRANSLATION_LANGUAGES,
 )
 
 
@@ -34,6 +35,16 @@ class TranslationModelOutput(BaseModel):
     text: str
 
 
+class ChapterItem(BaseModel):
+    title: str
+    content: str
+    timestamp_sec: int | None = None
+
+
+class ChaptersModelOutput(BaseModel):
+    chapters: list[ChapterItem]
+
+
 # ─── API request schemas ───
 
 class CreateSummaryRequest(BaseModel):
@@ -51,6 +62,11 @@ class CreateTranslationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target_language: str = "en"
     source: IntelligenceRunSource = IntelligenceRunSource.API
+
+
+class CreateChaptersRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: IntelligenceRunSource = IntelligenceRunSource.MINIAPP
 
 
 # ─── API response schemas ───
@@ -122,6 +138,29 @@ class TranslationResultResponse(BaseModel):
     completed_at: datetime | None
 
 
+class CreateChaptersResponse(BaseModel):
+    ai_run_id: str
+    transcription_id: str
+    output_type: Literal["chapters"]
+    mode: Literal["default"]
+    status: IntelligenceRunStatus
+    result_url: str
+
+
+class ChaptersResultResponse(BaseModel):
+    ai_run_id: str
+    transcription_id: str
+    output_type: Literal["chapters"]
+    mode: Literal["default"]
+    status: IntelligenceRunStatus
+    chapters: list[ChapterItem] | None = None
+    text: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+    completed_at: datetime | None
+
+
 # ─── Feature config registry ───
 
 AIFeatureConfig = dict[str, object]
@@ -153,6 +192,15 @@ _FEATURE_REGISTRY: dict[IntelligenceOutputType, AIFeatureConfig] = {
         "supported_modes": list(TRANSLATION_LANGUAGES.keys()),
         "default_mode": "en",
         "result_url_template": "/v1/transcriptions/{transcription_id}/translation?target_language={mode}",
+    },
+    IntelligenceOutputType.CHAPTERS: {
+        "output_type": IntelligenceOutputType.CHAPTERS,
+        "prompt_key": "chapters",
+        "billing_feature": "chapters",
+        "mode_label": "mode",
+        "supported_modes": ["default"],
+        "default_mode": "default",
+        "result_url_template": "/v1/transcriptions/{transcription_id}/chapters",
     },
 }
 

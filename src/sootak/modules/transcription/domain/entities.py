@@ -24,5 +24,6 @@ class Transcription:
     updated_at: datetime
     canceled_at: datetime | None
     completed_at: datetime | None
+    title: str | None = None
     failure_cause: FailureCause | None = None
     failure_message: str | None = None

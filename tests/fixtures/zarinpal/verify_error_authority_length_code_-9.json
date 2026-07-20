@@ -1,0 +1,8 @@
+{
+  "data": {},
+  "errors": {
+    "message": "The authority must be 36 characters.",
+    "code": -9,
+    "validations": []
+  }
+}

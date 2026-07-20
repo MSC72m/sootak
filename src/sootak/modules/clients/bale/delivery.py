@@ -8,7 +8,12 @@ from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramNetworkError
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 
 from sootak.common.config import get_settings
 from sootak.modules.clients.base.contracts import (
@@ -79,6 +84,21 @@ class BaleDelivery(AdapterDeliveryPort):
                 file=f"{file_url}/file/bot{{token}}/{{path}}",
             )
         return Bot(token=settings.bale_bot_token, session=AiohttpSession(api=server))
+
+    @staticmethod
+    def _normalize_chat_id(chat_id: str) -> str:
+        """Strip a ``bale:`` platform prefix from a chat id.
+
+        Billing keys users as ``bale:{chat_id}`` and the notification worker
+        currently uses that ``user_id`` verbatim as the delivery target (a
+        documented temporary assumption to be replaced by an IdentityPort). The
+        Bale bot API expects the bare numeric chat id, so we normalize here at
+        the transport boundary; this is a no-op for the bare ids used by the
+        interactive command handlers.
+        """
+        if isinstance(chat_id, str) and chat_id.startswith("bale:"):
+            return chat_id[len("bale:") :]
+        return chat_id
 
     @staticmethod
     def _to_inline_markup(markup: DeliveryMarkup | None) -> InlineKeyboardMarkup | None:
@@ -211,6 +231,7 @@ class BaleDelivery(AdapterDeliveryPort):
         text: str,
         markup: DeliveryMarkup | None = None,
     ) -> str:
+        chat_id = self._normalize_chat_id(chat_id)
         inline_markup = self._to_inline_markup(markup)
 
         async def _call() -> Any:
@@ -236,6 +257,7 @@ class BaleDelivery(AdapterDeliveryPort):
         resize_keyboard: bool = True,
         one_time_keyboard: bool = False,
     ) -> str:
+        chat_id = self._normalize_chat_id(chat_id)
         reply_keyboard = ReplyKeyboardMarkup(
             keyboard=[
                 [KeyboardButton(text=label) for label in row]
@@ -250,7 +272,7 @@ class BaleDelivery(AdapterDeliveryPort):
             return await self._bot.send_message(
                 chat_id=chat_id,
                 text=text,
-                reply_markup=reply_keyboard if not inline_markup else inline_markup,
+                reply_markup=inline_markup or reply_keyboard,
             )
 
         message = await self._run_with_retry(operation="send_message", call=_call, chat_id=chat_id)
@@ -267,6 +289,7 @@ class BaleDelivery(AdapterDeliveryPort):
         text: str,
         markup: DeliveryMarkup | None = None,
     ) -> None:
+        chat_id = self._normalize_chat_id(chat_id)
         inline_markup = self._to_inline_markup(markup)
 
         async def _call() -> Any:

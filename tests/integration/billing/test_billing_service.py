@@ -18,6 +18,9 @@ from sootak.modules.billing.infrastructure.models import (
     TransactionModel,
 )
 from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+)
 from tests.factories.billing_factories import (
     create_active_subscription,
     create_basic_plan,
@@ -30,7 +33,7 @@ from tests.factories.billing_factories import (
 @pytest.fixture
 async def billing_service(db_session: AsyncSession) -> BillingService:
     """Create billing service for testing."""
-    return BillingService(db_session)
+    return build_billing_service(db_session)
 
 
 @pytest.fixture
@@ -350,9 +353,14 @@ class TestTransactionOperations:
         # Get history
         history = await billing_service.get_transaction_history(test_user.id)
 
+        # History is ordered created_at DESC. The addition and deduction happen
+        # within the same test and can share a created_at timestamp, so the
+        # tie-break order between them is not deterministic. Assert on membership
+        # and per-type correctness rather than a fragile positional tie order.
         assert len(history) >= 2
-        assert history[0]["transaction_type"] == "deduction"
-        assert history[1]["transaction_type"] == "addition"
+        by_type = {row["transaction_type"]: row for row in history}
+        assert by_type["addition"]["amount"] == 1000
+        assert by_type["deduction"]["amount"] == 100
 
 
 class TestPlanAndSubscriptionOperations:

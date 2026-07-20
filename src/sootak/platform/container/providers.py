@@ -6,9 +6,9 @@ from sootak.modules.audio_chunking.service import AudioChunkingService
 from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
 from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.application.upload_service import UploadService
+from sootak.platform.ai_client import build_ai_client
 from sootak.platform.asr.call_limiter import AsrCallLimiter, AsrLimitConfigProvider
 from sootak.platform.asr.factory import build_asr_adapter
-from sootak.platform.ai_client import build_ai_client
 from sootak.platform.queue.publisher import QueuePublisher
 from sootak.platform.storage.s3 import S3Storage
 
@@ -46,6 +46,23 @@ def get_chunking() -> AudioChunkingService:
 @lru_cache(maxsize=1)
 def get_publisher() -> QueuePublisher:
     return QueuePublisher()
+
+
+@lru_cache(maxsize=1)
+def get_billing_event_publisher():
+    """EventPublisherPort adapter wired to the queue publisher (composition root)."""
+    from sootak.platform.container.billing_adapters import QueueEventPublisher
+
+    return QueueEventPublisher(publisher=get_publisher())
+
+
+@lru_cache(maxsize=1)
+def get_billing_notifier():
+    """NotifierPort adapter wired to the Bale transport (composition root)."""
+    from sootak.modules.clients.bale.service import BaleAdapterService
+    from sootak.platform.container.billing_adapters import BaleNotifierAdapter
+
+    return BaleNotifierAdapter(adapter=BaleAdapterService())
 
 
 @lru_cache(maxsize=1)

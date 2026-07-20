@@ -17,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from sootak.platform.db.base import Base
+from sootak.modules.billing.infrastructure.base import BillingBase
 
 
 def _enum_values(enum_cls: Any) -> list[str]:
@@ -25,7 +25,7 @@ def _enum_values(enum_cls: Any) -> list[str]:
     return [str(member.value) for member in enum_cls]
 
 
-class PlanModel(Base):
+class PlanModel(BillingBase):
     """SQLAlchemy model for subscription plans."""
 
     __tablename__ = "plans"
@@ -52,7 +52,7 @@ class PlanModel(Base):
     )
 
 
-class SubscriptionModel(Base):
+class SubscriptionModel(BillingBase):
     """SQLAlchemy model for user subscriptions."""
 
     __tablename__ = "subscriptions"
@@ -76,7 +76,7 @@ class SubscriptionModel(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        Text, nullable=False
     )
     plan_id: Mapped[str] = mapped_column(ForeignKey("plans.id"), nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
@@ -94,7 +94,7 @@ class SubscriptionModel(Base):
     )
 
 
-class CreditBalanceModel(Base):
+class CreditBalanceModel(BillingBase):
     """SQLAlchemy model for user credit balances."""
 
     __tablename__ = "credit_balances"
@@ -102,13 +102,20 @@ class CreditBalanceModel(Base):
         Index("idx_credit_balances_updated", "updated_at"),
         CheckConstraint("total_credits >= 0", name="credit_balances_total_check"),
         CheckConstraint("reserved_credits >= 0", name="credit_balances_reserved_check"),
+        # Invariant: available credits (total - reserved) may never go negative.
+        CheckConstraint(
+            "total_credits - reserved_credits >= 0",
+            name="credit_balances_available_check",
+        ),
     )
 
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+        Text, primary_key=True
     )
     total_credits: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     reserved_credits: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Optimistic-concurrency guard: bumped on every balance mutation.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     last_deduction_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -123,7 +130,7 @@ class CreditBalanceModel(Base):
     )
 
 
-class CreditLedgerModel(Base):
+class CreditLedgerModel(BillingBase):
     """SQLAlchemy model for credit ledger (append-only audit log)."""
 
     __tablename__ = "credit_ledger"
@@ -140,7 +147,7 @@ class CreditLedgerModel(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        Text, nullable=False
     )
     transaction_type: Mapped[str] = mapped_column(Text, nullable=False)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -154,7 +161,7 @@ class CreditLedgerModel(Base):
     )
 
 
-class CreditExpirationModel(Base):
+class CreditExpirationModel(BillingBase):
     """SQLAlchemy model for credit expiration tracking (FIFO)."""
 
     __tablename__ = "credit_expirations"
@@ -175,7 +182,7 @@ class CreditExpirationModel(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        Text, nullable=False
     )
     credits: Mapped[int] = mapped_column(Integer, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -187,7 +194,39 @@ class CreditExpirationModel(Base):
     )
 
 
-class TransactionModel(Base):
+class CreditReservationModel(BillingBase):
+    """SQLAlchemy model for pre-paid credit reservations (reserve/settle/release)."""
+
+    __tablename__ = "credit_reservations"
+    __table_args__ = (
+        # Idempotency: a reservation id maps to exactly one reservation row.
+        Index("idx_credit_reservations_idempotency", "idempotency_key", unique=True),
+        Index("idx_credit_reservations_user", "user_id", "created_at"),
+        Index("idx_credit_reservations_reference", "reference_id"),
+        CheckConstraint("amount_reserved > 0", name="credit_reservations_amount_check"),
+        CheckConstraint(
+            "state IN ('held', 'settled', 'released')",
+            name="credit_reservations_state_check",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        Text, nullable=False
+    )
+    amount_reserved: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="held")
+    reference_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TransactionModel(BillingBase):
     """SQLAlchemy model for payment transactions."""
 
     __tablename__ = "transactions"
@@ -195,6 +234,7 @@ class TransactionModel(Base):
         Index("idx_transactions_user_created", "user_id", "created_at"),
         Index("idx_transactions_status", "status", "created_at"),
         Index("idx_transactions_gateway_id", "payment_gateway_id"),
+        Index("idx_transactions_ref_id", "ref_id"),
         CheckConstraint("type IN ('subscription', 'top_up')", name="transactions_type_check"),
         CheckConstraint(
             "payment_method IN ('zarinpal', 'bale_wallet')",
@@ -208,7 +248,7 @@ class TransactionModel(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        Text, nullable=False
     )
     type: Mapped[str] = mapped_column(Text, nullable=False)
     plan_id: Mapped[str | None] = mapped_column(ForeignKey("plans.id"), nullable=True)
@@ -217,6 +257,10 @@ class TransactionModel(Base):
     payment_method: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     payment_gateway_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Gateway-issued receipt/reference id (e.g. Zarinpal verify ref_id). Persisted
+    # as a first-class column for receipts/reconciliation (BUG-14, Req 6.5) rather
+    # than surviving only inside the payment_gateway_response JSON blob.
+    ref_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     payment_gateway_response: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -228,7 +272,7 @@ class TransactionModel(Base):
     )
 
 
-class AuthTokenModel(Base):
+class AuthTokenModel(BillingBase):
     """SQLAlchemy model for authentication tokens."""
 
     __tablename__ = "auth_tokens"
@@ -240,7 +284,7 @@ class AuthTokenModel(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        Text, nullable=False
     )
     token_hash: Mapped[str] = mapped_column(Text, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -249,7 +293,7 @@ class AuthTokenModel(Base):
     )
 
 
-class UsageEventModel(Base):
+class UsageEventModel(BillingBase):
     """SQLAlchemy model for usage events."""
 
     __tablename__ = "usage_events"
@@ -265,11 +309,11 @@ class UsageEventModel(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        Text, nullable=False
     )
     event_type: Mapped[str] = mapped_column(Text, nullable=False)
     transcription_id: Mapped[str | None] = mapped_column(
-        ForeignKey("transcriptions.id", ondelete="SET NULL"), nullable=True
+        Text, nullable=True
     )
     duration_sec: Mapped[float | None] = mapped_column(Numeric, nullable=True)
     feature_type: Mapped[str | None] = mapped_column(Text, nullable=True)

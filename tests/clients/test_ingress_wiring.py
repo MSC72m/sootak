@@ -97,7 +97,12 @@ async def test_run_ingress_retries_after_transient_network_failure(
     monkeypatch.setattr(bale_ingress, "_build_bot", lambda: _FakeBot())
     monkeypatch.setattr(bale_ingress, "_dispatcher", lambda command_service: _FakeDispatcher())
     monkeypatch.setattr(bale_ingress, "broker", _FakeBroker())
-    monkeypatch.setattr(bale_ingress, "BaleCommandService", lambda: object())
+    # run_ingress now wires: BaleAdapterService(delivery=BaleDelivery(bot=bot)) ->
+    # BaleCommandService(adapter=...). Fake the whole chain so no real Redis-backed
+    # adapter state store is constructed (that path is exercised elsewhere).
+    monkeypatch.setattr(bale_ingress, "BaleDelivery", lambda *, bot: object())
+    monkeypatch.setattr(bale_ingress, "BaleAdapterService", lambda *, delivery: object())
+    monkeypatch.setattr(bale_ingress, "BaleCommandService", lambda *, adapter: object())
     monkeypatch.setattr(bale_ingress.asyncio, "sleep", _fake_sleep)
 
     await bale_ingress.run_ingress()

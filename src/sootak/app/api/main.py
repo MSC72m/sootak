@@ -16,10 +16,11 @@ from sootak.app.api.routers.health import router as health_router
 from sootak.app.api.routers.internal_auth import router as internal_auth_router
 from sootak.app.api.routers.miniapp_auth import router as miniapp_auth_router
 from sootak.app.api.routers.miniapp_billing import router as miniapp_billing_router
+from sootak.app.api.routers.miniapp_transcriptions import router as miniapp_transcriptions_router
 from sootak.app.api.routers.transcriptions import router as transcriptions_router
 from sootak.app.api.routers.uploads import router as uploads_router
 from sootak.app.bootstrap.db import init_database
-from sootak.common.config import get_settings
+from sootak.common.config import get_settings, validate_critical_config
 from sootak.platform.container.providers import get_bale_backend_http_client
 from sootak.platform.db.session import engine
 from sootak.platform.queue.broker import broker
@@ -53,6 +54,10 @@ async def _startup_broker_with_retry(*, attempts: int = 12, base_delay_sec: floa
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # Fail fast on missing/insecure critical config before serving traffic
+    # (Req 11.1). A no-op unless app_env=prod with insecure defaults.
+    validate_critical_config(settings)
+
     await init_database(engine)
     if settings.s3_bootstrap_bucket_on_startup and not IS_TEST_MODE:
         logger.info("ensuring storage bucket exists", extra={"bucket": settings.s3_bucket_name})
@@ -79,13 +84,34 @@ app = FastAPI(
 
 
 class BaleCSPMiddleware(BaseHTTPMiddleware):
-    """Middleware to add CSP headers for Bale miniapp compatibility."""
+    """Middleware to add CSP headers for Bale miniapp compatibility.
+
+    ACCEPTED RISK (audit D4): the ``script-src`` directive includes
+    ``'unsafe-inline'`` and ``'unsafe-eval'``, and ``style-src`` includes
+    ``'unsafe-inline'``. These weaken the XSS posture but are **required by the
+    Bale WebView**: the Bale in-app browser injects inline bootstrap scripts and
+    the mini-app's bundler/runtime relies on inline styles and ``eval``-based
+    evaluation, so tightening these directives currently breaks the mini-app.
+
+    Scope is deliberately constrained to limit blast radius:
+    * scripts/connect are pinned to ``'self'`` plus the Bale origins
+      (``web.bale.ai`` / ``tapi.bale.ai``);
+    * framing is restricted to ``*.bale.ai`` via ``frame-src`` /
+      ``frame-ancestors`` (the mini-app is only ever embedded by Bale).
+
+    Revisit once Bale supports nonce/hash-based CSP or the front-end ships a
+    build with no inline scripts/eval, at which point ``'unsafe-inline'`` /
+    ``'unsafe-eval'`` should be dropped. Tracked in
+    ``docs/release/launch-checklist-v1.md`` §1.
+    """
 
     async def dispatch(self, request: Request, call_next):
         response: Response = await call_next(request)
 
         # Add CSP header to allow embedding in Bale
-        # This allows the miniapp to be loaded in an iframe from Bale domains
+        # This allows the miniapp to be loaded in an iframe from Bale domains.
+        # NOTE: 'unsafe-inline'/'unsafe-eval' below are an accepted risk required
+        # by the Bale WebView — see the class docstring and launch checklist §1.
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://web.bale.ai https://tapi.bale.ai; "
@@ -113,6 +139,7 @@ app.include_router(health_router)
 app.include_router(internal_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_billing_router, prefix=settings.api_v1_prefix)
+app.include_router(miniapp_transcriptions_router, prefix=settings.api_v1_prefix)
 app.include_router(bale_payment_router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
 app.include_router(transcriptions_router, prefix=settings.api_v1_prefix)

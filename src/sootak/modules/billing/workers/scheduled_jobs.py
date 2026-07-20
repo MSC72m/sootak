@@ -4,14 +4,18 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.common.clock import ClockPort, SystemClock
 from sootak.common.config import get_settings
-from sootak.modules.billing.domain.enums import SubscriptionStatus
+from sootak.common.ids import new_id
+from sootak.modules.billing.domain.enums import CreditSource, SubscriptionStatus
 from sootak.modules.billing.infrastructure.models import (
     AuthTokenModel,
+    CreditBalanceModel,
     CreditExpirationModel,
+    CreditLedgerModel,
     SubscriptionModel,
 )
 from sootak.modules.billing.infrastructure.repositories import (
@@ -23,12 +27,20 @@ from sootak.platform.db.session import get_async_session
 logger = logging.getLogger(__name__)
 
 
-async def expire_credits_job(session: AsyncSession) -> dict[str, Any]:
+async def expire_credits_job(
+    session: AsyncSession, *, clock: ClockPort
+) -> dict[str, Any]:
     """
     Expire credits that have passed their expiration date.
 
-    This job marks credit expiration records as expired when their
-    expiration date has passed.
+    Past-due live buckets are zeroed, the owning balance is decremented, and a
+    compensating deduction ledger entry is written so the ledger, the stored
+    balance, and the live expiration buckets stay reconciled (BUG-19/BUG-22).
+
+    Args:
+        session: Active DB session (single transaction, one commit).
+        clock: Injected time source (from the composition root). Tests pass a
+            fixed clock so expiration is deterministic (Req 3.5).
 
     Returns:
         dict with job result
@@ -42,27 +54,78 @@ async def expire_credits_job(session: AsyncSession) -> dict[str, Any]:
     logger.info("Starting credit expiration job")
 
     try:
-        # Find expired credits
+        now = clock.now()
+
+        # Find live buckets that have passed their expiration date, locking them
+        # so a concurrent deduction cannot draw them down mid-reconciliation.
         stmt = (
-            update(CreditExpirationModel)
+            select(CreditExpirationModel)
             .where(
-                CreditExpirationModel.is_expired == False,  # noqa: E712
-                CreditExpirationModel.expires_at <= datetime.utcnow(),
+                CreditExpirationModel.is_expired.is_(False),
+                CreditExpirationModel.expires_at <= now,
                 CreditExpirationModel.credits > 0,
             )
-            .values(is_expired=True)
+            .with_for_update()
         )
-
         result = await session.execute(stmt)
-        expired_count = result.rowcount
+        buckets = result.scalars().all()
+
+        expired_count = 0
+        expired_credits_total = 0
+        for bucket in buckets:
+            remaining = bucket.credits
+            if remaining <= 0:
+                continue
+
+            # Lock the owning balance row and decrement it so the ledger, the
+            # stored balance, and the live expiration buckets stay reconciled.
+            balance_row = (
+                await session.execute(
+                    select(CreditBalanceModel)
+                    .where(CreditBalanceModel.user_id == bucket.user_id)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+
+            if balance_row is not None:
+                decrement = min(remaining, balance_row.total_credits - balance_row.reserved_credits)
+                if decrement > 0:
+                    balance_row.total_credits -= decrement
+                    balance_row.version += 1
+                    balance_row.updated_at = now
+                    session.add(
+                        CreditLedgerModel(
+                            id=new_id("cld"),
+                            user_id=bucket.user_id,
+                            transaction_type="deduction",
+                            amount=decrement,
+                            balance_after=balance_row.total_credits,
+                            source=CreditSource.EXPIRATION.value,
+                            reference_id=bucket.id,
+                            idempotency_key=f"expire:{bucket.id}",
+                            extra_data={"expired_at": now.isoformat()},
+                        )
+                    )
+                    expired_credits_total += decrement
+
+            # Remove the expired bucket so the ``credits > 0`` CHECK holds and
+            # ``sum(live buckets) == total_credits`` stays reconciled (the ledger
+            # entry above is the durable audit record of the expiry).
+            await session.delete(bucket)
+            expired_count += 1
 
         await session.commit()
 
-        logger.info(f"Credit expiration job completed: expired={expired_count}")
+        logger.info(
+            "Credit expiration job completed: expired=%s credits=%s",
+            expired_count,
+            expired_credits_total,
+        )
 
         return {
             "status": "success",
             "expired_count": expired_count,
+            "expired_credits": expired_credits_total,
         }
 
     except Exception:
@@ -91,7 +154,7 @@ async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
     logger.info("Starting subscription expiration job")
 
     try:
-        subscription_repo = SubscriptionRepository(session)
+        subscription_repo = SubscriptionRepository(session, clock=SystemClock())
 
         # Find active subscriptions that have expired
         stmt = select(SubscriptionModel).where(
@@ -273,10 +336,10 @@ async def cleanup_expired_tokens_job(session: AsyncSession) -> dict[str, Any]:
 
 # Job entry points for Taskiq scheduler
 
-async def run_expire_credits_job() -> dict[str, Any]:
+async def run_expire_credits_job(clock: ClockPort) -> dict[str, Any]:
     """Entry point for credit expiration job."""
     async for session in get_async_session():
-        return await expire_credits_job(session)
+        return await expire_credits_job(session, clock=clock)
     return None
 
 

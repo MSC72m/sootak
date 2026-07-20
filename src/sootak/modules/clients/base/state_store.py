@@ -592,6 +592,10 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         require_enabled: bool = True,
     ) -> None:
         super().__init__(namespace=namespace, ttl_sec=ttl_sec)
+        self._redis = redis_client or RedisClient()
+        if require_enabled and not self._redis.enabled:
+            raise RuntimeError("redis must be enabled for adapter state store")
+
     async def get_nav_message_id(self, *, platform: str, chat_id: str) -> str | None:
         return await self._get_value(
             key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id"
@@ -619,21 +623,6 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
     async def clear_nav_state(self, *, platform: str, chat_id: str) -> None:
         await self._set_value(key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id", value="", ttl_sec=1)
         await self._set_value(key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id", value="", ttl_sec=1)
-
-
-class RedisAdapterStateStore(BaseAdapterStateStore):
-    def __init__(
-        self,
-        *,
-        redis_client: RedisClient | None = None,
-        namespace: str = "adapter_state",
-        ttl_sec: int = 86400,
-        require_enabled: bool = True,
-    ) -> None:
-        super().__init__(namespace=namespace, ttl_sec=ttl_sec)
-        self._redis = redis_client or RedisClient()
-        if require_enabled and not self._redis.enabled:
-            raise RuntimeError("redis must be enabled for adapter state store")
 
     async def _get_value(self, *, key: str) -> str | None:
         return await self._redis.get(key=key)

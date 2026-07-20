@@ -39,7 +39,10 @@ class UserModel(Base):
     output_style: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True)
     welcome_credits_granted: Mapped[bool] = mapped_column(Boolean, server_default="false")
-    current_plan_id: Mapped[str | None] = mapped_column(ForeignKey("plans.id"), nullable=True)
+    # Billing owns its own metadata (Req 9.3), so ``plans`` is not resolvable from
+    # this (app-side) metadata. Keep the column as an opaque reference — the real
+    # FK is enforced by the production migration, not the ORM model.
+    current_plan_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -78,6 +81,7 @@ class TranscriptionModel(Base):
         default=TranscriptionStatus.QUEUED,
     )
     audio_object_key: Mapped[str] = mapped_column(Text())
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     progress_percentage: Mapped[int] = mapped_column(Integer, default=0)
     chunk_total: Mapped[int] = mapped_column(Integer, default=0)
     chunk_done: Mapped[int] = mapped_column(Integer, default=0)

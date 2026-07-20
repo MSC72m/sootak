@@ -134,11 +134,16 @@ force-sort-within-sections = true
 combine-as-imports = true
 split-on-trailing-comma = true
 lines-after-imports = 2
-lines-between-types = 1
 case-sensitive = true
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+# The tests/platform/ package intentionally mirrors the product's
+# src/sootak/platform/ tree; its name shadowing the stdlib `platform` module is
+# deliberate and harmless (test-only package, never imported as `platform`).
+"tests/platform/__init__.py" = ["A005"]
 
 [tool.ruff.lint.flake8-type-checking]
 strict = true
@@ -215,6 +220,9 @@ markers = [
     "slow: Slow tests",
     "security: Security tests",
     "asyncio: Async tests",
+    "billing: Billing/credit-system tests",
+    "payment: Payment gateway tests (Zarinpal/Bale wallet)",
+    "concurrency: Concurrency / race-condition / invariant tests",
 ]
 
 [tool.uv]
@@ -271,3 +279,59 @@ auth = 80
 billing = 80
 api = 70
 overall = 60
+
+[dependency-groups]
+dev = [
+    # Pinned: real Docker-backed integration/e2e test harness (spec Req 10.1).
+    "testcontainers[minio,postgres,rabbitmq,redis]==4.14.2",
+    # Task 19 (Req 9.4): CI-grade module-boundary contract for billing.
+    "import-linter>=2.0",
+]
+
+# --------------------------------------------------------------------------- #
+# import-linter — billing module boundary contract (Task 19 / Req 9.4).
+#
+# Run with:  uv run lint-imports
+#
+# This mirrors tests/billing/test_module_boundary.py (the source-of-truth check
+# that runs under `uv run pytest -m billing`). Both assert the same two rules:
+#   1. billing imports no sibling feature module (auth/clients/transcription/
+#      intelligence);
+#   2. the billing core (domain + application + pure infrastructure) imports no
+#      app internals (sootak.common / sootak.platform).
+# `allow_indirect_imports` keeps the contracts scoped to *direct* imports, so the
+# documented composition seam (workers, defaults, payment_adapters) reaching the
+# host through deep chains does not create false positives.
+# --------------------------------------------------------------------------- #
+[tool.importlinter]
+root_package = "sootak"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "billing must not import sibling feature modules"
+type = "forbidden"
+source_modules = ["sootak.modules.billing"]
+forbidden_modules = [
+    "sootak.modules.auth",
+    "sootak.modules.clients",
+    "sootak.modules.transcription",
+    "sootak.modules.intelligence",
+]
+allow_indirect_imports = "true"
+
+[[tool.importlinter.contracts]]
+name = "billing core must not import app internals"
+type = "forbidden"
+source_modules = [
+    "sootak.modules.billing.domain",
+    "sootak.modules.billing.application",
+    "sootak.modules.billing.infrastructure.base",
+    "sootak.modules.billing.infrastructure.models",
+    "sootak.modules.billing.infrastructure.repositories",
+    "sootak.modules.billing.infrastructure.payment_gateway",
+]
+forbidden_modules = [
+    "sootak.common",
+    "sootak.platform",
+]
+allow_indirect_imports = "true"

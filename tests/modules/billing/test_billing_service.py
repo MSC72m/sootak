@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+)
 
 
 class TestBillingServiceAddCredits:
@@ -16,7 +19,7 @@ class TestBillingServiceAddCredits:
     async def test_add_credits_from_welcome(self):
         """Test adding welcome credits to a new user."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         # Mock repository methods with AsyncMock
         with patch.object(service, '_repository') as mock_repo:
@@ -49,7 +52,7 @@ class TestBillingServiceAddCredits:
     async def test_add_credits_from_subscription(self):
         """Test adding credits from subscription purchase."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -79,7 +82,7 @@ class TestBillingServiceAddCredits:
     async def test_add_credits_with_expiration(self):
         """Test that credits are added with proper expiration."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -111,7 +114,7 @@ class TestBillingServiceDeductCredits:
     async def test_deduct_credits_for_transcription(self):
         """Test deducting credits for transcription."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -142,7 +145,7 @@ class TestBillingServiceDeductCredits:
     async def test_deduct_credits_insufficient_balance(self):
         """Test that deduction fails with insufficient balance."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             # Mock repository to raise ValueError for insufficient credits
@@ -161,7 +164,7 @@ class TestBillingServiceDeductCredits:
     async def test_deduct_credits_idempotency(self):
         """Test that duplicate deductions are prevented by idempotency key."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -201,7 +204,7 @@ class TestBillingServiceGetCreditBalance:
     async def test_get_credit_balance_with_minute_equivalency(self):
         """Test getting credit balance with minute equivalency calculation."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -224,7 +227,7 @@ class TestBillingServiceGetCreditBalance:
     async def test_get_credit_balance_zero(self):
         """Test getting credit balance when user has no credits."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -250,7 +253,7 @@ class TestBillingServiceGrantWelcomeCredits:
     async def test_grant_welcome_credits_new_user(self):
         """Test granting welcome credits to a new user."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -258,36 +261,36 @@ class TestBillingServiceGrantWelcomeCredits:
                 total_credits=100,
                 available_credits=100,
             )
+            # Deterministic idempotency key not yet present -> grant proceeds.
+            mock_repo.event_already_processed = AsyncMock(return_value=False)
             mock_repo.add_credits = AsyncMock(return_value=balance_mock)
 
             result = await service.grant_welcome_credits("user_123")
 
-            # Verify welcome credits were added
+            # Verify welcome credits were added with a deterministic key.
             mock_repo.add_credits.assert_called_once()
             call_args = mock_repo.add_credits.call_args
             assert call_args.kwargs['source'] == CreditSource.WELCOME
             assert call_args.kwargs['amount'] > 0  # Should be configured amount
+            assert call_args.kwargs['idempotency_key'] == "welcome:user_123"
             assert result == balance_mock
 
     @pytest.mark.asyncio
     async def test_grant_welcome_credits_already_granted(self):
-        """Test that welcome credits are not granted twice."""
+        """Welcome credits are granted at most once (deterministic idempotency key)."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
-            balance_mock = MagicMock(
-                user_id="user_123",
-                total_credits=100,
-                available_credits=100,
-            )
-            mock_repo.add_credits = AsyncMock(return_value=balance_mock)
+            # The deterministic ledger key already exists -> no second grant.
+            mock_repo.event_already_processed = AsyncMock(return_value=True)
+            mock_repo.add_credits = AsyncMock()
 
-            # Grant welcome credits (service doesn't check, assumes caller checks)
             result = await service.grant_welcome_credits("user_123")
 
-            # Service will add credits - caller should check if already granted
-            assert result == balance_mock
+            # No credits added, and the caller can detect the no-op via None.
+            mock_repo.add_credits.assert_not_called()
+            assert result is None
 
 
 class TestBillingServiceCheckLowBalance:
@@ -297,7 +300,7 @@ class TestBillingServiceCheckLowBalance:
     async def test_check_low_balance_below_threshold(self):
         """Test detecting low balance below threshold."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -314,7 +317,7 @@ class TestBillingServiceCheckLowBalance:
     async def test_check_low_balance_above_threshold(self):
         """Test that balance above threshold is not considered low."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         with patch.object(service, '_repository') as mock_repo:
             balance_mock = MagicMock(
@@ -334,7 +337,7 @@ class TestBillingServiceCalculateTranscriptionCost:
     async def test_calculate_transcription_cost(self):
         """Test calculating transcription cost based on duration."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         # 5 minutes at 10 credits per minute = 50 credits
         cost = await service.calculate_transcription_cost(duration_seconds=300)
@@ -345,7 +348,7 @@ class TestBillingServiceCalculateTranscriptionCost:
     async def test_calculate_transcription_cost_partial_minute(self):
         """Test cost calculation with partial minutes."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         # 2.5 minutes at 10 credits per minute = 25 credits
         cost = await service.calculate_transcription_cost(duration_seconds=150)
@@ -356,7 +359,7 @@ class TestBillingServiceCalculateTranscriptionCost:
     async def test_calculate_transcription_cost_rounds_up(self):
         """Test that cost calculation rounds up for partial credits."""
         session = AsyncMock(spec=AsyncSession)
-        service = BillingService(session)
+        service = build_billing_service(session)
 
         # 1.1 minutes at 10 credits per minute = 11 credits (rounded up)
         cost = await service.calculate_transcription_cost(duration_seconds=66)

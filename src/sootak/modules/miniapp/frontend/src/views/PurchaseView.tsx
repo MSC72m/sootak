@@ -61,7 +61,7 @@ export const PurchaseView: React.FC = () => {
 
       const response = await apiClient.initiatePurchase({
         type: purchaseType,
-        plan_id: planId || '',
+        plan_id: purchaseType === 'subscription' ? (planId || undefined) : undefined,
         credits: credits ? Number(credits) : undefined,
         payment_method: selectedMethod,
       });
@@ -74,11 +74,13 @@ export const PurchaseView: React.FC = () => {
           throw new Error('آدرس درگاه پرداخت دریافت نشد');
         }
       } else if (selectedMethod === 'bale_wallet') {
-        // Handle Bale Wallet payment
-        if (response.invoice_message_id) {
+        // Bale Wallet: the backend sends the invoice to the user's Bale chat and
+        // returns the pending transaction id (status "invoice_sent"). Proceed to
+        // poll for confirmation once we have a transaction id.
+        if (response.transaction_id) {
           await handleBaleWalletPayment(response.transaction_id);
         } else {
-          throw new Error('شناسه فاکتور دریافت نشد');
+          throw new Error('فاکتور کیف پول بله ایجاد نشد');
         }
       }
     } catch (err) {

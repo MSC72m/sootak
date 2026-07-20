@@ -1,13 +1,15 @@
 """Payment service for handling payment transactions."""
 
-from datetime import datetime, timedelta
-import logging
-from typing import Any
+from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from datetime import timedelta
+import logging
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.config import get_settings
-from sootak.common.ids import new_id
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.entities import Subscription, Transaction
 from sootak.modules.billing.domain.enums import (
@@ -19,19 +21,27 @@ from sootak.modules.billing.domain.enums import (
 )
 from sootak.modules.billing.domain.ports import (
     PaymentCallbackRequest,
-    PaymentGatewayPort,
     PaymentInitiationRequest,
     PaymentVerificationRequest,
 )
-from sootak.modules.billing.infrastructure.payment_adapters import (
-    BaleWalletAdapter,
-    ZarinpalAdapter,
-)
+from sootak.modules.billing.infrastructure.models import TransactionModel
 from sootak.modules.billing.infrastructure.repositories import (
     PlanRepository,
     SubscriptionRepository,
     TransactionRepository,
 )
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from sootak.modules.billing.domain.ports import (
+        ClockPort,
+        EventPublisherPort,
+        IdGeneratorPort,
+        PaymentGatewayPort,
+        SettingsPort,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -43,32 +53,34 @@ class PaymentService:
     def __init__(
         self,
         session: AsyncSession,
-        payment_gateways: dict[str, PaymentGatewayPort] | None = None,
-        zarinpal_adapter: ZarinpalAdapter | None = None,
-        bale_wallet_adapter: BaleWalletAdapter | None = None,
+        payment_gateways: dict[str, PaymentGatewayPort],
+        *,
+        config: SettingsPort,
+        clock: ClockPort,
+        id_generator: IdGeneratorPort,
+        event_publisher: EventPublisherPort | None = None,
     ):
         self._session = session
-        self._transaction_repo = TransactionRepository(session)
-        self._plan_repo = PlanRepository(session)
-        self._subscription_repo = SubscriptionRepository(session)
-        self._billing_service = BillingService(session)
-        self._settings = get_settings()
+        self._clock: ClockPort = clock
+        self._ids: IdGeneratorPort = id_generator
+        self._settings: SettingsPort = config
+        self._transaction_repo = TransactionRepository(session, clock=self._clock)
+        self._plan_repo = PlanRepository(session, clock=self._clock)
+        self._subscription_repo = SubscriptionRepository(session, clock=self._clock)
+        self._billing_service = BillingService(
+            session,
+            event_publisher=event_publisher,
+            config=self._settings,
+            clock=self._clock,
+            id_generator=self._ids,
+        )
 
-        # Initialize gateway registry
+        # Register the explicitly injected payment gateways. There is no
+        # implicit fallback: the composition root builds and wires the concrete
+        # adapters (see ``sootak.platform.container.billing_adapters``).
         self._gateways: dict[str, PaymentGatewayPort] = {}
-
-        # If payment_gateways provided, use them
-        if payment_gateways:
-            for gateway in payment_gateways.values():
-                self._register_gateway(gateway)
-        else:
-            # Backward compatibility: use individual adapters if provided
-            # or create default adapters
-            zarinpal = zarinpal_adapter or ZarinpalAdapter()
-            self._register_gateway(zarinpal)
-
-            if bale_wallet_adapter:
-                self._register_gateway(bale_wallet_adapter)
+        for gateway in payment_gateways.values():
+            self._register_gateway(gateway)
 
     def _register_gateway(self, gateway: PaymentGatewayPort) -> None:
         """Register a payment gateway."""
@@ -102,7 +114,7 @@ class PaymentService:
             raise ValueError(f"Plan not found: {plan_id}")
 
         # Create transaction
-        transaction_id = new_id("txn")
+        transaction_id = self._ids.new_id("txn")
         transaction = Transaction(
             id=transaction_id,
             user_id=user_id,
@@ -174,16 +186,13 @@ class PaymentService:
         self, user_id: str, credits: int
     ) -> dict[str, Any]:
         """Initiate Zarinpal payment for a fixed top-up option."""
-        top_up_prices = {
-            100: 12000,
-            500: 55000,
-            1000: 100000,
-        }
-        amount_toman = top_up_prices.get(credits)
+        # Single source of truth for top-up pricing (config; see BUG-16). No
+        # hardcoded price table here or in the mini-app router.
+        amount_toman = self._settings.billing_top_up_options.get(credits)
         if amount_toman is None:
             raise ValueError(f"Unsupported top-up credit amount: {credits}")
 
-        transaction_id = new_id("txn")
+        transaction_id = self._ids.new_id("txn")
         transaction = Transaction(
             id=transaction_id,
             user_id=user_id,
@@ -303,12 +312,51 @@ class PaymentService:
             result = await gateway.verify_payment(verify_request)
 
             if result.verified:
-                # Payment successful - complete transaction
-                await self._complete_transaction(transaction, result.gateway_response or {})
+                # BUG-13: verify the gateway-reported paid amount matches the
+                # expected amount (in Rial) before crediting. Fail closed on any
+                # mismatch so a tampered/mismatched callback cannot credit a plan
+                # the user did not fully pay for (Req 6.4).
+                from sootak.modules.billing.infrastructure.payment_adapters import (
+                    TOMAN_TO_RIAL,
+                )
+
+                expected_rial = transaction.amount_toman * TOMAN_TO_RIAL
+                reported_amount = (result.gateway_response or {}).get("amount")
+                if reported_amount is not None and int(reported_amount) != expected_rial:
+                    logger.error(
+                        f"Zarinpal amount_mismatch: transaction={transaction.id}, "
+                        f"reported={reported_amount} Rial, expected={expected_rial} Rial"
+                    )
+                    await self._transaction_repo.update_transaction(
+                        transaction_id=transaction.id,
+                        updates={
+                            "status": TransactionStatus.FAILED,
+                            "error_message": (
+                                f"amount_mismatch: gateway reported {reported_amount} Rial, "
+                                f"expected {expected_rial} Rial"
+                            ),
+                            "payment_gateway_response": result.gateway_response,
+                        },
+                    )
+                    await self._session.commit()
+
+                    return {
+                        "transaction_id": transaction.id,
+                        "status": "amount_mismatch",
+                        "verified": False,
+                        "error_code": "amount_mismatch",
+                    }
+
+                # Payment successful - complete transaction. The completion path
+                # is row-locked and exactly-once: a concurrent/duplicate callback
+                # that loses the race gets ``completed_now=False`` and no credit.
+                completed_now = await self._complete_transaction(
+                    transaction, result.gateway_response or {}
+                )
 
                 return {
                     "transaction_id": transaction.id,
-                    "status": "completed",
+                    "status": "completed" if completed_now else "already_completed",
                     "verified": True,
                     "ref_id": result.ref_id,
                 }
@@ -368,7 +416,7 @@ class PaymentService:
             raise ValueError(f"Plan not found: {plan_id}")
 
         # Create transaction
-        transaction_id = new_id("txn")
+        transaction_id = self._ids.new_id("txn")
         transaction = Transaction(
             id=transaction_id,
             user_id=user_id,
@@ -432,11 +480,16 @@ class PaymentService:
         """
         Handle Bale pre-checkout query.
 
+        Validates the referenced transaction (must exist and be PENDING) and then
+        answers the Bale pre-checkout query approve/reject through the gateway
+        boundary. An invalid/expired/already-processed transaction is REJECTED
+        (Bale is told ok=False) so the user is never charged for it (Req 7.1).
+
         Args:
-            query: Pre-checkout query data
+            query: Pre-checkout query data (``id``, ``invoice_payload``)
 
         Returns:
-            True if approved, False otherwise
+            True if approved, False if rejected.
         """
         # Check if Bale Wallet gateway is available
         try:
@@ -444,26 +497,37 @@ class PaymentService:
         except ValueError:
             return False
 
-        payload = query["invoice_payload"]
+        query_id = query.get("id")
+        payload = query.get("invoice_payload")
 
-        # Get transaction
-        transaction = await self._transaction_repo.get_transaction(payload)
-        if transaction is None or transaction.status != TransactionStatus.PENDING:
-            # Use abstract interface to handle callback
-            callback_request = PaymentCallbackRequest(
-                callback_data={"type": "pre_checkout_query", **query},
-                transaction_id=payload,
+        # Validate the transaction: it must exist and be awaiting payment.
+        transaction = (
+            await self._transaction_repo.get_transaction(payload) if payload else None
+        )
+        approve = (
+            transaction is not None
+            and transaction.status == TransactionStatus.PENDING
+        )
+        reject_reason = None
+        if not approve:
+            reject_reason = (
+                "Transaction not found"
+                if transaction is None
+                else f"Transaction not payable (status={transaction.status.value})"
             )
-            await gateway.handle_callback(callback_request)
-            return False
 
-        # Approve using abstract interface
         callback_request = PaymentCallbackRequest(
-            callback_data={"type": "pre_checkout_query", **query},
-            transaction_id=transaction.id,
+            callback_data={
+                "type": "pre_checkout_query",
+                "id": query_id,
+                "invoice_payload": payload,
+                "approve": approve,
+                "error_message": reject_reason,
+            },
+            transaction_id=transaction.id if transaction is not None else (payload or ""),
         )
         result = await gateway.handle_callback(callback_request)
-        return result.success
+        return bool(result.success) and approve
 
     async def handle_successful_payment(self, payment: dict[str, Any]) -> dict[str, Any]:
         """
@@ -505,11 +569,11 @@ class PaymentService:
                 "provider_payment_charge_id": payment.get("provider_payment_charge_id"),
             }
 
-            await self._complete_transaction(transaction, gateway_response)
+            completed_now = await self._complete_transaction(transaction, gateway_response)
 
             return {
                 "transaction_id": transaction.id,
-                "status": "completed",
+                "status": "completed" if completed_now else "already_completed",
             }
         return {
             "transaction_id": transaction.id,
@@ -517,82 +581,155 @@ class PaymentService:
             "error": result.error_message,
         }
 
+    async def _lock_transaction_row(self, transaction_id: str) -> TransactionModel | None:
+        """Acquire a row-level lock (``SELECT ... FOR UPDATE``) on the transaction.
+
+        This serializes concurrent payment callbacks for the same transaction
+        (Zarinpal retries, user double-submits, the async completion worker): a
+        second callback blocks here until the first commits, then observes the
+        ``COMPLETED`` status and no-ops. It makes the "already completed?" check
+        and the settlement write a single atomic, exactly-once unit — closing the
+        double-credit window (BUG-15, Req 6.6, Req 4.3).
+        """
+        stmt = (
+            select(TransactionModel)
+            .where(TransactionModel.id == transaction_id)
+            .with_for_update()
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    @asynccontextmanager
+    async def _atomic_settlement(self) -> AsyncIterator[None]:
+        """Coalesce the multi-step settlement into a single commit.
+
+        Credits (FIFO ledger + balance), subscription, and the transaction status
+        must land as ONE atomic unit (Req 6.6). The reused billing/subscription
+        helpers each issue their own ``commit()`` mid-flow; those intermediate
+        commits would release the transaction-row ``FOR UPDATE`` lock early and
+        split the settlement across several transactions (the original BUG-15
+        defect). Within this scope we redirect ``commit`` to ``flush`` so every
+        write stays pending in one transaction; the caller performs the single
+        real commit on exit, keeping the row lock held throughout.
+        """
+        real_commit = self._session.commit
+
+        async def _flush_instead() -> None:
+            await self._session.flush()
+
+        self._session.commit = _flush_instead  # type: ignore[method-assign]
+        try:
+            yield
+        finally:
+            self._session.commit = real_commit  # type: ignore[method-assign]
+
     async def _complete_transaction(
         self, transaction: Transaction, gateway_response: dict[str, Any]
-    ) -> None:
-        """Internal method to complete a transaction.
+    ) -> bool:
+        """Complete a transaction atomically and exactly-once.
 
-        Credits and subscription are added BEFORE marking the transaction as
-        COMPLETED so that a failure leaves the transaction in PENDING state
-        (retryable) instead of a paid-but-no-credits state.
+        Locks the transaction row ``FOR UPDATE`` and re-checks the status under
+        the lock; if it is already ``COMPLETED`` this is a duplicate callback and
+        we return ``False`` WITHOUT crediting again. Otherwise credits,
+        subscription, and the ``COMPLETED`` status flip are applied as a single
+        atomic unit (one commit, lock held throughout) and we return ``True``.
+
+        Returns:
+            ``True`` if this call performed the completion; ``False`` if the
+            transaction was already completed by a concurrent/duplicate callback.
         """
-        from datetime import UTC
-
-        if transaction.type == TransactionType.TOP_UP:
-            await self._billing_service.add_credits(
-                user_id=transaction.user_id,
-                amount=transaction.credits_added,
-                source=CreditSource.TOP_UP,
-                transaction_id=transaction.id,
-                expiration_days=self._settings.billing_topup_credits_expire_days,
-                metadata={"type": TransactionType.TOP_UP.value},
+        # Lock the row and re-check status under the lock (exactly-once gate).
+        locked = await self._lock_transaction_row(transaction.id)
+        if locked is None:
+            raise ValueError(f"Transaction not found: {transaction.id}")
+        if locked.status == TransactionStatus.COMPLETED.value:
+            logger.info(
+                f"Transaction already completed (duplicate callback ignored): "
+                f"{transaction.id}"
             )
-        elif transaction.plan_id:
-            plan = await self._plan_repo.get_plan(transaction.plan_id)
-            if plan is None:
-                raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
+            return False
 
-            expiration_days = plan.validity_period_days
+        try:
+            # Credits + subscription + status as one atomic unit. Each reused
+            # helper's mid-flow commit is redirected to flush so the row lock is
+            # held until the single real commit below.
+            async with self._atomic_settlement():
+                if transaction.type == TransactionType.TOP_UP:
+                    await self._billing_service.add_credits(
+                        user_id=transaction.user_id,
+                        amount=transaction.credits_added,
+                        source=CreditSource.TOP_UP,
+                        transaction_id=transaction.id,
+                        expiration_days=self._settings.billing_topup_credits_expire_days,
+                        metadata={"type": TransactionType.TOP_UP.value},
+                    )
+                elif transaction.plan_id:
+                    plan = await self._plan_repo.get_plan(transaction.plan_id)
+                    if plan is None:
+                        raise ValueError(
+                            f"Plan not found for transaction: {transaction.plan_id}"
+                        )
 
-            await self._billing_service.add_credits(
-                user_id=transaction.user_id,
-                amount=transaction.credits_added,
-                source=CreditSource.SUBSCRIPTION,
-                transaction_id=transaction.id,
-                expiration_days=expiration_days,
-                metadata={
-                    "plan_id": plan.id,
-                    "plan_name": plan.name,
-                },
-            )
+                    await self._billing_service.add_credits(
+                        user_id=transaction.user_id,
+                        amount=transaction.credits_added,
+                        source=CreditSource.SUBSCRIPTION,
+                        transaction_id=transaction.id,
+                        expiration_days=plan.validity_period_days,
+                        metadata={
+                            "plan_id": plan.id,
+                            "plan_name": plan.name,
+                        },
+                    )
 
-            # Create or update subscription
-            await self._create_or_update_subscription(
-                user_id=transaction.user_id,
-                plan=plan,
-                transaction_id=transaction.id,
-            )
+                    # Create or update subscription (same atomic unit).
+                    await self._create_or_update_subscription(
+                        user_id=transaction.user_id,
+                        plan=plan,
+                        transaction_id=transaction.id,
+                    )
 
-        # Mark transaction completed LAST — if credits/subscription failed,
-        # the exception propagates and the transaction stays PENDING (retryable).
-        await self._transaction_repo.update_transaction(
-            transaction_id=transaction.id,
-            updates={
-                "status": TransactionStatus.COMPLETED,
-                "completed_at": datetime.now(UTC),
-                "payment_gateway_response": gateway_response,
-            },
-        )
+                # Flip status LAST on the locked row. Staged now, persisted by the
+                # single commit below. BUG-14: persist the gateway-issued ref_id in
+                # its dedicated column for receipts/reconciliation (Req 6.5).
+                locked.status = TransactionStatus.COMPLETED.value
+                locked.completed_at = self._clock.now()
+                locked.payment_gateway_response = gateway_response
+                ref_id = gateway_response.get("ref_id")
+                if ref_id is not None:
+                    locked.ref_id = str(ref_id)
+                locked.updated_at = self._clock.now()
+
+            # Single atomic commit — persists credits + subscription + status
+            # together and releases the FOR UPDATE lock.
+            await self._session.commit()
+        except Exception:
+            # Fail closed: roll back the whole settlement (releasing the lock) so
+            # no partial credit is persisted; the transaction stays PENDING and
+            # the callback caller marks/handles the failure.
+            await self._session.rollback()
+            raise
 
         logger.info(
             f"Transaction completed: transaction_id={transaction.id}, "
             f"user_id={transaction.user_id}, credits={transaction.credits_added}"
         )
+        return True
 
     async def _create_or_update_subscription(
         self, user_id: str, plan, transaction_id: str
     ) -> None:
         """Create or update user's subscription."""
-        from datetime import UTC
+        now = self._clock.now()
 
         # Check for existing subscription
         existing = await self._subscription_repo.get_user_subscription(user_id)
 
         if existing and existing.status == SubscriptionStatus.ACTIVE:
             # Extend existing subscription
-            new_expires_at = existing.expires_at or datetime.now(UTC)
+            new_expires_at = existing.expires_at or now
             if plan.validity_period_days:
-                new_expires_at = max(new_expires_at, datetime.now(UTC)) + timedelta(days=plan.validity_period_days)
+                new_expires_at = max(new_expires_at, now) + timedelta(days=plan.validity_period_days)
 
             await self._subscription_repo.update_subscription(
                 subscription_id=existing.id,
@@ -600,17 +737,17 @@ class PaymentService:
             )
         else:
             # Create new subscription
-            subscription_id = new_id("sub")
+            subscription_id = self._ids.new_id("sub")
             expires_at = None
             if plan.validity_period_days:
-                expires_at = datetime.now(UTC) + timedelta(days=plan.validity_period_days)
+                expires_at = now + timedelta(days=plan.validity_period_days)
 
             subscription = Subscription(
                 id=subscription_id,
                 user_id=user_id,
                 plan_id=plan.id,
                 status=SubscriptionStatus.ACTIVE,
-                started_at=datetime.now(UTC),
+                started_at=now,
                 expires_at=expires_at,
             )
 

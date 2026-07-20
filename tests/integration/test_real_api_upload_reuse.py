@@ -1,210 +1,229 @@
+"""Upload → transcription reuse behavior (Task 21, Req 10.2).
+
+Legacy note: this file previously drove a **live** running server over the
+network (``SOOTAK_API_BASE``) and would silently skip when nothing was
+listening — so it never actually guarded the reuse behavior in CI/local runs.
+It is rewritten as a real-service behavior test: the app is exercised over its
+HTTP surface (``httpx`` ASGI transport) against a **real, migrated** Postgres
+provided by the Docker harness (``tests/fixtures/docker_harness.py``).
+
+Behavior asserted (the original intent): creating a transcription twice for the
+**same uploaded session** is idempotent — it returns the same transcription id
+and reserves credits only once — while distinct uploads yield distinct jobs.
+
+Only the un-owned queue transport is faked (an internal broker); persistence,
+ownership, and the billing reservation are all real.
+"""
+
 from __future__ import annotations
 
-import hashlib
-import json
-import os
-from pathlib import Path
-import time
-from urllib import request
-from urllib.error import HTTPError, URLError
+import itertools
+from typing import TYPE_CHECKING, Any
 
+from httpx import ASGITransport, AsyncClient
 import pytest
+import pytest_asyncio
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from sootak.app.api.dependencies import get_bale_auth_adapter, get_db_session
+from sootak.app.api.main import app
+from sootak.common.ids import new_id
+from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
+from sootak.modules.billing.domain.enums import CreditSource
+from sootak.modules.billing.infrastructure.models import (
+    CreditBalanceModel,
+    CreditReservationModel,
+)
+from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
+from sootak.modules.transcription.infrastructure.billing_adapter import reservation_id_for
+from sootak.modules.transcription.infrastructure.repositories import (
+    SqlAlchemyTranscriptionRepository,
+)
+from sootak.platform.container.billing_adapters import build_billing_service
+from sootak.platform.container.providers import get_publisher
+from tests.factories.auth_factories import create_valid_bale_init_data
 
 
-API_BASE_URL = os.getenv("SOOTAK_API_BASE", "http://127.0.0.1:8000")
-FIXTURE_PATH = Path(os.getenv("SOOTAK_TEST_FIXTURE", "tests/fixtures/harvard.wav"))
-CACHE_DIR = Path("tests/.cache")
-CACHE_FILE = CACHE_DIR / "uploaded_fixture.json"
-NETWORK_RETRY_ATTEMPTS = int(os.getenv("SOOTAK_NETWORK_RETRY_ATTEMPTS", "5"))
-NETWORK_RETRY_BACKOFF_SEC = float(os.getenv("SOOTAK_NETWORK_RETRY_BACKOFF_SEC", "1.5"))
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
 
 
-def _fixture_hash(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with path.open("rb") as f:
-        while True:
-            chunk = f.read(1024 * 1024)
-            if not chunk:
-                break
-            hasher.update(chunk)
-    return hasher.hexdigest()
+pytestmark = pytest.mark.integration
+
+TEST_BOT_TOKEN = "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
+_uids = itertools.count(610000)
 
 
-def _load_cache() -> dict[str, str] | None:
-    if not CACHE_FILE.exists():
+def _next_uid() -> int:
+    return next(_uids)
+
+
+class _FakePublisher:
+    def __init__(self) -> None:
+        self.prepare_calls: list[dict[str, Any]] = []
+
+    async def publish_prepare(self, **kwargs: Any) -> None:
+        self.prepare_calls.append(kwargs)
+
+    async def publish_chunk(self, **kwargs: Any) -> None:
         return None
-    try:
-        return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
+
+    async def publish_adapter_bale_orchestrate(self, **kwargs: Any) -> None:
+        return None
+
+    async def publish_adapter_bale_delivery(self, **kwargs: Any) -> None:
+        return None
+
+    async def publish_adapter_bale_media_ingest(self, **kwargs: Any) -> None:
         return None
 
 
-def _save_cache(cache: dict[str, str]) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=True, indent=2), encoding="utf-8")
-
-
-def _http_json(method: str, url: str, *, payload: dict | None = None, timeout: int = 30) -> tuple[int, dict]:
-    data = None
-    headers = {}
-    if payload is not None:
-        data = json.dumps(payload).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = request.Request(url, data=data, headers=headers, method=method)
+@pytest_asyncio.fixture
+async def engine(migrated_postgres_dsn: str):
+    eng = create_async_engine(migrated_postgres_dsn, pool_size=5, max_overflow=5)
     try:
-        with request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8")
-            return resp.status, json.loads(body) if body else {}
-    except HTTPError as exc:
-        body = exc.read().decode("utf-8") if exc.fp else ""
-        raise AssertionError(f"{method} {url} failed: {exc.code} {body}") from exc
+        yield eng
+    finally:
+        await eng.dispose()
 
 
-def _http_put_bytes(url: str, body: bytes, timeout: int = 120) -> tuple[int, dict[str, str]]:
-    last_error: Exception | None = None
-    for attempt in range(1, NETWORK_RETRY_ATTEMPTS + 1):
-        req = request.Request(url, data=body, method="PUT")
-        try:
-            with request.urlopen(req, timeout=timeout) as resp:
-                return resp.status, dict(resp.headers.items())
-        except URLError as exc:
-            last_error = exc
-            if attempt == NETWORK_RETRY_ATTEMPTS:
-                break
-            time.sleep(NETWORK_RETRY_BACKOFF_SEC * attempt)
-    raise AssertionError(f"PUT failed after retries: {last_error}")
+@pytest_asyncio.fixture
+async def session_maker(engine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
 
 
-def _json_ok(status: int, payload: dict, expected_status: int) -> dict:
-    assert status == expected_status, payload
-    return payload
+class _Ctx:
+    def __init__(
+        self,
+        client: AsyncClient,
+        session_maker: async_sessionmaker[AsyncSession],
+        publisher: _FakePublisher,
+    ) -> None:
+        self.client = client
+        self.session_maker = session_maker
+        self.publisher = publisher
 
-
-def _validate_cache(upload_id: str) -> bool:
-    """Return True if the upload session still exists on the server."""
-    try:
-        _http_json(
-            "POST", f"{API_BASE_URL}/v1/uploads/{upload_id}/progress",
-            payload={"uploaded_parts": 0},
-            timeout=15,
+    async def authenticate(self, uid: int) -> tuple[str, str]:
+        init_data = create_valid_bale_init_data(
+            bot_token=TEST_BOT_TOKEN, user_id=uid, username=f"u{uid}"
         )
-        return True
-    except AssertionError:
-        return False
+        resp = await self.client.post(
+            "/v1/miniapp/auth/exchange", json={"init_data": init_data}
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["token"], resp.json()["user_id"]
 
-
-def _upload_and_cache(
-    fixture_hash: str, fixture_name: str, fixture_size: int
-) -> str:
-    status, payload = _http_json(
-        "POST",
-        f"{API_BASE_URL}/v1/uploads/initiate",
-        payload={
-            "source_channel": "web",
-            "filename": fixture_name,
-            "content_type": "audio/wav",
-            "size_bytes": fixture_size,
-        },
-        timeout=30,
-    )
-    initiate = _json_ok(status, payload, 202)
-    upload_id = str(initiate["upload_id"])
-
-    total_parts = int(initiate["total_parts"])
-    multipart_upload_id = str(initiate["multipart_upload_id"])
-    assert total_parts >= 1
-
-    status, payload = _http_json(
-        "POST",
-        f"{API_BASE_URL}/v1/uploads/{upload_id}/parts/sign",
-        payload={"part_numbers": list(range(1, total_parts + 1))},
-        timeout=30,
-    )
-    sign = _json_ok(status, payload, 200)
-    part_map = {int(p["part_number"]): str(p["url"]) for p in sign["parts"]}
-
-    part_size = 8 * 1024 * 1024
-    completed_parts: list[dict[str, str | int]] = []
-    with FIXTURE_PATH.open("rb") as f:
-        for part_number in range(1, total_parts + 1):
-            body = f.read(part_size)
-            assert body, f"empty part body for part {part_number}"
-            put_status, put_headers = _http_put_bytes(part_map[part_number], body, timeout=120)
-            assert put_status in {200, 201}
-            etag = put_headers.get("ETag") or put_headers.get("etag")
-            assert etag, f"missing ETag for part {part_number}"
-            completed_parts.append({"part_number": part_number, "etag": etag})
-
-            status, payload = _http_json(
-                "POST",
-                f"{API_BASE_URL}/v1/uploads/{upload_id}/progress",
-                payload={"uploaded_parts": part_number},
-                timeout=30,
+    async def credit(self, internal_user_id: str, amount: int) -> None:
+        async with self.session_maker() as session:
+            await build_billing_service(session).add_credits(
+                user_id=internal_user_id,
+                amount=amount,
+                source=CreditSource.TOP_UP,
+                transaction_id=f"seed-{internal_user_id}-{amount}",
             )
-            _json_ok(status, payload, 200)
 
-    status, payload = _http_json(
-        "POST",
-        f"{API_BASE_URL}/v1/uploads/{upload_id}/complete",
-        payload={"parts": completed_parts},
-        timeout=30,
+    async def seed_uploaded_session(self, internal_user_id: str, size_bytes: int) -> str:
+        upload_id = new_id("upl")
+        async with self.session_maker() as session:
+            repo = SqlAlchemyTranscriptionRepository(session)
+            await repo.create_upload_session(
+                upload_id=upload_id,
+                user_id=internal_user_id,
+                source_channel=SourceChannel.WEB,
+                object_key=f"raw/{upload_id}.wav",
+                bucket_name="voice-messages",
+                content_type="audio/wav",
+                expected_size_bytes=size_bytes,
+                multipart_upload_id="mp-1",
+                total_parts=1,
+                idempotency_key=None,
+            )
+            await repo.set_upload_progress(
+                upload_id=upload_id,
+                uploaded_parts=1,
+                uploaded_bytes=size_bytes,
+                progress_percentage=100,
+                status=UploadStatus.UPLOADED,
+            )
+        return upload_id
+
+    async def create_transcription(self, token: str, upload_id: str):
+        return await self.client.post(
+            "/v1/transcriptions",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"upload_id": upload_id, "language_hint": "fa", "single_speaker_mode": False},
+        )
+
+
+@pytest_asyncio.fixture
+async def ctx(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> AsyncGenerator[_Ctx, None]:
+    publisher = _FakePublisher()
+
+    async def _override_db() -> AsyncGenerator[AsyncSession, None]:
+        async with session_maker() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_bale_auth_adapter] = lambda: BaleAuthAdapter(
+        bot_token=TEST_BOT_TOKEN, max_init_data_age=3600
     )
-    complete = _json_ok(status, payload, 200)
-    assert complete["status"] == "uploaded"
+    app.dependency_overrides[get_publisher] = lambda: publisher
 
-    _save_cache(
-        {
-            "upload_id": upload_id,
-            "fixture_hash": fixture_hash,
-            "filename": fixture_name,
-            "size_bytes": str(fixture_size),
-            "multipart_upload_id": multipart_upload_id,
-        }
-    )
-    return upload_id
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield _Ctx(client, session_maker, publisher)
+
+    app.dependency_overrides.clear()
 
 
-def _ensure_uploaded_fixture() -> str:
-    assert FIXTURE_PATH.exists(), f"fixture not found: {FIXTURE_PATH}"
-    fixture_hash = _fixture_hash(FIXTURE_PATH)
-    fixture_name = FIXTURE_PATH.name
-    fixture_size = FIXTURE_PATH.stat().st_size
+async def test_reused_upload_yields_same_transcription_and_reserves_once(ctx: _Ctx) -> None:
+    """Two creates for one uploaded session return the same job and reserve once."""
+    token, user_id = await ctx.authenticate(_next_uid())
+    await ctx.credit(user_id, 100)
+    upload_id = await ctx.seed_uploaded_session(user_id, 720_000)  # ~180s => 30 credits
 
-    cache = _load_cache()
-    if cache and cache.get("fixture_hash") == fixture_hash and cache.get("upload_id"):
-        cached_id = str(cache["upload_id"])
-        if _validate_cache(cached_id):
-            return cached_id
+    first = await ctx.create_transcription(token, upload_id)
+    assert first.status_code == 202, first.text
+    transcription_id_1 = first.json()["transcription_id"]
+    assert first.json()["poll"]["status_url"].endswith(transcription_id_1)
 
-    return _upload_and_cache(fixture_hash, fixture_name, fixture_size)
+    second = await ctx.create_transcription(token, upload_id)
+    assert second.status_code == 202, second.text
+    transcription_id_2 = second.json()["transcription_id"]
 
-
-def test_real_api_upload_and_reuse_flow() -> None:
-    try:
-        status, payload = _http_json("GET", f"{API_BASE_URL}/health", timeout=15)
-    except URLError as exc:
-        pytest.skip(f"real API is not reachable at {API_BASE_URL}: {exc}")
-    assert status == 200, payload
-
-    upload_id = _ensure_uploaded_fixture()
-
-    status, payload = _http_json(
-        "POST",
-        f"{API_BASE_URL}/v1/transcriptions",
-        payload={"upload_id": upload_id, "language_hint": "fa", "single_speaker_mode": False},
-        timeout=30,
-    )
-    create_1 = _json_ok(status, payload, 202)
-    transcription_id_1 = str(create_1["transcription_id"])
-    assert create_1["poll"]["status_url"].endswith(transcription_id_1)
-
-    status, payload = _http_json(
-        "POST",
-        f"{API_BASE_URL}/v1/transcriptions",
-        payload={"upload_id": upload_id, "language_hint": "fa", "single_speaker_mode": False},
-        timeout=30,
-    )
-    create_2 = _json_ok(status, payload, 202)
-    transcription_id_2 = str(create_2["transcription_id"])
-
+    # Reuse: same upload => same transcription id (idempotent).
     assert transcription_id_1 == transcription_id_2
+
+    # Credits reserved exactly once (30), not twice.
+    async with ctx.session_maker() as session:
+        bal = (
+            await session.execute(
+                select(CreditBalanceModel).where(CreditBalanceModel.user_id == user_id)
+            )
+        ).scalar_one()
+        reservation_count = await session.scalar(
+            select(func.count())
+            .select_from(CreditReservationModel)
+            .where(
+                CreditReservationModel.idempotency_key
+                == reservation_id_for(transcription_id_1)
+            )
+        )
+    assert bal.reserved_credits == 30
+    assert reservation_count == 1
+
+
+async def test_distinct_uploads_yield_distinct_transcriptions(ctx: _Ctx) -> None:
+    token, user_id = await ctx.authenticate(_next_uid())
+    await ctx.credit(user_id, 100)
+    upload_a = await ctx.seed_uploaded_session(user_id, 720_000)
+    upload_b = await ctx.seed_uploaded_session(user_id, 720_000)
+
+    resp_a = await ctx.create_transcription(token, upload_a)
+    resp_b = await ctx.create_transcription(token, upload_b)
+    assert resp_a.status_code == 202
+    assert resp_b.status_code == 202
+    assert resp_a.json()["transcription_id"] != resp_b.json()["transcription_id"]

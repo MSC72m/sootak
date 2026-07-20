@@ -5,12 +5,12 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.infrastructure.repositories import (
-    PlanRepository,
-    SubscriptionRepository,
-)
 from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
+from sootak.platform.container.billing_adapters import (
+    build_billing_service,
+    build_plan_repository,
+    build_subscription_repository,
+)
 
 
 if TYPE_CHECKING:
@@ -36,9 +36,9 @@ async def handle_balance_command(
     - Current plan and expiration
     - Inline buttons for mini app and purchase
     """
-    billing_service = BillingService(session)
-    subscription_repo = SubscriptionRepository(session)
-    plan_repo = PlanRepository(session)
+    billing_service = build_billing_service(session)
+    subscription_repo = build_subscription_repository(session)
+    plan_repo = build_plan_repository(session)
 
     # Get credit balance
     balance_info = await billing_service.get_credit_balance(user_id)
@@ -64,13 +64,15 @@ async def handle_balance_command(
         f"برای شارژ اعتبار یا مشاهده جزئیات بیشتر، از دکمه‌های زیر استفاده کنید."
     )
 
-    # Create inline buttons
+    # Create inline buttons. "خرید اعتبار" shows the in-bot plans list (handled
+    # by the ``show_plans`` callback) so the whole purchase flow can complete
+    # inside the chat; "داشبورد" deep-links to the mini app.
     markup = DeliveryMarkup(
         rows=[
             [
                 DeliveryMarkupButton(
                     label="🛒 خرید اعتبار",
-                    action="open_app:plans",
+                    action="show_plans",
                 ),
             ],
             [

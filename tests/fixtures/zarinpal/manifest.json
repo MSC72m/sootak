@@ -1,0 +1,70 @@
+{
+  "description": "Real Zarinpal v4 SANDBOX responses captured live on 2026-07-19 using RANDOM-UUID merchant_id values (no real credentials). Amounts are in Rial. Use for offline replay in the billing payment fake.",
+  "base_url": "https://sandbox.zarinpal.com/pg/v4/payment",
+  "capture_method": "live sandbox end-to-end (request -> StartPay OK confirm -> verify -> re-verify)",
+  "fixtures": [
+    {
+      "file": "request_success.json",
+      "endpoint": "POST /request.json",
+      "http_status": 200,
+      "code": 100,
+      "notes": "Random-UUID merchant, amount=10000 Rial. Returns 36-char authority beginning with 'S'."
+    },
+    {
+      "file": "verify_success_code_100.json",
+      "endpoint": "POST /verify.json",
+      "http_status": 200,
+      "code": 100,
+      "notes": "First successful verify after payer confirmed on StartPay. ref_id is an integer. Sandbox test card_pan 999999******9999."
+    },
+    {
+      "file": "verify_already_verified_code_101.json",
+      "endpoint": "POST /verify.json",
+      "http_status": 200,
+      "code": 101,
+      "notes": "Second verify of the SAME authority. Idempotent success: same ref_id returned, MUST NOT double-credit."
+    },
+    {
+      "file": "verify_session_invalid_code_-51.json",
+      "endpoint": "POST /verify.json",
+      "http_status": 401,
+      "code": -51,
+      "notes": "Verify attempted on an authority that was never paid. Treat as failure, credit nothing."
+    },
+    {
+      "file": "request_error_merchant_invalid_code_-9.json",
+      "endpoint": "POST /request.json",
+      "http_status": 422,
+      "code": -9,
+      "notes": "merchant_id not 36 chars. Validation error under 'errors' object."
+    },
+    {
+      "file": "request_error_amount_required_code_-9.json",
+      "endpoint": "POST /request.json",
+      "http_status": 422,
+      "code": -9,
+      "notes": "amount field missing."
+    },
+    {
+      "file": "verify_error_authority_length_code_-9.json",
+      "endpoint": "POST /verify.json",
+      "http_status": 422,
+      "code": -9,
+      "notes": "authority not 36 chars."
+    },
+    {
+      "file": "callback_params.json",
+      "endpoint": "GET merchant callback_url",
+      "http_status": null,
+      "code": null,
+      "notes": "Query params (Authority, Status) appended on redirect back from StartPay."
+    }
+  ],
+  "key_observations": {
+    "success_envelope": "data is an OBJECT with code/message; errors is an empty ARRAY [].",
+    "error_envelope": "data is an empty OBJECT {}; errors is an OBJECT with code/message/validations.",
+    "ref_id_type": "integer (e.g. 275350001), not a string.",
+    "amount_unit": "Rial. Stored Toman must be multiplied by 10 at the boundary.",
+    "authority_format": "36 characters, sandbox authorities start with 'S' followed by zero-padding."
+  }
+}

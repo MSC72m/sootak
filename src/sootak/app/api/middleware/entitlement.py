@@ -10,12 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.application.entitlement_service import (
     EntitlementError,
-    EntitlementService,
     FeatureNotAvailableError,
     RateLimitExceededError,
 )
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import AIFeatureType
+from sootak.platform.container.billing_adapters import build_entitlement_service
 
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def require_transcription_entitlement(estimated_duration_sec: float | None = Non
                     detail="Missing required dependencies",
                 )
 
-            entitlement_service = EntitlementService(session)
+            entitlement_service = build_entitlement_service(session)
 
             try:
                 # Get duration from request body if not provided
@@ -127,7 +127,7 @@ def require_ai_feature_entitlement(feature_type: AIFeatureType):
                     detail="Missing required dependencies",
                 )
 
-            entitlement_service = EntitlementService(session)
+            entitlement_service = build_entitlement_service(session)
 
             try:
                 # Check entitlement
@@ -199,7 +199,7 @@ async def check_entitlement_for_transcription(
     Raises:
         HTTPException: If entitlement check fails
     """
-    entitlement_service = EntitlementService(session)
+    entitlement_service = build_entitlement_service(session)
 
     try:
         return await entitlement_service.check_transcription_entitlement(
@@ -245,7 +245,7 @@ async def check_entitlement_for_ai_feature(
     Raises:
         HTTPException: If entitlement check fails
     """
-    entitlement_service = EntitlementService(session)
+    entitlement_service = build_entitlement_service(session)
 
     try:
         return await entitlement_service.check_ai_feature_entitlement(

@@ -4,6 +4,7 @@ from fastapi import (
     APIRouter,
     Body,
     Depends,
+    HTTPException,
     Header,
     Response,
     status,
@@ -13,8 +14,10 @@ from sootak.app.api.dependencies import (
     get_current_user_id,
     get_summary_service,
     get_tasks_service,
+    get_transcription_repository,
     get_transcription_service,
     get_translation_service,
+    require_transcription_owner,
 )
 from sootak.app.api.schemas import (
     CancelTranscriptionResponse,
@@ -43,6 +46,9 @@ from sootak.modules.intelligence.application.services import (
 )
 from sootak.modules.intelligence.domain.enums import SummaryMode
 from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.infrastructure.repositories import (
+    SqlAlchemyTranscriptionRepository,
+)
 
 
 router = APIRouter(prefix="/transcriptions", tags=["transcriptions"])
@@ -52,8 +58,22 @@ router = APIRouter(prefix="/transcriptions", tags=["transcriptions"])
 async def create_transcription(
     body: Annotated[CreateTranscriptionRequest, Body(...)],
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    repository: Annotated[
+        SqlAlchemyTranscriptionRepository, Depends(get_transcription_repository)
+    ],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> CreateTranscriptionResponse:
+    # Ownership: a transcription may only be created from an upload session the
+    # authenticated caller owns. The service derives the transcription owner
+    # from the upload session, so an unauthorized upload_id would otherwise let
+    # a caller act against another user's data (IDOR). 404 hides existence.
+    upload_session = await repository.get_upload_session(upload_id=body.upload_id)
+    if upload_session is None or upload_session.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="upload session not found",
+        )
     return await service.create_transcription(
         data=body,
         idempotency_key=idempotency_key,
@@ -64,6 +84,7 @@ async def create_transcription(
 async def get_transcription_status(
     transcription_id: str,
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    _owner: Annotated[str, Depends(require_transcription_owner)],
 ) -> GetTranscriptionResponse:
     return await service.get_status(transcription_id)
 
@@ -72,6 +93,7 @@ async def get_transcription_status(
 async def get_transcription_partial(
     transcription_id: str,
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    _owner: Annotated[str, Depends(require_transcription_owner)],
     since_revision: int = 0,
 ) -> PartialResponse | Response:
     partial = await service.get_partial(
@@ -86,6 +108,7 @@ async def get_transcription_partial(
 async def get_transcription_partial_delta(
     transcription_id: str,
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    _owner: Annotated[str, Depends(require_transcription_owner)],
     since_revision: int = 0,
 ) -> PartialDeltaResponse | Response:
     partial = await service.get_partial_delta(
@@ -100,6 +123,7 @@ async def get_transcription_partial_delta(
 async def get_transcription_result(
     transcription_id: str,
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    _owner: Annotated[str, Depends(require_transcription_owner)],
 ) -> ResultResponse:
     return await service.get_result(transcription_id)
 
@@ -210,5 +234,6 @@ async def get_transcription_translation(
 async def cancel_transcription(
     transcription_id: str,
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+    _owner: Annotated[str, Depends(require_transcription_owner)],
 ) -> CancelTranscriptionResponse:
     return await service.cancel_transcription(transcription_id=transcription_id)

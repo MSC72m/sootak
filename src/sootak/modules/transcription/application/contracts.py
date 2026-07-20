@@ -24,6 +24,44 @@ class CachePort(Protocol):
     async def delete(self, *, key: str) -> None: ...
 
 
+class TranscriptionBillingPort(Protocol):
+    """Pre-paid credit reservation lifecycle for a transcription job (Req 8.1-8.3).
+
+    Abstracts the billing module's reserve/settle/release API so the
+    transcription pipeline stays decoupled from billing internals. All three
+    operations are idempotent by the underlying reservation identity (derived
+    deterministically from ``transcription_id``), so retries/duplicate terminal
+    transitions are safe no-ops.
+    """
+
+    async def reserve(
+        self,
+        *,
+        user_id: str,
+        transcription_id: str,
+        estimated_duration_sec: float,
+    ) -> None:
+        """Reserve estimated credits at job creation.
+
+        Raises:
+            InsufficientCreditsError: if available credits < estimated cost.
+        """
+        ...
+
+    async def settle(
+        self,
+        *,
+        transcription_id: str,
+        actual_duration_sec: float,
+    ) -> None:
+        """Settle the actual duration-based cost and release any remainder."""
+        ...
+
+    async def release(self, *, transcription_id: str) -> None:
+        """Release the full reservation without deducting (failure/cancel)."""
+        ...
+
+
 class TranscriptionRepository(Protocol):
     async def create(
         self,
@@ -33,10 +71,32 @@ class TranscriptionRepository(Protocol):
         source_channel: SourceChannel,
         audio_object_key: str,
         status: TranscriptionStatus,
-        idempotency_key: str | None,
+        title: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Transcription: ...
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
+
+    async def list_by_user_id(
+        self,
+        *,
+        user_id: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Transcription]: ...
+
+    async def list_by_user_id_count(
+        self,
+        *,
+        user_id: str,
+    ) -> int: ...
+
+    async def update_title(
+        self,
+        *,
+        transcription_id: str,
+        title: str,
+    ) -> Transcription | None: ...
 
     async def record_failure_info(
         self,
@@ -297,6 +357,8 @@ class WorkerTranscriptionRepository(Protocol):
     async def is_canceled(self, *, transcription_id: str) -> bool: ...
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
+
+    async def get_transcription_duration_sec(self, *, transcription_id: str) -> float: ...
 
     async def record_failure_info(
         self,

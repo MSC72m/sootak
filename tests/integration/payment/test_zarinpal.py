@@ -23,7 +23,11 @@ from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapt
 from sootak.modules.billing.infrastructure.repositories import (
     TransactionRepository,
 )
-from sootak.transcription.infrastructure.models import UserModel
+from sootak.modules.transcription.infrastructure.models import UserModel
+from sootak.platform.container.billing_adapters import (
+    build_payment_service,
+    build_transaction_repository,
+)
 from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
@@ -69,10 +73,7 @@ async def payment_service(
     db_session: AsyncSession, zarinpal_adapter: ZarinpalAdapter
 ) -> PaymentService:
     """Create payment service with Zarinpal adapter."""
-    return PaymentService(
-        session=db_session,
-        payment_gateways={"zarinpal": zarinpal_adapter},
-    )
+    return build_payment_service(db_session, zarinpal_adapter=zarinpal_adapter)
 
 
 class TestZarinpalPaymentInitiation:
@@ -104,7 +105,7 @@ class TestZarinpalPaymentInitiation:
             assert "payment_url" in result
 
             # Verify transaction was created
-            transaction_repo = TransactionRepository(db_session)
+            transaction_repo = build_transaction_repository(db_session)
             transaction = await transaction_repo.get_transaction(result["transaction_id"])
             assert transaction is not None
             assert transaction.user_id == test_user.id
@@ -145,7 +146,7 @@ class TestZarinpalPaymentInitiation:
                 )
 
             # Verify transaction was marked as failed
-            TransactionRepository(db_session)
+            build_transaction_repository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )
@@ -201,7 +202,7 @@ class TestZarinpalCallbackVerification:
             assert result["ref_id"] == "123456789"
 
             # Verify transaction was completed
-            transaction_repo = TransactionRepository(db_session)
+            transaction_repo = build_transaction_repository(db_session)
             transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
             assert transaction.status == TransactionStatus.COMPLETED
             assert transaction.completed_at is not None
@@ -238,7 +239,7 @@ class TestZarinpalCallbackVerification:
         assert result["status"] == "failed"
 
         # Verify transaction was marked as failed
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
         assert transaction.status == TransactionStatus.FAILED
 
@@ -289,17 +290,42 @@ class TestZarinpalPaymentVerification:
 
     async def test_payment_verification_with_invalid_authority(
         self,
-        payment_service: PaymentService,
         db_session: AsyncSession,
     ) -> None:
-        """Test payment verification with invalid authority."""
-        result = await payment_service.verify_zarinpal_callback(
-            authority="INVALID_AUTHORITY",
-            status="OK",
-        )
+        """Unknown authority is handled gracefully at the callback route.
 
-        assert result["verified"] is False
-        assert "Transaction not found" in result.get("error", "")
+        The service raises ``ValueError`` for an authority with no matching
+        transaction (real product behavior). The T22-hardened callback route
+        classifies that as an ``error`` outcome and still redirects the browser
+        (303) with ``payment=error`` plus a trace id, rather than 500ing or
+        silently swallowing. Asserted here at the route layer against the real
+        migrated DB (no transaction seeded); the service-return contract that
+        this test previously assumed no longer exists.
+        """
+        from httpx import ASGITransport, AsyncClient
+
+        from sootak.app.api.dependencies import get_db_session
+        from sootak.app.api.main import app
+
+        async def _override_db():
+            yield db_session
+
+        app.dependency_overrides[get_db_session] = _override_db
+        try:
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.get(
+                    "/v1/bale/payment/callback",
+                    params={"Authority": "INVALID_AUTHORITY", "Status": "OK"},
+                    follow_redirects=False,
+                )
+
+            assert resp.status_code == 303
+            location = str(resp.headers["location"])
+            assert "payment=error" in location
+            assert "trace_id=" in location
+        finally:
+            app.dependency_overrides.pop(get_db_session, None)
 
 
 class TestZarinpalPaymentIdempotency:
@@ -354,7 +380,7 @@ class TestZarinpalPaymentIdempotency:
         assert result2["verified"] is True
 
         # Verify only one completion occurred
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
         assert transaction.status == TransactionStatus.COMPLETED
         # Completed_at should be set only once
@@ -396,7 +422,7 @@ class TestZarinpalPaymentIdempotency:
             assert result1["authority"] != result2["authority"]
 
             # Verify both transactions exist
-            TransactionRepository(db_session)
+            build_transaction_repository(db_session)
             stmt = select(TransactionModel).where(
                 TransactionModel.user_id == test_user.id
             )
@@ -453,7 +479,7 @@ class TestZarinpalPaymentIntegration:
             assert callback_result["status"] == "completed"
 
         # Step 3: Verify transaction is completed
-        transaction_repo = TransactionRepository(db_session)
+        transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
@@ -488,9 +514,9 @@ class TestZarinpalPaymentIntegration:
                 assert init_result["transaction_id"]
 
                 # Verify transaction has correct plan
-                transaction_repo = TransactionRepository(db_session)
+                transaction_repo = build_transaction_repository(db_session)
                 transaction = await transaction_repo.get_transaction(
                     init_result["transaction_id"]
                 )
                 assert transaction.plan_id == plan.id
-                assert transaction.amount_toman == plan.price.amount
+                assert transaction.amount_toman == plan.price_toman

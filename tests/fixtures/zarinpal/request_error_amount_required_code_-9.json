@@ -1,0 +1,8 @@
+{
+  "data": {},
+  "errors": {
+    "message": "The amount field is required.",
+    "code": -9,
+    "validations": []
+  }
+}

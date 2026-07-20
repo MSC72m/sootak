@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.config import get_settings
-from sootak.modules.billing.infrastructure.repositories import PlanRepository
 from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
+from sootak.platform.container.billing_adapters import build_plan_repository
 
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ async def handle_plans_command(
     - Inline buttons for purchase
     """
     settings = get_settings()
-    plan_repo = PlanRepository(session)
+    plan_repo = build_plan_repository(session)
 
     # Get all active plans
     plans = await plan_repo.get_all_active_plans()
@@ -46,15 +46,16 @@ async def handle_plans_command(
         )
         return
 
-    # Sort plans by credits (ascending)
-    plans_sorted = sorted(plans, key=lambda p: p.credits.value)
+    # Sort plans by credits (ascending). ``Plan.credits`` is a plain int after
+    # the Wave 1/2 billing entity redesign (was a CreditAmount value object).
+    plans_sorted = sorted(plans, key=lambda p: p.credits)
 
     # Build message
     message_parts = ["📦 پلن‌های موجود\n"]
 
     for plan in plans_sorted:
         plan_name = _get_plan_name_persian(plan.tier.value)
-        credits = plan.credits.value
+        credits = plan.credits
         price_toman = plan.price.amount
 
         # Calculate equivalent minutes

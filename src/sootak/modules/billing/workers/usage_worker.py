@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from taskiq import TaskiqDepends
 
 from sootak.common.config import get_settings
-from sootak.modules.billing.application.services import BillingService
+from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.platform.db.session import get_async_session
 
 
@@ -53,8 +53,15 @@ async def process_usage_event(
     user_id = event["user_id"]
     event_type = event["event_type"]
 
-    # Create billing service
-    billing_service = BillingService(session)
+    # Create billing service through the composition root. The event publisher
+    # turns the LowBalanceDetected event emitted during deduction into an actual
+    # queued low-balance notification, so no ad-hoc enqueue is needed here.
+    from sootak.platform.container.billing_adapters import build_billing_service
+    from sootak.platform.container.providers import get_billing_event_publisher
+
+    billing_service = build_billing_service(
+        session, event_publisher=get_billing_event_publisher()
+    )
 
     # Calculate credits_deducted if not provided in the event
     credits_deducted = event.get("credits_deducted")
@@ -86,14 +93,15 @@ async def process_usage_event(
             f"user_id={user_id}, credits_deducted={credits_deducted}"
         )
 
-        # Check for low balance after deduction
+        # Low-balance detection + notification is handled inside deduct_credits
+        # (it publishes a LowBalanceDetected event through the injected publisher,
+        # which enqueues the notification). We still surface the flag for callers.
         low_balance_warning = await billing_service.check_low_balance(user_id)
         if low_balance_warning:
             logger.warning(
                 f"Low balance detected after usage: user_id={user_id}, "
                 f"balance={low_balance_warning['current_balance']}"
             )
-            # TODO: Publish to notification queue
 
         return {
             "status": "success",
@@ -103,19 +111,21 @@ async def process_usage_event(
             "low_balance": low_balance_warning is not None,
         }
 
+    except InsufficientCreditsError:
+        # Req 8.5 / Task 7 reservation model: credits are now held up-front via
+        # reserve()/settle(). A post-hoc InsufficientCreditsError here is a real
+        # billing failure and MUST NOT be swallowed as an accepted loss — surface
+        # it so the message is retried/dead-lettered instead of silently eaten.
+        logger.error(
+            "Insufficient credits for usage event: event_id=%s, user_id=%s",
+            event_id,
+            user_id,
+        )
+        raise
     except Exception as exc:
         logger.error(
             f"Usage event processing error: event_id={event_id}, error={exc}"
         )
-        # For InsufficientCreditsError, the transcription already completed
-        # and the user has the result. We log but don't retry — retrying
-        # would either fail again (still insufficient) or succeed (double-charge).
-        from sootak.modules.billing.domain.entities import InsufficientCreditsError
-        if isinstance(exc, InsufficientCreditsError):
-            logger.warning(
-                f"Insufficient credits for user {user_id}: {exc}. "
-                f"Transcription already completed — billing loss accepted."
-            )
         return {
             "status": "error",
             "event_id": event_id,

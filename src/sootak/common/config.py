@@ -119,19 +119,48 @@ class Settings(BaseSettings):
     bale_confirmation_timeout_sec: int = 300  # 5 minutes default for cost confirmation
     bale_ai_result_poll_interval_sec: float = 2.0
     bale_ai_result_poll_timeout_sec: float = 45.0
+    # Maximum inbound media size (bytes) accepted at the Bale ingress *before* a
+    # transcription job is enqueued (audit B3). Media larger than this is
+    # rejected with a clear Persian message instead of spending ASR/storage on an
+    # oversized/abusive upload. ``0`` disables the ceiling. Default 100 MiB.
+    bale_max_upload_bytes: int = 100 * 1024 * 1024
 
     # Billing configuration
     billing_enabled: bool = True
     billing_welcome_credits: int = 100
     billing_low_balance_threshold: int = 50
     billing_transcription_cost_per_minute: int = 10
+    # Bytes-per-second used to estimate audio duration from an uploaded file's
+    # size at job-creation time, so the pre-paid reservation can be sized before
+    # the audio is decoded/chunked (Req 8.1). Deliberately conservative (small
+    # bytes/sec => larger duration estimate => slightly over-reserve); the real
+    # duration-based cost is settled on completion (Req 8.2). Default ~32 kbps.
+    billing_estimated_audio_bytes_per_sec: int = 4000
     billing_ai_summary_cost: int = 20
     billing_ai_translation_cost: int = 30
     billing_ai_tasks_cost: int = 25
+    # Chapters is an AI feature surfaced in the mini-app. Its per-feature cost is
+    # configuration-driven like the other AI features (Task 15 / Req 8.4) so it
+    # is entitlement-gated and billed via reserve→settle→release in the worker.
+    billing_ai_chapters_cost: int = 30
     billing_subscription_grace_period_days: int = 3
     billing_subscription_credits_expire_days: int = 30
     billing_topup_credits_expire_days: int = 365
     billing_welcome_credits_expire_days: int = 30
+    # Single source of truth for top-up pricing (credits -> price in Toman).
+    # Both the payment service and the mini-app read from here; there are no
+    # hardcoded top-up price tables anywhere else (see BUG-16).
+    billing_top_up_options: dict[int, int] = Field(
+        default_factory=lambda: {100: 12000, 500: 55000, 1000: 100000}
+    )
+    # Cron expression for the scheduled FIFO credit-expiration job (Task 8).
+    billing_expire_credits_cron: str = "*/15 * * * *"
+    # Cron expressions for the remaining scheduled maintenance jobs (Task 22).
+    # These were defined in ``scheduled_jobs`` but never registered with any
+    # scheduler; Task 22 wires them onto the Taskiq scheduler (audit G1).
+    billing_expire_subscriptions_cron: str = "*/30 * * * *"
+    billing_expiration_warnings_cron: str = "0 9 * * *"
+    auth_token_cleanup_cron: str = "0 3 * * *"
 
     # Payment gateway configuration
     zarinpal_merchant_id: str = ""
@@ -173,6 +202,104 @@ class Settings(BaseSettings):
     ai_timeout_sec: int = 120
     ai_max_retries: int = 3
     ai_max_tool_turns: int = 8
+
+
+# --------------------------------------------------------------------------- #
+# Startup configuration/secret validation (Req 11.1)
+#
+# The app ships working *defaults* for every field so it boots for local dev,
+# but those defaults are insecure placeholders (``change-me-in-production``,
+# ``minioadmin``, ``admin:admin``, ``postgres:postgres``, empty gateway/bot
+# secrets). In a real deployment those must be overridden. ``validate_critical_config``
+# collects every such problem and raises a single clear error so a misconfigured
+# production deploy FAILS FAST at startup instead of appearing healthy and then
+# breaking deep inside a money/auth flow (audit F1/A4/A3).
+# --------------------------------------------------------------------------- #
+
+INSECURE_JWT_SECRET = "change-me-in-production"
+INSECURE_S3_CREDENTIAL = "minioadmin"
+
+
+class ConfigValidationError(RuntimeError):
+    """Raised at startup when critical configuration/secrets are missing or insecure.
+
+    ``problems`` is the full list of individual issues so operators can fix
+    everything in one pass instead of discovering them one restart at a time.
+    """
+
+    def __init__(self, problems: list[str]) -> None:
+        self.problems = list(problems)
+        joined = "\n  - ".join(self.problems)
+        super().__init__(
+            "Critical configuration validation failed "
+            f"({len(self.problems)} problem(s)):\n  - {joined}"
+        )
+
+
+def collect_critical_config_problems(settings: Settings) -> list[str]:
+    """Return every critical config/secret problem for ``settings`` (env-aware).
+
+    Insecure defaults are only *enforced* when ``app_env == "prod"``; dev/test
+    environments deliberately run on the placeholder defaults. The Zarinpal
+    merchant id is required only when the gateway is not in sandbox mode.
+    """
+    if settings.app_env != "prod":
+        return []
+
+    problems: list[str] = []
+
+    if not settings.jwt_secret.strip() or settings.jwt_secret == INSECURE_JWT_SECRET:
+        problems.append(
+            "jwt_secret uses the insecure default 'change-me-in-production' "
+            "(or is empty); set a strong JWT_SECRET — sessions are forgeable otherwise."
+        )
+
+    if not settings.bale_bot_token.strip():
+        problems.append(
+            "bale_bot_token is empty; set BALE_BOT_TOKEN "
+            "(the internal bale-token auth degrades to an empty shared secret otherwise)."
+        )
+
+    if not settings.zarinpal_sandbox and not settings.zarinpal_merchant_id.strip():
+        problems.append(
+            "zarinpal_merchant_id is empty while zarinpal_sandbox is disabled; "
+            "set ZARINPAL_MERCHANT_ID for live payments."
+        )
+
+    if "postgres:postgres@" in settings.postgres_dsn:
+        problems.append(
+            "postgres_dsn uses the default 'postgres:postgres' credentials; "
+            "set a secure POSTGRES_DSN."
+        )
+
+    if "admin:admin@" in settings.rabbitmq_url:
+        problems.append(
+            "rabbitmq_url uses the default 'admin:admin' credentials; "
+            "set a secure RABBITMQ_URL."
+        )
+
+    if (
+        settings.s3_access_key_id == INSECURE_S3_CREDENTIAL
+        or settings.s3_secret_access_key == INSECURE_S3_CREDENTIAL
+    ):
+        problems.append(
+            "S3/object storage uses the default 'minioadmin' credentials; "
+            "set S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY."
+        )
+
+    return problems
+
+
+def validate_critical_config(settings: Settings | None = None) -> None:
+    """Fail fast when critical configuration/secrets are missing or insecure.
+
+    Call this at application startup. Raises :class:`ConfigValidationError` with
+    every problem when running under ``app_env=prod`` with insecure defaults;
+    a no-op in dev/test.
+    """
+    problems = collect_critical_config_problems(settings if settings is not None else get_settings())
+    if problems:
+        raise ConfigValidationError(problems)
 
 
 @lru_cache(maxsize=1)
