@@ -83,13 +83,33 @@ class TranscriptionBillingAdapter:
         *,
         transcription_id: str,
         actual_duration_sec: float,
+        # Optional cost metadata for usage-cost ledger
+        provider: str = "openai_whisper",
+        model: str = "scribe_v2",
+        asr_latency_ms: float | None = None,
+        asr_request_count: int | None = None,
+        asr_retry_count: int | None = None,
+        estimated_tokens: int | None = None,
     ) -> None:
         actual_amount = self._estimate_credits(actual_duration_sec)
+        # Build cost metadata for usage-cost ledger
+        cost_metadata = {
+            "feature_type": "transcription",
+            "provider": provider,
+            "model": model,
+            "reference_id": transcription_id,
+            "audio_duration_sec": actual_duration_sec,
+            "asr_latency_ms": asr_latency_ms,
+            "asr_request_count": asr_request_count,
+            "asr_retry_count": asr_retry_count,
+            "estimated_tokens": estimated_tokens,
+        }
         try:
             await self._billing.settle(
                 reservation_id=reservation_id_for(transcription_id),
                 actual_amount=actual_amount,
                 reason=DeductionReason.TRANSCRIPTION,
+                cost_metadata=cost_metadata,
             )
         except ValueError:
             # No reservation exists for this job (e.g. it was created while
@@ -143,6 +163,12 @@ class NoopTranscriptionBilling:
         *,
         transcription_id: str,
         actual_duration_sec: float,
+        provider: str = "openai_whisper",
+        model: str = "scribe_v2",
+        asr_latency_ms: float | None = None,
+        asr_request_count: int | None = None,
+        asr_retry_count: int | None = None,
+        estimated_tokens: int | None = None,
     ) -> None:
         return None
 
