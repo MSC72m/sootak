@@ -61,14 +61,12 @@ Queue: `q.transcription.prepare`
     "min_sec": 15,
     "target_sec": 25,
     "max_sec": 40,
-    "search_radius_sec": 6,
-    "silence_noise_db": -38,
-    "silence_min_duration_sec": 0.25
+    "search_radius_sec": 6
   }
 }
 ```
 
-## 3.2 `transcription.chunk.v1`
+## 3.2 `transcription.chunk.v2`
 
 Queue: `q.transcription.chunk`
 
@@ -78,8 +76,11 @@ Queue: `q.transcription.chunk`
   "chunk_id": "chk_01J...",
   "chunk_index": 12,
   "chunk_object_key": "chunks/2026/04/trn_01J.../000012.wav",
-  "start_sec": 300.0,
-  "end_sec": 325.0,
+  "core_start_sec": 300.0,
+  "core_end_sec": 325.0,
+  "decode_start_sec": 299.25,
+  "decode_end_sec": 325.0,
+  "boundary_after": "silero_gap",
   "language_hint": "fa"
 }
 ```

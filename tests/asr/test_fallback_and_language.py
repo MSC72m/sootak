@@ -2,6 +2,7 @@
 
 import pytest
 
+from sootak.platform.asr.contracts import AsrTranscriptionResult
 from sootak.platform.asr.fallback import AllProvidersFailedError, FallbackAsrAdapter
 from sootak.platform.asr.language import base_language_code
 
@@ -33,11 +34,23 @@ class _FakeAdapter:
         self._error = error
         self.calls = 0
 
-    async def transcribe_file(self, *, file_path: str, language_hint: str | None) -> str:
+    async def transcribe_file(
+        self,
+        *,
+        file_path: str,
+        language_hint: str | None,
+        dictionary_terms: tuple[str, ...] = (),
+    ) -> AsrTranscriptionResult:
+        del file_path, language_hint, dictionary_terms
         self.calls += 1
         if self._error is not None:
             raise self._error
-        return self._result or ""
+        return AsrTranscriptionResult(
+            text=self._result or "",
+            provider=self.provider,
+            model=self.model,
+            latency_ms=1.0,
+        )
 
 
 async def test_fallback_returns_primary_when_it_succeeds() -> None:
@@ -46,7 +59,8 @@ async def test_fallback_returns_primary_when_it_succeeds() -> None:
     chain = FallbackAsrAdapter([primary, secondary])
 
     out = await chain.transcribe_file(file_path="x.wav", language_hint="en")
-    assert out == "primary text"
+    assert out.text == "primary text"
+    assert out.provider == "scribe_v2"
     assert secondary.calls == 0
 
 
@@ -56,7 +70,8 @@ async def test_fallback_uses_secondary_when_primary_fails() -> None:
     chain = FallbackAsrAdapter([primary, secondary])
 
     out = await chain.transcribe_file(file_path="x.wav", language_hint="en")
-    assert out == "secondary text"
+    assert out.text == "secondary text"
+    assert out.provider == "openai_whisper"
     assert primary.calls == 1
     assert secondary.calls == 1
 

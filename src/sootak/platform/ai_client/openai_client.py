@@ -33,8 +33,9 @@ class OpenAIChatClient(AIClient):
         messages: Sequence[ChatMessage],
         tools: Sequence[ToolSpec] = (),
         response_format: Any | None = None,
+        temperature: float | None = None,
     ) -> AssistantTurn:
-        resp = await self._call(messages, tools, response_format)
+        resp = await self._call(messages, tools, response_format, temperature)
         msg = resp.choices[0].message
         return AssistantTurn(
             content=msg.content,
@@ -90,6 +91,7 @@ class OpenAIChatClient(AIClient):
         messages: Sequence[ChatMessage],
         tools: Sequence[ToolSpec],
         response_format: Any | None,
+        temperature: float | None = None,
     ) -> dict[str, Any]:
         out: dict[str, Any] = {
             "model": self._model,
@@ -100,6 +102,8 @@ class OpenAIChatClient(AIClient):
             out["tool_choice"] = "auto"
         if response_format is not None:
             out["response_format"] = self._rfmt(response_format)
+        if temperature is not None:
+            out["temperature"] = temperature
         return out
 
     async def _call(
@@ -107,8 +111,9 @@ class OpenAIChatClient(AIClient):
         messages: Sequence[ChatMessage],
         tools: Sequence[ToolSpec],
         response_format: Any | None,
+        temperature: float | None = None,
     ) -> Any:
-        return await self._call_raw(self._payload(messages, tools, response_format))
+        return await self._call_raw(self._payload(messages, tools, response_format, temperature))
 
     async def _call_raw(self, payload: dict[str, Any]) -> Any:
         try:
@@ -168,11 +173,11 @@ def _api_err(exc: APIStatusError) -> None:
     raise AiAPIError(f"api error ({sc}): {exc.message}", status_code=sc) from exc
 
 
-def build_ai_client() -> OpenAIChatClient:
+def build_ai_client(*, model: str | None = None) -> OpenAIChatClient:
     from sootak.common.config import get_settings
 
     s = get_settings()
     return OpenAIChatClient(
-        model=s.ai_model,
+        model=model or s.ai_model,
         client=AsyncOpenAI(api_key=s.ai_api_key, base_url=s.ai_api_base_url, max_retries=s.ai_max_retries),
     )

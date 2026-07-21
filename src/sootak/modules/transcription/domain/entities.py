@@ -25,5 +25,8 @@ class Transcription:
     canceled_at: datetime | None
     completed_at: datetime | None
     title: str | None = None
+    cleaned_complete_text: str | None = None
+    cleanup_status: str | None = None
+    cleanup_metadata: str | None = None
     failure_cause: FailureCause | None = None
     failure_message: str | None = None

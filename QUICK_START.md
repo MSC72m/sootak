@@ -120,7 +120,7 @@ docker-compose exec app pytest --cov=src/sootak
 ### Database Migrations
 ```bash
 # Run migrations
-docker-compose exec app alembic upgrade head
+docker-compose exec app alembic upgrade heads
 
 # Create new migration
 docker-compose exec app alembic revision --autogenerate -m "description"
@@ -135,7 +135,7 @@ docker-compose exec app alembic downgrade -1
 ```bash
 docker-compose down -v
 docker-compose up -d postgres
-docker-compose exec app alembic upgrade head
+docker-compose exec app alembic upgrade heads
 ```
 
 ### View Logs
@@ -194,7 +194,7 @@ docker-compose logs app
 docker-compose exec app python -c "from sootak.platform.db.session import engine; print(engine)"
 
 # Run migrations
-docker-compose exec app alembic upgrade head
+docker-compose exec app alembic upgrade heads
 ```
 
 ### Database connection issues

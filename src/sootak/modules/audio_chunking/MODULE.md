@@ -28,9 +28,9 @@ This module turns a source audio file into:
 ## Domain Concepts
 
 - chunk duration constraints: min/target/max
-- silence and energy-based candidate cut detection
-- deterministic cut planning
-- forced cuts vs preferred cuts
+- Silero speech interval segmentation
+- explicit core/decode ownership ranges
+- deterministic forced-boundary overlap planning
 - chunk manifest and export artifact set
 
 ## Invariants
@@ -58,7 +58,7 @@ This module turns a source audio file into:
 
 ## Dependencies
 
-- PyAV / numeric processing pipeline
+- vendored Silero ONNX model and ONNX Runtime
 - temp filesystem
 - chunk config from settings and caller input
 

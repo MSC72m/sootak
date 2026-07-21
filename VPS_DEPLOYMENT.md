@@ -382,7 +382,7 @@ sudo certbot certificates
 ### Database issues
 ```bash
 # Run migrations
-docker-compose exec app alembic upgrade head
+docker-compose exec app alembic upgrade heads
 
 # Check database
 docker-compose exec postgres psql -U postgres -d sootak

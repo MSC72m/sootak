@@ -18,6 +18,7 @@ class AIClient(ABC):
         messages: Sequence[ChatMessage],
         tools: Sequence[ToolSpec] = (),
         response_format: Any | None = None,
+        temperature: float | None = None,
     ) -> AssistantTurn:
         raise NotImplementedError
 

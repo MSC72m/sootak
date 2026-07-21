@@ -12,15 +12,19 @@ clip and an 18-hour recording travel the exact same, memory-safe path.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 import math
 import os
-import subprocess  # noqa: S404 - trusted, argument-list invocation of ffmpeg
+import subprocess
 import tempfile
+from typing import TYPE_CHECKING
 import wave
 
 import numpy as np
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 _INT16_FULL_SCALE = 32768.0
@@ -59,9 +63,8 @@ def normalize_to_wav(
     OpenWhispr's ``convertToWav``. Returns the output path.
     """
     if output_path is None:
-        handle = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-        handle.close()
-        output_path = handle.name
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+            output_path = handle.name
 
     cmd = [
         ffmpeg_binary,
@@ -81,7 +84,7 @@ def normalize_to_wav(
         output_path,
     ]
     try:
-        completed = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+        completed = subprocess.run(
             cmd,
             capture_output=True,
             timeout=timeout_sec,
@@ -104,6 +107,31 @@ def normalize_to_wav(
     if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
         raise MediaNormalizationError("ffmpeg produced no output audio")
     return output_path
+
+
+def normalize_media_to_wav(
+    input_path: str,
+    *,
+    ffmpeg_binary: str = "ffmpeg",
+    sample_rate: int = 16000,
+    channels: int = 1,
+    timeout_sec: float = 3600.0,
+    output_path: str | None = None,
+) -> str:
+    """Extract any supported media's audio track and normalize it into PCM16 WAV.
+
+    The ``-vn`` FFmpeg option deliberately discards video. This is the stable
+    media-normalization seam for future video uploads; current API validation
+    still accepts audio only.
+    """
+    return normalize_to_wav(
+        input_path,
+        ffmpeg_binary=ffmpeg_binary,
+        sample_rate=sample_rate,
+        channels=channels,
+        timeout_sec=timeout_sec,
+        output_path=output_path,
+    )
 
 
 class NormalizedWav:

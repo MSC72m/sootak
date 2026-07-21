@@ -16,6 +16,7 @@ from sootak.modules.transcription.infrastructure.models import (
 )
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
+    _empty_transcript_failure_cause,
 )
 
 
@@ -47,8 +48,8 @@ class _FakeSession:
             transcription_id="trn_1",
             chunk_index=0,
             status=ChunkStatus.PENDING,
-            start_sec=0.0,
-            end_sec=1.0,
+            core_start_sec=0.0,
+            core_end_sec=1.0,
             chunk_object_key="chunks/key.wav",
             transcript_raw=None,
             created_at=now,
@@ -134,3 +135,64 @@ async def test_mark_processing_is_noop_when_canceled() -> None:
     assert entity is not None
     assert entity.status == TranscriptionStatus.CANCELED
     assert fake_session.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_mark_no_audio_terminally_fails_non_canceled_job() -> None:
+    fake_session = _FakeSession(transcription_status=TranscriptionStatus.PROCESSING)
+    repository = SqlAlchemyTranscriptionRepository(fake_session)  # type: ignore[arg-type]
+
+    await repository.mark_no_audio(
+        transcription_id="trn_1",
+        failure_cause=FailureCause.NO_AUDIO,
+        failure_message="No usable speech detected in audio",
+    )
+
+    assert fake_session.transcription.status == TranscriptionStatus.FAILED
+    assert fake_session.transcription.failure_cause == FailureCause.NO_AUDIO
+    assert fake_session.transcription.progress_percentage == 100
+    assert fake_session.transcription.completed_at is not None
+    assert fake_session.commits == 1
+
+
+def test_empty_transcript_quality_metadata_distinguishes_insufficient_speech() -> None:
+    now = datetime.now(tz=UTC)
+    insufficient = TranscriptionChunkModel(
+        id="chk_insufficient",
+        transcription_id="trn_1",
+        chunk_index=0,
+        status=ChunkStatus.DONE,
+        core_start_sec=0.0,
+        core_end_sec=1.0,
+        chunk_object_key="chunks/insufficient.wav",
+        transcript_raw="",
+        quality_metadata='{"speech_gate": {"decision": "insufficient_speech"}}',
+        created_at=now,
+        updated_at=now,
+    )
+    silence = TranscriptionChunkModel(
+        id="chk_silence",
+        transcription_id="trn_1",
+        chunk_index=1,
+        status=ChunkStatus.DONE,
+        core_start_sec=1.0,
+        core_end_sec=2.0,
+        chunk_object_key="chunks/silence.wav",
+        transcript_raw="",
+        quality_metadata='{"speech_gate": {"decision": "silence"}}',
+        created_at=now,
+        updated_at=now,
+    )
+
+    assert _empty_transcript_failure_cause([insufficient]) == FailureCause.INSUFFICIENT_SPEECH
+    assert _empty_transcript_failure_cause([silence]) == FailureCause.NO_AUDIO
+
+
+@pytest.mark.asyncio
+async def test_claim_cleanup_pending_is_atomic_for_completed_job() -> None:
+    fake_session = _FakeSession(transcription_status=TranscriptionStatus.COMPLETED)
+    repository = SqlAlchemyTranscriptionRepository(fake_session)  # type: ignore[arg-type]
+
+    assert await repository.claim_cleanup_pending(transcription_id="trn_1") is True
+    assert fake_session.transcription.cleanup_status == "pending"
+    assert await repository.claim_cleanup_pending(transcription_id="trn_1") is False

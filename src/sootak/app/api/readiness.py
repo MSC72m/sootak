@@ -150,10 +150,30 @@ def build_default_probe() -> ReadinessProbe:
 
     settings = get_settings()
 
+    from sootak.platform.asr.dependencies import (
+        check_ffmpeg,
+        check_primary_asr_configuration,
+        check_silero_vad,
+        check_whisper_cpp,
+    )
+
+    async def _as_readiness_status(checker: Callable[[Any], Awaitable[Any]]) -> DependencyStatus:
+        status = await checker(settings)
+        return DependencyStatus(
+            name=status.name,
+            healthy=status.healthy,
+            detail=status.detail,
+            critical=status.critical,
+        )
+
     checks: dict[str, CheckFn] = {
         "postgres": lambda: check_postgres(engine),
         "rabbitmq": lambda: check_rabbitmq(settings.rabbitmq_url),
         "s3": lambda: check_s3(get_storage(), bucket=settings.s3_bucket_name),
+        "ffmpeg": lambda: _as_readiness_status(check_ffmpeg),
+        "silero_vad": lambda: _as_readiness_status(check_silero_vad),
+        "asr_primary": lambda: _as_readiness_status(check_primary_asr_configuration),
+        "whisper_cpp": lambda: _as_readiness_status(check_whisper_cpp),
     }
 
     if settings.redis_enabled:

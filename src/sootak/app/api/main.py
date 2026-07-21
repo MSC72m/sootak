@@ -21,6 +21,7 @@ from sootak.app.api.routers.transcriptions import router as transcriptions_route
 from sootak.app.api.routers.uploads import router as uploads_router
 from sootak.app.bootstrap.db import init_database
 from sootak.common.config import get_settings, validate_critical_config
+from sootak.platform.asr.dependencies import validate_asr_runtime_dependencies
 from sootak.platform.container.providers import get_bale_backend_http_client
 from sootak.platform.db.session import engine
 from sootak.platform.queue.broker import broker
@@ -57,6 +58,7 @@ async def lifespan(_: FastAPI):
     # Fail fast on missing/insecure critical config before serving traffic
     # (Req 11.1). A no-op unless app_env=prod with insecure defaults.
     validate_critical_config(settings)
+    validate_asr_runtime_dependencies(settings)
 
     await init_database(engine)
     if settings.s3_bootstrap_bucket_on_startup and not IS_TEST_MODE:

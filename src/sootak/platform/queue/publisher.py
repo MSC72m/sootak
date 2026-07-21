@@ -13,6 +13,7 @@ from sootak.platform.queue.contracts import (
     build_adapter_bale_media_ingest_message,
     build_adapter_bale_orchestrate_message,
     build_chunk_message,
+    build_cleanup_message,
     build_intelligence_run_message,
     build_prepare_message,
 )
@@ -56,8 +57,11 @@ class QueuePublisher:
         chunk_id: str,
         chunk_index: int,
         chunk_object_key: str,
-        start_sec: float,
-        end_sec: float,
+        core_start_sec: float,
+        core_end_sec: float,
+        decode_start_sec: float,
+        decode_end_sec: float,
+        boundary_after: str,
         language_hint: str | None,
         trace_id: str,
     ) -> None:
@@ -66,13 +70,16 @@ class QueuePublisher:
             chunk_id=chunk_id,
             chunk_index=chunk_index,
             chunk_object_key=chunk_object_key,
-            start_sec=start_sec,
-            end_sec=end_sec,
+            core_start_sec=core_start_sec,
+            core_end_sec=core_end_sec,
+            decode_start_sec=decode_start_sec,
+            decode_end_sec=decode_end_sec,
+            boundary_after=boundary_after,
             language_hint=language_hint,
             trace_id=trace_id,
         )
         kicker: Any = AsyncKicker(
-            task_name=MessageType.TRANSCRIPTION_CHUNK_V1,
+            task_name=MessageType.TRANSCRIPTION_CHUNK_V2,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_chunk},
         )
@@ -221,3 +228,22 @@ class QueuePublisher:
             labels={"queue_name": self._settings.queue_name_billing_notifications},
         )
         await kicker.kiq(notification)
+
+    async def publish_cleanup(
+        self,
+        *,
+        transcription_id: str,
+        language_hint: str | None,
+        trace_id: str,
+    ) -> None:
+        message = build_cleanup_message(
+            transcription_id=transcription_id,
+            language_hint=language_hint,
+            trace_id=trace_id,
+        )
+        kicker: Any = AsyncKicker(
+            task_name=MessageType.TRANSCRIPTION_CLEANUP_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_cleanup},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))

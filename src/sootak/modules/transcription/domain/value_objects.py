@@ -25,8 +25,11 @@ class UploadSession:
 class ChunkCreateInput:
     chunk_id: str
     chunk_index: int
-    start_sec: float
-    end_sec: float
+    core_start_sec: float
+    core_end_sec: float
+    decode_start_sec: float
+    decode_end_sec: float
+    boundary_after: str
     chunk_object_key: str
 
 
@@ -34,6 +37,9 @@ class ChunkCreateInput:
 class RecoverableChunk:
     chunk_id: str
     chunk_index: int
-    start_sec: float
-    end_sec: float
+    core_start_sec: float
+    core_end_sec: float
+    decode_start_sec: float
+    decode_end_sec: float
+    boundary_after: str
     chunk_object_key: str

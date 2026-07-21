@@ -23,8 +23,6 @@ def test_build_prepare_message_contract_fields() -> None:
             "target_sec": 25.0,
             "max_sec": 40.0,
             "search_radius_sec": 6.0,
-            "silence_noise_db": -38.0,
-            "silence_min_duration_sec": 0.25,
         },
     )
 
@@ -39,13 +37,16 @@ def test_build_chunk_message_contract_fields() -> None:
         chunk_id="chk_1",
         chunk_index=3,
         chunk_object_key="chunks/2026/04/trn_1/000003.wav",
-        start_sec=30.0,
-        end_sec=40.0,
+        core_start_sec=30.0,
+        core_end_sec=40.0,
+        decode_start_sec=29.25,
+        decode_end_sec=40.0,
+        boundary_after="silero_gap",
         language_hint=None,
         trace_id="trc_1",
     )
 
-    assert message.type == "transcription.chunk.v1"
+    assert message.type == "transcription.chunk.v2"
     assert message.idempotency_key == "transcription.chunk:chk_1"
     assert message.payload["chunk_index"] == 3
 

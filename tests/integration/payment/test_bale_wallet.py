@@ -36,7 +36,6 @@ from sootak.platform.container.billing_adapters import (
     build_payment_service,
     build_transaction_repository,
 )
-from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 
 
 # Select these into the payment-gateway suite (`pytest -m payment`); the
@@ -60,19 +59,17 @@ async def test_user(db_session: AsyncSession) -> UserModel:
 @pytest.fixture
 async def basic_plan(db_session: AsyncSession) -> PlanModel:
     """Create a basic plan."""
-    plan = create_basic_plan()
-    db_session.add(plan)
-    await db_session.flush()
-    return plan
+    return await db_session.scalar(
+        select(PlanModel).where(PlanModel.id == "plan_basic")
+    )
 
 
 @pytest.fixture
 async def pro_plan(db_session: AsyncSession) -> PlanModel:
     """Create a pro plan."""
-    plan = create_pro_plan()
-    db_session.add(plan)
-    await db_session.flush()
-    return plan
+    return await db_session.scalar(
+        select(PlanModel).where(PlanModel.id == "plan_pro")
+    )
 
 
 @pytest.fixture
@@ -345,7 +342,7 @@ class TestBaleWalletPaymentIdempotency:
             plan_id=basic_plan.id,
         )
 
-        assert result1["transaction_id"] != result2["transaction_id"]
+        assert result1["transaction_id"] == result2["transaction_id"]
 
         # Verify both transactions exist
         build_transaction_repository(db_session)
@@ -354,7 +351,7 @@ class TestBaleWalletPaymentIdempotency:
         )
         result = await db_session.execute(stmt)
         transactions = result.scalars().all()
-        assert len(transactions) == 2
+        assert len(transactions) == 1
 
 
 class TestBaleWalletPaymentFailure:

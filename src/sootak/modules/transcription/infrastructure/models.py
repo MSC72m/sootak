@@ -90,6 +90,9 @@ class TranscriptionModel(Base):
     partial_revision: Mapped[int] = mapped_column(Integer, default=0)
     partial_text: Mapped[str] = mapped_column(Text(), default="")
     raw_complete_text: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    cleaned_complete_text: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    cleanup_status: Mapped[str | None] = mapped_column(String(32), nullable=True)  # pending/ok/failed
+    cleanup_metadata: Mapped[str | None] = mapped_column(Text(), nullable=True)  # JSON
     failure_cause: Mapped[FailureCause | None] = mapped_column(
         Enum(
             FailureCause,
@@ -215,10 +218,14 @@ class TranscriptionChunkModel(Base):
         ),
         default=ChunkStatus.PENDING,
     )
-    start_sec: Mapped[float] = mapped_column()
-    end_sec: Mapped[float] = mapped_column()
+    core_start_sec: Mapped[float] = mapped_column()
+    core_end_sec: Mapped[float] = mapped_column()
+    decode_start_sec: Mapped[float] = mapped_column()
+    decode_end_sec: Mapped[float] = mapped_column()
+    boundary_after: Mapped[str] = mapped_column(String(16))
     chunk_object_key: Mapped[str] = mapped_column(Text())
     transcript_raw: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    quality_metadata: Mapped[str | None] = mapped_column(Text(), nullable=True)
     processing_started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

@@ -419,7 +419,7 @@ npm run build
 # Reset database
 docker-compose down -v
 docker-compose up -d postgres
-docker-compose exec app alembic upgrade head
+docker-compose exec app alembic upgrade heads
 ```
 
 ## Additional Resources

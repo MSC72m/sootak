@@ -273,15 +273,21 @@ async def test_successful_transcription_settles_actual_duration(session_maker) -
             ChunkCreateInput(
                 chunk_id=new_id("chk"),
                 chunk_index=0,
-                start_sec=0.0,
-                end_sec=30.0,
+                core_start_sec=0.0,
+                core_end_sec=30.0,
+                decode_start_sec=0.0,
+                decode_end_sec=30.0,
+                boundary_after="silero_gap",
                 chunk_object_key=f"chunks/{transcription_id}/000000.wav",
             ),
             ChunkCreateInput(
                 chunk_id=new_id("chk"),
                 chunk_index=1,
-                start_sec=30.0,
-                end_sec=60.0,
+                core_start_sec=30.0,
+                core_end_sec=60.0,
+                decode_start_sec=30.0,
+                decode_end_sec=60.0,
+                boundary_after="eof",
                 chunk_object_key=f"chunks/{transcription_id}/000001.wav",
             ),
         ]
@@ -356,8 +362,11 @@ async def test_failed_transcription_releases_reservation(session_maker) -> None:
         chunk = ChunkCreateInput(
             chunk_id=new_id("chk"),
             chunk_index=0,
-            start_sec=0.0,
-            end_sec=45.0,
+            core_start_sec=0.0,
+            core_end_sec=45.0,
+            decode_start_sec=0.0,
+            decode_end_sec=45.0,
+            boundary_after="eof",
             chunk_object_key=f"chunks/{transcription_id}/000000.wav",
         )
         await repo.create_chunks(transcription_id=transcription_id, chunks=[chunk])

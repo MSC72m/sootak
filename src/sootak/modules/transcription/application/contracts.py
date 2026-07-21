@@ -106,6 +106,17 @@ class TranscriptionRepository(Protocol):
         failure_message: str,
     ) -> None: ...
 
+    async def claim_cleanup_pending(self, *, transcription_id: str) -> bool: ...
+
+    async def update_cleanup(
+        self,
+        *,
+        transcription_id: str,
+        cleaned_text: str | None,
+        status: str,
+        metadata: str | None = None,
+    ) -> None: ...
+
     async def mark_processing(
         self,
         *,
@@ -228,8 +239,11 @@ class QueuePublisherPort(Protocol):
         chunk_id: str,
         chunk_index: int,
         chunk_object_key: str,
-        start_sec: float,
-        end_sec: float,
+        core_start_sec: float,
+        core_end_sec: float,
+        decode_start_sec: float,
+        decode_end_sec: float,
+        boundary_after: str,
         language_hint: str | None,
         trace_id: str,
     ) -> None: ...
@@ -266,6 +280,14 @@ class QueuePublisherPort(Protocol):
         file_id: str,
         filename: str,
         file_size_bytes: int,
+        trace_id: str,
+    ) -> None: ...
+
+    async def publish_cleanup(
+        self,
+        *,
+        transcription_id: str,
+        language_hint: str | None,
         trace_id: str,
     ) -> None: ...
 
@@ -324,12 +346,32 @@ class WorkerTranscriptionRepository(Protocol):
         payload: dict[str, object],
     ) -> Any: ...
 
+    async def mark_no_audio(
+        self,
+        *,
+        transcription_id: str,
+        failure_cause: FailureCause,
+        failure_message: str,
+    ) -> None: ...
+
+    async def claim_cleanup_pending(self, *, transcription_id: str) -> bool: ...
+
+    async def update_cleanup(
+        self,
+        *,
+        transcription_id: str,
+        cleaned_text: str | None,
+        status: str,
+        metadata: str | None = None,
+    ) -> None: ...
+
     async def mark_chunk_done(
         self,
         *,
         transcription_id: str,
         chunk_id: str,
         transcript_raw: str,
+        quality_metadata: str | None = None,
     ) -> None: ...
 
     async def mark_chunk_processing(

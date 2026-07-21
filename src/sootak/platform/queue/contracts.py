@@ -12,7 +12,8 @@ from sootak.modules.transcription.domain.events import QueueMessageEnvelope
 
 class MessageType(StrEnum):
     TRANSCRIPTION_PREPARE_V1 = "transcription.prepare.v1"
-    TRANSCRIPTION_CHUNK_V1 = "transcription.chunk.v1"
+    TRANSCRIPTION_CHUNK_V2 = "transcription.chunk.v2"
+    TRANSCRIPTION_CLEANUP_V1 = "transcription.cleanup.v1"
     ADAPTER_BALE_ORCHESTRATE_V1 = "adapter.bale.orchestrate.v1"
     ADAPTER_BALE_DELIVERY_V1 = "adapter.bale.delivery.v1"
     ADAPTER_BALE_MEDIA_INGEST_V1 = "adapter.bale.media.ingest.v1"
@@ -83,9 +84,43 @@ class ChunkPayload(BaseModel):
     chunk_id: str
     chunk_index: int
     chunk_object_key: str
-    start_sec: float
-    end_sec: float
+    core_start_sec: float
+    core_end_sec: float
+    decode_start_sec: float
+    decode_end_sec: float
+    boundary_after: str
     language_hint: str | None = None
+
+
+class CleanupPayload(BaseModel):
+    transcription_id: str
+    language_hint: str | None = None
+
+
+def build_cleanup_message(
+    *,
+    transcription_id: str,
+    language_hint: str | None,
+    trace_id: str,
+) -> MessageEnvelope:
+    payload = CleanupPayload(
+        transcription_id=transcription_id,
+        language_hint=language_hint,
+    )
+    envelope = QueueMessageEnvelope.new(
+        message_type=MessageType.TRANSCRIPTION_CLEANUP_V1.value,
+        trace_id=trace_id,
+        idempotency_key=f"transcription.cleanup:{transcription_id}",
+        payload=payload.model_dump(),
+    )
+    return MessageEnvelope(
+        message_id=envelope.message_id,
+        type=MessageType(envelope.message_type),
+        occurred_at=envelope.occurred_at,
+        trace_id=envelope.trace_id,
+        idempotency_key=envelope.idempotency_key,
+        payload=envelope.payload,
+    )
 
 
 class AdapterBaleOrchestratePayload(BaseModel):
@@ -263,8 +298,11 @@ def build_chunk_message(
     chunk_id: str,
     chunk_index: int,
     chunk_object_key: str,
-    start_sec: float,
-    end_sec: float,
+    core_start_sec: float,
+    core_end_sec: float,
+    decode_start_sec: float,
+    decode_end_sec: float,
+    boundary_after: str,
     language_hint: str | None,
     trace_id: str,
 ) -> MessageEnvelope:
@@ -273,12 +311,15 @@ def build_chunk_message(
         chunk_id=chunk_id,
         chunk_index=chunk_index,
         chunk_object_key=chunk_object_key,
-        start_sec=start_sec,
-        end_sec=end_sec,
+        core_start_sec=core_start_sec,
+        core_end_sec=core_end_sec,
+        decode_start_sec=decode_start_sec,
+        decode_end_sec=decode_end_sec,
+        boundary_after=boundary_after,
         language_hint=language_hint,
     )
     envelope = QueueMessageEnvelope.new(
-        message_type=MessageType.TRANSCRIPTION_CHUNK_V1.value,
+        message_type=MessageType.TRANSCRIPTION_CHUNK_V2.value,
         trace_id=trace_id,
         idempotency_key=f"transcription.chunk:{chunk_id}",
         payload=payload.model_dump(),

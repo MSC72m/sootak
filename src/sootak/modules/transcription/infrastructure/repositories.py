@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import json
 import logging
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sootak.common.contracts import utcnow
 from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import CachePort
+from sootak.modules.transcription.application.transcript_merge import (
+    ChunkTranscript,
+    merge_chunk_transcripts,
+)
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import (
     ChunkStatus,
@@ -165,6 +170,35 @@ class SqlAlchemyTranscriptionRepository:
             return
         row.failure_cause = failure_cause
         row.failure_message = failure_message[:1000]
+        await self._session.commit()
+
+    async def claim_cleanup_pending(self, *, transcription_id: str) -> bool:
+        row = await self._lock_transcription(transcription_id=transcription_id)
+        if row is None or row.status != TranscriptionStatus.COMPLETED:
+            if row is not None:
+                await self._session.rollback()
+            return False
+        if row.cleanup_status is not None:
+            await self._session.rollback()
+            return False
+        row.cleanup_status = "pending"
+        await self._session.commit()
+        return True
+
+    async def update_cleanup(
+        self,
+        *,
+        transcription_id: str,
+        cleaned_text: str | None,
+        status: str,  # "pending", "ok", "failed"
+        metadata: str | None = None,
+    ) -> None:
+        row = await self._session.get(TranscriptionModel, transcription_id)
+        if row is None:
+            return
+        row.cleaned_complete_text = cleaned_text
+        row.cleanup_status = status
+        row.cleanup_metadata = metadata
         await self._session.commit()
 
     async def mark_processing(
@@ -495,8 +529,11 @@ class SqlAlchemyTranscriptionRepository:
                 transcription_id=transcription_id,
                 chunk_index=chunk.chunk_index,
                 status=ChunkStatus.PENDING,
-                start_sec=chunk.start_sec,
-                end_sec=chunk.end_sec,
+                core_start_sec=chunk.core_start_sec,
+                core_end_sec=chunk.core_end_sec,
+                decode_start_sec=chunk.decode_start_sec,
+                decode_end_sec=chunk.decode_end_sec,
+                boundary_after=chunk.boundary_after,
                 chunk_object_key=chunk.chunk_object_key,
             )
             for chunk in chunks
@@ -510,12 +547,40 @@ class SqlAlchemyTranscriptionRepository:
 
         await self._session.commit()
 
+    async def mark_no_audio(
+        self,
+        *,
+        transcription_id: str,
+        failure_cause: FailureCause,
+        failure_message: str,
+    ) -> None:
+        transcription = await self._lock_transcription(transcription_id=transcription_id)
+        if transcription is None:
+            return
+        if transcription.status in {
+            TranscriptionStatus.CANCELED,
+            TranscriptionStatus.COMPLETED,
+            TranscriptionStatus.FAILED,
+        }:
+            await self._session.rollback()
+            return
+        transcription.status = TranscriptionStatus.FAILED
+        transcription.progress_percentage = transcription_progress_for_status(
+            TranscriptionStatus.FAILED
+        )
+        transcription.failure_cause = failure_cause
+        transcription.failure_message = failure_message[:1000]
+        transcription.raw_complete_text = None
+        transcription.completed_at = utcnow()
+        await self._session.commit()
+
     async def mark_chunk_done(
         self,
         *,
         transcription_id: str,
         chunk_id: str,
         transcript_raw: str,
+        quality_metadata: str | None = None,
     ) -> None:
         chunk = await self._session.get(TranscriptionChunkModel, chunk_id)
         if chunk is None:
@@ -527,6 +592,7 @@ class SqlAlchemyTranscriptionRepository:
         chunk.status = ChunkStatus.DONE
         chunk.processing_started_at = None
         chunk.transcript_raw = transcript_raw
+        chunk.quality_metadata = quality_metadata
 
         transcription = await self._lock_transcription(transcription_id=transcription_id)
         if transcription is None:
@@ -598,16 +664,42 @@ class SqlAlchemyTranscriptionRepository:
         )
 
         next_index = 0
-        assembled_parts: list[str] = []
+        contiguous_chunks: list[TranscriptionChunkModel] = []
         while next_index < len(chunks):
             chunk = chunks[next_index]
             if chunk.chunk_index != next_index or chunk.status != ChunkStatus.DONE:
                 break
-            assembled_parts.append(chunk.transcript_raw or "")
+            contiguous_chunks.append(chunk)
             next_index += 1
 
+        merge_result = merge_chunk_transcripts(
+            [
+                ChunkTranscript(
+                    index=chunk.chunk_index,
+                    text=chunk.transcript_raw or "",
+                    core_start_sec=chunk.core_start_sec,
+                    core_end_sec=chunk.core_end_sec,
+                    decode_start_sec=chunk.decode_start_sec,
+                    boundary_after=chunk.boundary_after,
+                    quality_metadata=chunk.quality_metadata,
+                )
+                for chunk in contiguous_chunks
+            ]
+        )
+        decisions_by_index = {decision.chunk_index: decision for decision in merge_result.decisions}
+        for chunk in contiguous_chunks:
+            decision = decisions_by_index.get(chunk.chunk_index)
+            if decision is None:
+                continue
+            metadata = _quality_metadata_object(chunk.quality_metadata)
+            metadata["merge"] = {
+                "strategy": decision.strategy,
+                "removed_tokens": decision.removed_tokens,
+            }
+            chunk.quality_metadata = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
+
         transcription.assembled_until_chunk = next_index - 1
-        assembled_text = " ".join(part for part in assembled_parts if part).strip()
+        assembled_text = merge_result.text
         previous_text = transcription.partial_text or ""
         if assembled_text != previous_text:
             delta_text = (
@@ -636,11 +728,23 @@ class SqlAlchemyTranscriptionRepository:
         )
 
         if transcription.chunk_total > 0 and transcription.chunk_done >= transcription.chunk_total:
+            if not assembled_text:
+                transcription.status = TranscriptionStatus.FAILED
+                transcription.progress_percentage = transcription_progress_for_status(
+                    TranscriptionStatus.FAILED
+                )
+                transcription.failure_cause = _empty_transcript_failure_cause(chunks)
+                transcription.failure_message = _empty_transcript_failure_message(
+                    transcription.failure_cause
+                )
+                transcription.raw_complete_text = None
+                transcription.completed_at = utcnow()
+                return
             transcription.status = TranscriptionStatus.COMPLETED
             transcription.progress_percentage = transcription_progress_for_status(
                 TranscriptionStatus.COMPLETED
             )
-            transcription.raw_complete_text = transcription.partial_text
+            transcription.raw_complete_text = assembled_text
             transcription.completed_at = utcnow()
             return
 
@@ -714,16 +818,12 @@ class SqlAlchemyTranscriptionRepository:
         return bool(transcription.status == TranscriptionStatus.CANCELED)
 
     async def get_transcription_duration_sec(self, *, transcription_id: str) -> float:
-        """Sum the real audio duration (seconds) across the job's chunks.
-
-        Fixes BUG-20: settlement must use the actual chunk time-spans
-        (``end_sec - start_sec``) rather than a fabricated ``chunk_total * 25.0``
-        estimate. Returns ``0.0`` when the job has no chunks.
-        """
+        """Sum actual ASR decode duration, including forced-boundary context."""
         stmt = select(
             func.coalesce(
                 func.sum(
-                    TranscriptionChunkModel.end_sec - TranscriptionChunkModel.start_sec
+                    TranscriptionChunkModel.decode_end_sec
+                    - TranscriptionChunkModel.decode_start_sec
                 ),
                 0.0,
             )
@@ -881,8 +981,11 @@ class SqlAlchemyTranscriptionRepository:
                 RecoverableChunk(
                     chunk_id=chunk.id,
                     chunk_index=chunk.chunk_index,
-                    start_sec=chunk.start_sec,
-                    end_sec=chunk.end_sec,
+                    core_start_sec=chunk.core_start_sec,
+                    core_end_sec=chunk.core_end_sec,
+                    decode_start_sec=chunk.decode_start_sec,
+                    decode_end_sec=chunk.decode_end_sec,
+                    boundary_after=chunk.boundary_after,
                     chunk_object_key=chunk.chunk_object_key,
                 )
             )
@@ -948,6 +1051,31 @@ class SqlAlchemyTranscriptionRepository:
         return _to_entity(row)
 
 
+def _empty_transcript_failure_cause(
+    chunks: list[TranscriptionChunkModel],
+) -> FailureCause:
+    decisions: list[str] = []
+    for chunk in chunks:
+        if not chunk.quality_metadata:
+            continue
+        try:
+            metadata = json.loads(chunk.quality_metadata)
+            decision = metadata.get("speech_gate", {}).get("decision")
+        except (AttributeError, TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(decision, str):
+            decisions.append(decision)
+    if decisions and all(decision == "insufficient_speech" for decision in decisions):
+        return FailureCause.INSUFFICIENT_SPEECH
+    return FailureCause.NO_AUDIO
+
+
+def _empty_transcript_failure_message(cause: FailureCause) -> str:
+    if cause == FailureCause.INSUFFICIENT_SPEECH:
+        return "Insufficient usable speech detected in audio"
+    return "No usable speech detected in audio"
+
+
 def _to_entity(row: TranscriptionModel) -> Transcription:
     return Transcription(
         id=row.id,
@@ -964,6 +1092,9 @@ def _to_entity(row: TranscriptionModel) -> Transcription:
         partial_revision=row.partial_revision,
         partial_text=row.partial_text,
         raw_complete_text=row.raw_complete_text,
+        cleaned_complete_text=row.cleaned_complete_text,
+        cleanup_status=row.cleanup_status,
+        cleanup_metadata=row.cleanup_metadata,
         created_at=row.created_at,
         updated_at=row.updated_at,
         canceled_at=row.canceled_at,
@@ -971,3 +1102,13 @@ def _to_entity(row: TranscriptionModel) -> Transcription:
         failure_cause=row.failure_cause,
         failure_message=row.failure_message,
     )
+
+
+def _quality_metadata_object(raw: str | None) -> dict[str, object]:
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}

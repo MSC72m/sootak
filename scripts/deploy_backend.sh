@@ -215,7 +215,7 @@ run_migrations() {
     # Run migrations
     log_info "Executing alembic migrations..."
     
-    if ! docker-compose -f "$DOCKER_COMPOSE_FILE" exec -T app alembic upgrade head; then
+    if ! docker-compose -f "$DOCKER_COMPOSE_FILE" exec -T app alembic upgrade heads; then
         log_error "Database migrations failed"
         return 1
     fi

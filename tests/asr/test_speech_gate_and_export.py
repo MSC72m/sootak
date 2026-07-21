@@ -63,8 +63,8 @@ def test_byte_range_export_matches_reference(tmp_path) -> None:
 
     reader = NormalizedWav(src)
     plan = [
-        ChunkRecord(0, 0.0, 1.5, 1.5, "target_match", None, None),
-        ChunkRecord(1, 1.5, 4.0, 2.5, "eof", None, None),
+        ChunkRecord(0, 0.0, 1.5, 0.0, 1.5, "silero_gap", None),
+        ChunkRecord(1, 1.5, 4.0, 1.5, 4.0, "eof", None),
     ]
     config = ChunkConfig(min_sec=10, target_sec=15, max_sec=40, search_radius_sec=7)
 

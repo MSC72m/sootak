@@ -299,6 +299,37 @@ async def test_plans_returns_seeded_plan(ctx: _Ctx) -> None:
     assert any(p["id"] == plan_id for p in data["plans"])
 
 
+
+
+async def test_plans_normalizes_legacy_feature_keys_to_safe_canonical_defaults(
+    ctx: _Ctx,
+) -> None:
+    """Older active rows must not make the complete plans response invalid."""
+    plan = create_basic_plan()
+    plan.id = f"plan_legacy_features_{ctx.bale_uid}"
+    legacy_plan_id = plan.id
+    plan.features = {
+        "max_file_size_mb": 100,
+        "max_duration_minutes": 30,
+        "api_access": False,
+        "priority_processing": True,
+    }
+    async with ctx.session_maker() as session:
+        session.add(plan)
+        await session.commit()
+
+    response = await ctx.client.get("/v1/miniapp/plans")
+
+    assert response.status_code == 200
+    legacy_plan = next(
+        plan for plan in response.json()["plans"] if plan["id"] == legacy_plan_id
+    )
+    assert legacy_plan["features"] == {
+        "ai_features_enabled": False,
+        "requests_per_hour": 0,
+        "concurrent_jobs": 1,
+        "priority_processing": True,
+    }
 # --------------------------------------------------------------------------- #
 # Transactions — real totals
 # --------------------------------------------------------------------------- #

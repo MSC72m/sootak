@@ -23,9 +23,11 @@ def test_speech_gate_defaults_mirror_openwhispr() -> None:
     assert settings.asr_speech_gate_strong_rms == 0.006
 
 
-def test_vad_and_provider_defaults() -> None:
+def test_silero_vad_and_provider_defaults() -> None:
     settings = Settings()
-    assert settings.asr_vad_backend == "energy"
+    assert settings.asr_silero_vad_model_path == "models/silero-vad.onnx"
+    assert settings.asr_silero_vad_threshold == 0.50
+    assert settings.asr_forced_split_overlap_sec == 0.75
     assert settings.asr_secondary_provider == "openai_whisper"
     assert settings.asr_secondary_model == "whisper-1"
     assert settings.asr_whisper_cpp_enabled is False

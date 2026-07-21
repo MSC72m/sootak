@@ -67,7 +67,7 @@ class PartialDeltaResponse(BaseModel):
 class ResultResponse(BaseModel):
     transcription_id: str
     status: TranscriptionStatus
-    output_type: Literal["raw_complete"]
+    output_type: Literal["raw_complete", "cleaned_complete"]
     text: str
     completed_at: datetime
 

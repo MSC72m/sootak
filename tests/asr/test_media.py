@@ -7,6 +7,7 @@ import wave
 import numpy as np
 import pytest
 
+from sootak.modules.audio_chunking.ffmpeg_analysis import probe_media_duration
 from sootak.modules.audio_chunking.media import (
     AudioMetadata,
     MediaNormalizationError,
@@ -115,3 +116,9 @@ def test_normalize_missing_binary_raises(tmp_path) -> None:
             ffmpeg_binary="ffmpeg-does-not-exist-xyz",
             output_path=str(tmp_path / "out.wav"),
         )
+
+
+def test_probe_media_duration_reads_container_metadata(tmp_path) -> None:
+    wav_path = str(tmp_path / "duration.wav")
+    _write_sine_wav(wav_path, seconds=1.25, rate=16000)
+    assert probe_media_duration(wav_path) == pytest.approx(1.25, abs=0.02)

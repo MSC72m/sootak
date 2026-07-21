@@ -14,12 +14,12 @@ from sqlalchemy import select
 
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
-from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
-from sootak.modules.clients.bale.formatter import (
+from sootak.modules.audio_chunking.ffmpeg_analysis import probe_media_duration
 from sootak.modules.billing.domain.entities import (
     DowngradeNotAllowedError,
     SubscriptionRequiredError,
 )
+from sootak.modules.clients.bale.formatter import (
     _WELCOME_TEXT,
     BaleNavFormatter,
     BaleStatusFormatter,
@@ -1959,7 +1959,10 @@ class BaleCommandService:
                 tmp_path = tmp_file.name
 
             try:
-                _, _, duration_sec = load_mono_pcm16(tmp_path, 16000)
+                duration_sec = probe_media_duration(
+                    tmp_path,
+                    ffprobe_binary=self._settings.asr_ffprobe_binary,
+                )
             finally:
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)

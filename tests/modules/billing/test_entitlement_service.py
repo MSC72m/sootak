@@ -20,6 +20,8 @@ class TestEntitlementServiceTranscriptionCheck:
         """Test that transcription is allowed with sufficient credits."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
@@ -27,7 +29,7 @@ class TestEntitlementServiceTranscriptionCheck:
             ))
 
             with patch.object(service, '_get_user_plan') as mock_get_plan:
-                mock_get_plan.return_value = AsyncMock(return_value=None)
+                mock_get_plan.return_value = None
 
                 # Should not raise exception
                 result = await service.check_transcription_entitlement(
@@ -43,6 +45,8 @@ class TestEntitlementServiceTranscriptionCheck:
         """Test that transcription is blocked with insufficient credits."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
@@ -64,6 +68,8 @@ class TestEntitlementServiceTranscriptionCheck:
         """Test that transcription is blocked with zero credits."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
@@ -85,6 +91,8 @@ class TestEntitlementServiceAIFeatureCheck:
         """Test that AI features are allowed for Pro plan users."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -112,6 +120,8 @@ class TestEntitlementServiceAIFeatureCheck:
         """Test that AI features are blocked for Basic plan users."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -137,6 +147,8 @@ class TestEntitlementServiceAIFeatureCheck:
         """Test that all AI features are allowed for Enterprise plan."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -168,6 +180,8 @@ class TestEntitlementServiceRateLimits:
         """Test that operations within rate limit are allowed."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock()
@@ -188,6 +202,8 @@ class TestEntitlementServiceRateLimits:
         """Test rate limits for users without a plan."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
@@ -206,6 +222,8 @@ class TestEntitlementServiceRateLimits:
         """Test that rate limit check returns the operation type."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
@@ -226,6 +244,7 @@ class TestEntitlementServiceGracePeriod:
         """Test that active subscriptions are not in grace period."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
 
         with patch.object(service, '_subscription_repo') as mock_sub_repo:
             from datetime import UTC, datetime, timedelta
@@ -245,6 +264,7 @@ class TestEntitlementServiceGracePeriod:
         """Test that recently expired subscriptions are in grace period."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
 
         with patch.object(service, '_subscription_repo') as mock_sub_repo:
             from datetime import UTC, datetime, timedelta
@@ -265,6 +285,7 @@ class TestEntitlementServiceGracePeriod:
         """Test that subscriptions past grace period are not in grace."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
 
         with patch.object(service, '_subscription_repo') as mock_sub_repo:
             from datetime import UTC, datetime, timedelta
@@ -289,6 +310,8 @@ class TestEntitlementServiceGetUserPlan:
         """Test getting Basic plan details."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -320,6 +343,8 @@ class TestEntitlementServiceGetUserPlan:
         """Test getting plan for user without subscription."""
         session = AsyncMock(spec=AsyncSession)
         service = build_entitlement_service(session)
+        service._rate_limiter = None
+        service._require_active_or_grace_subscription = AsyncMock()
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None

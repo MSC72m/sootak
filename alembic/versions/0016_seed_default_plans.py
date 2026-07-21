@@ -23,7 +23,7 @@ def upgrade() -> None:
         sa.text("""
             INSERT INTO plans (id, name, name_fa, tier, credits, price_toman, validity_period_days, features, is_active)
             VALUES (
-                'pln_basic',
+                'plan_basic',
                 'Basic',
                 'پایه',
                 'basic',
@@ -41,7 +41,7 @@ def upgrade() -> None:
         sa.text("""
             INSERT INTO plans (id, name, name_fa, tier, credits, price_toman, validity_period_days, features, is_active)
             VALUES (
-                'pln_pro',
+                'plan_pro',
                 'Pro',
                 'حرفه‌ای',
                 'pro',
@@ -59,7 +59,7 @@ def upgrade() -> None:
         sa.text("""
             INSERT INTO plans (id, name, name_fa, tier, credits, price_toman, validity_period_days, features, is_active)
             VALUES (
-                'pln_enterprise',
+                'plan_enterprise',
                 'Enterprise',
                 'سازمانی',
                 'enterprise',
@@ -75,6 +75,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Delete seeded plans in reverse order
-    op.execute(sa.text("DELETE FROM plans WHERE id = 'pln_enterprise'"))
-    op.execute(sa.text("DELETE FROM plans WHERE id = 'pln_pro'"))
-    op.execute(sa.text("DELETE FROM plans WHERE id = 'pln_basic'"))
+    op.execute(sa.text("DELETE FROM plans WHERE id = 'plan_enterprise'"))
+    op.execute(sa.text("DELETE FROM plans WHERE id = 'plan_pro'"))
+    op.execute(sa.text("DELETE FROM plans WHERE id = 'plan_basic'"))

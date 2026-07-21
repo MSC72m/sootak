@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+import json
 import logging
 import time
 from typing import Any
@@ -22,6 +23,7 @@ from sootak.modules.transcription.application.errors import (
     RetryableWorkerError,
     TerminalWorkerError,
 )
+from sootak.modules.transcription.application.postprocessing import parse_snippets
 from sootak.modules.transcription.application.transcript_text import (
     is_blank_audio_marker,
     normalize_transcript,
@@ -34,8 +36,14 @@ from sootak.modules.transcription.infrastructure.billing_adapter import (
     NoopTranscriptionBilling,
 )
 from sootak.platform.asr.contracts import AsrAdapter
+from sootak.platform.asr.dictionary import is_dictionary_echo
 from sootak.platform.metrics.store import get_metrics_store
-from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, PreparePayload
+from sootak.platform.queue.contracts import (
+    ChunkPayload,
+    CleanupPayload,
+    MessageEnvelope,
+    PreparePayload,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -67,11 +75,17 @@ class NoopChunkCancelAudit(ChunkCancelAuditPort):
         del entry
 
 
+@dataclass(slots=True, frozen=True)
+class ChunkTranscriptionOutcome:
+    transcript_raw: str
+    quality_metadata: dict[str, object]
+
+
 async def _run_idempotent_worker_job(
     *,
     repository: WorkerTranscriptionRepository,
     envelope: MessageEnvelope,
-    payload: PreparePayload | ChunkPayload,
+    payload: PreparePayload | ChunkPayload | CleanupPayload,
     core_work: Callable[[], Awaitable[tuple[str, dict[str, Any]]]],
     error_handler: Callable[[Exception], Awaitable[bool]],
     metric_name_prefix: str,
@@ -161,11 +175,13 @@ class PrepareTranscriptionWorkerService:
         storage: WorkerStoragePort,
         chunking: AudioChunkingPort,
         publisher: QueuePublisherPort,
+        billing: TranscriptionBillingPort | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._chunking = chunking
         self._publisher = publisher
+        self._billing = billing or NoopTranscriptionBilling()
         self._settings = get_settings()
 
     async def handle(self, envelope: MessageEnvelope, payload: PreparePayload) -> None:
@@ -183,10 +199,7 @@ class PrepareTranscriptionWorkerService:
                 search_radius_sec=payload.chunk_config["search_radius_sec"],
                 analysis_sample_rate=16000,
                 analysis_channels=1,
-                silence_noise_db=payload.chunk_config["silence_noise_db"],
-                silence_min_duration_sec=payload.chunk_config["silence_min_duration_sec"],
-                vad_enabled=True,
-                frame_ms=30,
+                forced_split_overlap_sec=self._settings.asr_forced_split_overlap_sec,
             )
             started = time.monotonic()
             plan, chunk_paths, manifest_path, analysis_path, chunking_timings = await self._chunking.plan_and_export(
@@ -199,8 +212,11 @@ class PrepareTranscriptionWorkerService:
                 ChunkCreateInput(
                     chunk_id=new_id("chk"),
                     chunk_index=idx,
-                    start_sec=record.start_sec,
-                    end_sec=record.end_sec,
+                    core_start_sec=record.core_start_sec,
+                    core_end_sec=record.core_end_sec,
+                    decode_start_sec=record.decode_start_sec,
+                    decode_end_sec=record.decode_end_sec,
+                    boundary_after=record.boundary_after,
                     chunk_object_key=f"chunks/{payload.transcription_id}/{idx:06d}.wav",
                 )
                 for idx, record in enumerate(plan)
@@ -257,6 +273,15 @@ class PrepareTranscriptionWorkerService:
             await self._repository.create_chunks(transcription_id=payload.transcription_id, chunks=chunks)
             create_chunks_ms = max(0.0, (time.monotonic() - started) * 1000.0)
 
+            if not chunks:
+                await self._repository.mark_no_audio(
+                    transcription_id=payload.transcription_id,
+                    failure_cause=FailureCause.NO_AUDIO,
+                    failure_message="No usable speech detected in audio",
+                )
+                await self._billing.release(transcription_id=payload.transcription_id)
+                return payload.transcription_id, {"chunk_count": 0.0, "no_audio": 1.0}
+
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 return payload.transcription_id, {"chunk_count": float(len(chunks)), "canceled": 1.0}
 
@@ -292,8 +317,11 @@ class PrepareTranscriptionWorkerService:
                         chunk_id=chunk.chunk_id,
                         chunk_index=chunk.chunk_index,
                         chunk_object_key=chunk.chunk_object_key,
-                        start_sec=chunk.start_sec,
-                        end_sec=chunk.end_sec,
+                        core_start_sec=chunk.core_start_sec,
+                        core_end_sec=chunk.core_end_sec,
+                        decode_start_sec=chunk.decode_start_sec,
+                        decode_end_sec=chunk.decode_end_sec,
+                        boundary_after=chunk.boundary_after,
                         language_hint=payload.language_hint,
                         trace_id=envelope.trace_id,
                     )
@@ -416,11 +444,19 @@ class TranscribeChunkWorkerService:
 
             chunk_started_ms = int(time.time() * 1000)
             chunk_local_path = await self._storage.download_to_tempfile(key=payload.chunk_object_key)
-            transcript_raw = await self._transcribe_with_quality_guard(
+            outcome = await self._transcribe_with_quality_guard(
                 file_path=chunk_local_path,
                 language_hint=payload.language_hint,
-                chunk_duration_sec=max(0.0, payload.end_sec - payload.start_sec),
+                chunk_duration_sec=max(0.0, payload.decode_end_sec - payload.decode_start_sec),
             )
+            transcript_raw = outcome.transcript_raw
+            outcome.quality_metadata["ownership"] = {
+                "core_start_sec": payload.core_start_sec,
+                "core_end_sec": payload.core_end_sec,
+                "decode_start_sec": payload.decode_start_sec,
+                "decode_end_sec": payload.decode_end_sec,
+                "boundary_after": payload.boundary_after,
+            }
             chunk_finished_ms = int(time.time() * 1000)
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 await self._cancel_audit.record(
@@ -448,6 +484,7 @@ class TranscribeChunkWorkerService:
                 transcription_id=payload.transcription_id,
                 chunk_id=payload.chunk_id,
                 transcript_raw=transcript_raw,
+                quality_metadata=json.dumps(outcome.quality_metadata, ensure_ascii=False),
             )
             if await self._repository.is_canceled(transcription_id=payload.transcription_id):
                 await self._cancel_audit.record(
@@ -478,8 +515,11 @@ class TranscribeChunkWorkerService:
                     chunk_id=payload.chunk_id,
                     chunk_index=payload.chunk_index,
                     chunk_object_key=payload.chunk_object_key,
-                    start_sec=payload.start_sec,
-                    end_sec=payload.end_sec,
+                    core_start_sec=payload.core_start_sec,
+                    core_end_sec=payload.core_end_sec,
+                    decode_start_sec=payload.decode_start_sec,
+                    decode_end_sec=payload.decode_end_sec,
+                    boundary_after=payload.boundary_after,
                     transcript_raw=transcript_raw,
                 ),
             )
@@ -503,6 +543,33 @@ class TranscribeChunkWorkerService:
                     trace_id=envelope.trace_id,
                     force=False,
                 )
+
+            # Claim the cleanup stage in the database before publishing so duplicate
+            # final-chunk deliveries cannot enqueue duplicate cleanup work.
+            if (
+                self._settings.asr_cleanup_enabled
+                and entity is not None
+                and entity.status == TranscriptionStatus.COMPLETED
+                and self._publisher is not None
+                and await self._repository.claim_cleanup_pending(
+                    transcription_id=payload.transcription_id
+                )
+            ):
+                try:
+                    await self._publisher.publish_cleanup(
+                        transcription_id=payload.transcription_id,
+                        language_hint=payload.language_hint,
+                        trace_id=envelope.trace_id,
+                    )
+                except Exception as exc:
+                    await self._repository.update_cleanup(
+                        transcription_id=payload.transcription_id,
+                        cleaned_text=None,
+                        status="failed",
+                        metadata=json.dumps({"error": f"queue publish failed: {exc}"[:500]}),
+                    )
+                    raise
+
             if entity is not None and entity.partial_revision == 1:
                 started_at = entity.created_at
                 ttft_ms = max(
@@ -616,38 +683,58 @@ class TranscribeChunkWorkerService:
             ),
         )
 
+    def _dictionary_terms(self) -> tuple[str, ...]:
+        """Combine configured custom terms and snippet triggers for ASR hints."""
+        configured = self._settings.asr_dictionary_terms.split(",")
+        triggers = [trigger for trigger, _replacement in parse_snippets(self._settings.asr_snippets_json)]
+        return (*configured, *triggers)
+
     async def _transcribe_with_quality_guard(
         self,
         *,
         file_path: str,
         language_hint: str | None,
         chunk_duration_sec: float,
-    ) -> str:
+    ) -> ChunkTranscriptionOutcome:
         # RMS speech gate (Mechanism 4): skip silence/insufficient-speech chunks
         # before spending an ASR call and risking a hallucinated transcript.
+        gate_metadata: dict[str, object] = {"decision": "disabled"}
         if self._settings.asr_speech_gate_enabled:
             decision = await asyncio.to_thread(self._evaluate_speech_gate, file_path)
-            if decision is not None and not decision.should_transcribe:
-                await metrics_store.record(
-                    metric_name="asr_speech_gate_skip",
-                    value=1.0,
-                    tags={"reason": decision.reason},
-                )
-                return ""
+            if decision is not None:
+                gate_metadata = {
+                    "decision": decision.reason,
+                    "peak_rms": decision.peak_rms,
+                    "peak_amp": decision.peak_amp,
+                    "speech_windows": decision.speech_windows,
+                    "max_consecutive_speech_windows": decision.max_consecutive_speech_windows,
+                }
+                if not decision.should_transcribe:
+                    await metrics_store.record(
+                        metric_name="asr_speech_gate_skip",
+                        value=1.0,
+                        tags={"reason": decision.reason},
+                    )
+                    return ChunkTranscriptionOutcome("", {"speech_gate": gate_metadata})
+            else:
+                gate_metadata = {"decision": "unavailable"}
 
         attempts = max(1, self._settings.asr_low_text_retry_attempts + 1)
+        dictionary_terms = self._dictionary_terms()
         for attempt in range(1, attempts + 1):
             try:
                 if self._asr_call_limiter is None:
-                    transcript_raw = await self._asr_adapter.transcribe_file(
+                    asr_result = await self._asr_adapter.transcribe_file(
                         file_path=file_path,
                         language_hint=language_hint,
+                        dictionary_terms=dictionary_terms,
                     )
                 else:
                     async with self._asr_call_limiter.permit(file_path=file_path):
-                        transcript_raw = await self._asr_adapter.transcribe_file(
+                        asr_result = await self._asr_adapter.transcribe_file(
                             file_path=file_path,
                             language_hint=language_hint,
+                            dictionary_terms=dictionary_terms,
                         )
             except TimeoutError as exc:
                 raise RetryableWorkerError(
@@ -659,18 +746,94 @@ class TranscribeChunkWorkerService:
                     cause=FailureCause.ASR_TRANSIENT,
                     detail=str(exc) or "asr transport error",
                 ) from exc
-            normalized = normalize_transcript(str(transcript_raw))
+            normalized = normalize_transcript(asr_result.text)
+            asr_metadata: dict[str, object] = {
+                "provider": asr_result.provider,
+                "model": asr_result.model,
+                "language": language_hint or "auto",
+                "prompt_used": asr_result.prompt_used,
+                "latency_ms": asr_result.latency_ms,
+                "char_count": len(normalized),
+            }
+            if asr_result.segments:
+                asr_metadata["segments"] = [
+                    {
+                        "text": segment.text,
+                        "start_sec": segment.start_sec,
+                        "end_sec": segment.end_sec,
+                        "words": [
+                            {
+                                "text": word.text,
+                                "start_sec": word.start_sec,
+                                "end_sec": word.end_sec,
+                            }
+                            for word in segment.words
+                        ],
+                    }
+                    for segment in asr_result.segments
+                ]
+
+            # Record quality metadata for the provider/model that actually won
+            # the fallback chain (Mechanism 22).
+            await metrics_store.record(
+                metric_name="asr_transcribe_success",
+                value=1.0,
+                tags={
+                    "provider": asr_result.provider,
+                    "model": asr_result.model,
+                    "char_count": str(len(normalized)),
+                },
+            )
+            await metrics_store.record(
+                metric_name="asr_transcribe_latency_ms",
+                value=asr_result.latency_ms,
+                tags={"provider": asr_result.provider, "model": asr_result.model},
+            )
+
+            # Prompt-only hallucinations are possible when dictionary prompting
+            # is enabled, particularly in quiet/noisy chunks (Mechanism 8).
+            if asr_result.prompt_used and is_dictionary_echo(
+                normalized, asr_result.dictionary_prompt
+            ):
+                await metrics_store.record(
+                    metric_name="asr_dictionary_echo_rejected",
+                    value=1.0,
+                    tags={"provider": asr_result.provider},
+                )
+                return ChunkTranscriptionOutcome(
+                    "",
+                    {
+                        "speech_gate": gate_metadata,
+                        "asr": asr_metadata,
+                        "postprocessing": {"dictionary_echo": True},
+                    },
+                )
+
             # Blank-audio markers are legitimate "no speech", not a failure:
             # return empty directly and skip the low-quality retry/fail path.
-            if is_blank_audio_marker(transcript_raw) or is_blank_audio_marker(normalized):
-                return ""
+            if is_blank_audio_marker(asr_result.text) or is_blank_audio_marker(normalized):
+                return ChunkTranscriptionOutcome(
+                    "",
+                    {
+                        "speech_gate": gate_metadata,
+                        "asr": asr_metadata,
+                        "postprocessing": {"blank_audio_marker": True},
+                    },
+                )
             is_low_quality = (
                 self._settings.asr_low_text_retry_enabled
                 and chunk_duration_sec >= self._settings.asr_low_text_min_chunk_sec
                 and len(normalized) <= self._settings.asr_low_text_min_chars
             )
             if not is_low_quality:
-                return normalized
+                return ChunkTranscriptionOutcome(
+                    normalized,
+                    {
+                        "speech_gate": gate_metadata,
+                        "asr": asr_metadata,
+                        "postprocessing": {"dictionary_echo": False},
+                    },
+                )
             if attempt < attempts:
                 await asyncio.sleep(0.35 * attempt)
                 continue

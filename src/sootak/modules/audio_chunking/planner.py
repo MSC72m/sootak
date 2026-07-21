@@ -1,137 +1,233 @@
-from dataclasses import dataclass
+"""Silero-driven chunk planning with explicit transcript ownership."""
 
-from sootak.modules.audio_chunking.config import ChunkConfig
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import TYPE_CHECKING, Literal
+
+
+if TYPE_CHECKING:
+    from sootak.modules.audio_chunking.config import ChunkConfig
+    from sootak.modules.audio_chunking.silero import SpeechSegment
+
+
+BoundaryKind = Literal["silero_gap", "forced", "eof"]
 
 
 @dataclass(frozen=True, slots=True)
-class CandidateBoundary:
+class GapBoundary:
     time_sec: float
     confidence: float
-    source: str
+    silence_duration_sec: float
 
 
 @dataclass(frozen=True, slots=True)
 class ChunkRecord:
+    """One chunk's logical ownership and actual ASR decode ranges.
+
+    Core ranges partition the source exactly once. Decode ranges contain context
+    overlap only around a forced boundary, so merging has one unambiguous owner.
+    """
+
     index: int
-    start_sec: float
-    end_sec: float
-    duration_sec: float
-    cut_reason: str
-    selected_candidate_source: str | None
-    selected_candidate_confidence: float | None
+    core_start_sec: float
+    core_end_sec: float
+    decode_start_sec: float
+    decode_end_sec: float
+    boundary_after: BoundaryKind
+    selected_gap_confidence: float | None
+
+    @property
+    def core_duration_sec(self) -> float:
+        return self.core_end_sec - self.core_start_sec
+
+    @property
+    def decode_duration_sec(self) -> float:
+        return self.decode_end_sec - self.decode_start_sec
 
 
 def build_chunk_plan(
     *,
-    total_duration_sec: float,
-    candidates: list[CandidateBoundary],
+    speech_segments: list[SpeechSegment],
     config: ChunkConfig,
 ) -> list[ChunkRecord]:
+    """Build a plan from speech only; audio without Silero speech has no chunks."""
     config.validate()
-    if total_duration_sec <= 0:
+    if not speech_segments:
         return []
 
-    result: list[ChunkRecord] = []
-    start_sec = 0.0
-    index = 0
+    segments = sorted(speech_segments, key=lambda segment: segment.start_sec)
+    _validate_segments(segments)
+    gaps = _gap_boundaries(segments)
+    source_end_sec = segments[-1].end_sec
+    core_plan: list[ChunkRecord] = []
+    core_start_sec = segments[0].start_sec
 
-    sorted_candidates = sorted(candidates, key=lambda c: c.time_sec)
-
-    while start_sec < total_duration_sec:
-        min_cut = start_sec + config.min_sec
-        target_cut = start_sec + config.target_sec
-        max_cut = min(start_sec + config.max_sec, total_duration_sec)
-
-        if max_cut >= total_duration_sec:
-            result.append(
-                ChunkRecord(
-                    index=index,
-                    start_sec=start_sec,
-                    end_sec=total_duration_sec,
-                    duration_sec=total_duration_sec - start_sec,
-                    cut_reason="eof",
-                    selected_candidate_source=None,
-                    selected_candidate_confidence=None,
+    while core_start_sec < source_end_sec:
+        min_cut_sec = core_start_sec + config.min_sec
+        target_cut_sec = core_start_sec + config.target_sec
+        max_cut_sec = min(core_start_sec + config.max_sec, source_end_sec)
+        if max_cut_sec >= source_end_sec:
+            core_plan.append(
+                _core_chunk(
+                    index=len(core_plan),
+                    start_sec=core_start_sec,
+                    end_sec=source_end_sec,
+                    boundary_after="eof",
+                    selected_gap_confidence=None,
                 )
             )
             break
 
-        in_window = [c for c in sorted_candidates if min_cut <= c.time_sec <= max_cut]
-        preferred_start = max(min_cut, target_cut - config.search_radius_sec)
-        preferred_end = min(max_cut, target_cut + config.search_radius_sec)
-        preferred = [c for c in in_window if preferred_start <= c.time_sec <= preferred_end]
-
-        selected: CandidateBoundary | None = None
-        reason = "forced_max"
-
-        if preferred:
-            selected = _pick_best(preferred, target_cut)
-            reason = "target_match"
-        elif in_window:
-            selected = _pick_best(in_window, target_cut)
-            reason = "fallback_candidate"
-
+        candidates = [gap for gap in gaps if min_cut_sec <= gap.time_sec <= max_cut_sec]
+        preferred_start_sec = max(min_cut_sec, target_cut_sec - config.search_radius_sec)
+        preferred_end_sec = min(max_cut_sec, target_cut_sec + config.search_radius_sec)
+        preferred = [
+            gap for gap in candidates if preferred_start_sec <= gap.time_sec <= preferred_end_sec
+        ]
+        selected = (
+            _pick_best(preferred or candidates, target_cut_sec)
+            if (preferred or candidates)
+            else None
+        )
         if selected is None:
-            end_sec = max_cut
-            source = None
+            core_end_sec = max_cut_sec
+            boundary_after: BoundaryKind = "forced"
             confidence = None
         else:
-            end_sec = selected.time_sec
-            source = selected.source
+            core_end_sec = selected.time_sec
+            boundary_after = "silero_gap"
             confidence = selected.confidence
 
-        result.append(
-            ChunkRecord(
-                index=index,
-                start_sec=start_sec,
-                end_sec=end_sec,
-                duration_sec=end_sec - start_sec,
-                cut_reason=reason,
-                selected_candidate_source=source,
-                selected_candidate_confidence=confidence,
+        core_plan.append(
+            _core_chunk(
+                index=len(core_plan),
+                start_sec=core_start_sec,
+                end_sec=core_end_sec,
+                boundary_after=boundary_after,
+                selected_gap_confidence=confidence,
             )
         )
-        start_sec = end_sec
-        index += 1
+        core_start_sec = core_end_sec
 
-    return _merge_short_tail_if_needed(result, config)
+    return _apply_forced_overlap(_merge_short_tail_if_possible(core_plan, config), config)
 
 
-def _pick_best(candidates: list[CandidateBoundary], target_cut: float) -> CandidateBoundary:
-    return sorted(
+def _core_chunk(
+    *,
+    index: int,
+    start_sec: float,
+    end_sec: float,
+    boundary_after: BoundaryKind,
+    selected_gap_confidence: float | None,
+) -> ChunkRecord:
+    return ChunkRecord(
+        index=index,
+        core_start_sec=start_sec,
+        core_end_sec=end_sec,
+        decode_start_sec=start_sec,
+        decode_end_sec=end_sec,
+        boundary_after=boundary_after,
+        selected_gap_confidence=selected_gap_confidence,
+    )
+
+
+def _gap_boundaries(segments: list[SpeechSegment]) -> list[GapBoundary]:
+    gaps: list[GapBoundary] = []
+    for previous, following in pairwise(segments):
+        duration_sec = following.start_sec - previous.end_sec
+        if duration_sec <= 0:
+            continue
+        gaps.append(
+            GapBoundary(
+                time_sec=previous.end_sec + (duration_sec / 2.0),
+                confidence=min(0.99, 0.70 + (duration_sec / 10.0)),
+                silence_duration_sec=duration_sec,
+            )
+        )
+    return gaps
+
+
+def _pick_best(candidates: list[GapBoundary], target_cut_sec: float) -> GapBoundary:
+    return min(
         candidates,
-        key=lambda c: (-c.confidence, abs(c.time_sec - target_cut), c.time_sec),
-    )[0]
+        key=lambda candidate: (
+            -candidate.confidence,
+            abs(candidate.time_sec - target_cut_sec),
+            candidate.time_sec,
+        ),
+    )
 
 
-def _merge_short_tail_if_needed(plan: list[ChunkRecord], config: ChunkConfig) -> list[ChunkRecord]:
+def _merge_short_tail_if_possible(
+    plan: list[ChunkRecord], config: ChunkConfig
+) -> list[ChunkRecord]:
     if len(plan) < 2:
         return plan
+    previous = plan[-2]
     tail = plan[-1]
-    prev = plan[-2]
-    if tail.duration_sec >= config.min_sec:
+    if tail.core_duration_sec >= config.min_sec:
         return plan
-    if prev.duration_sec + tail.duration_sec > config.max_sec:
+    if previous.core_duration_sec + tail.core_duration_sec > config.max_sec:
         return plan
-    merged = ChunkRecord(
-        index=prev.index,
-        start_sec=prev.start_sec,
-        end_sec=tail.end_sec,
-        duration_sec=tail.end_sec - prev.start_sec,
-        cut_reason=tail.cut_reason,
-        selected_candidate_source=tail.selected_candidate_source,
-        selected_candidate_confidence=tail.selected_candidate_confidence,
+    merged = _core_chunk(
+        index=previous.index,
+        start_sec=previous.core_start_sec,
+        end_sec=tail.core_end_sec,
+        boundary_after=tail.boundary_after,
+        selected_gap_confidence=tail.selected_gap_confidence,
     )
-    rebuilt = plan[:-2] + [merged]
+    return [_renumber(index, chunk) for index, chunk in enumerate([*plan[:-2], merged])]
+
+
+def _apply_forced_overlap(plan: list[ChunkRecord], config: ChunkConfig) -> list[ChunkRecord]:
+    if len(plan) < 2 or config.forced_split_overlap_sec == 0:
+        return plan
+    decode_starts = [chunk.core_start_sec for chunk in plan]
+    decode_ends = [chunk.core_end_sec for chunk in plan]
+    for index, chunk in enumerate(plan[:-1]):
+        if chunk.boundary_after != "forced":
+            continue
+        following = plan[index + 1]
+        decode_ends[index] = min(
+            following.core_end_sec,
+            chunk.core_end_sec + config.forced_split_overlap_sec,
+        )
+        decode_starts[index + 1] = max(
+            chunk.core_start_sec,
+            following.core_start_sec - config.forced_split_overlap_sec,
+        )
     return [
         ChunkRecord(
-            index=i,
-            start_sec=chunk.start_sec,
-            end_sec=chunk.end_sec,
-            duration_sec=chunk.duration_sec,
-            cut_reason=chunk.cut_reason,
-            selected_candidate_source=chunk.selected_candidate_source,
-            selected_candidate_confidence=chunk.selected_candidate_confidence,
+            index=chunk.index,
+            core_start_sec=chunk.core_start_sec,
+            core_end_sec=chunk.core_end_sec,
+            decode_start_sec=decode_starts[index],
+            decode_end_sec=decode_ends[index],
+            boundary_after=chunk.boundary_after,
+            selected_gap_confidence=chunk.selected_gap_confidence,
         )
-        for i, chunk in enumerate(rebuilt)
+        for index, chunk in enumerate(plan)
     ]
+
+
+def _renumber(index: int, chunk: ChunkRecord) -> ChunkRecord:
+    return ChunkRecord(
+        index=index,
+        core_start_sec=chunk.core_start_sec,
+        core_end_sec=chunk.core_end_sec,
+        decode_start_sec=chunk.core_start_sec,
+        decode_end_sec=chunk.core_end_sec,
+        boundary_after=chunk.boundary_after,
+        selected_gap_confidence=chunk.selected_gap_confidence,
+    )
+
+
+def _validate_segments(segments: list[SpeechSegment]) -> None:
+    for segment in segments:
+        if segment.start_sec < 0 or segment.end_sec <= segment.start_sec:
+            raise ValueError("speech segments must have non-negative, increasing time ranges")
+    for previous, following in pairwise(segments):
+        if following.start_sec < previous.end_sec:
+            raise ValueError("speech segments must be non-overlapping after Silero merging")

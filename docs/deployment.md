@@ -122,8 +122,14 @@ CHUNK_MIN_SEC=15
 CHUNK_TARGET_SEC=25
 CHUNK_MAX_SEC=40
 CHUNK_SEARCH_RADIUS_SEC=6
-CHUNK_SILENCE_NOISE_DB=-38
-CHUNK_SILENCE_MIN_DURATION_SEC=0.25
+ASR_SILERO_VAD_MODEL_PATH=models/silero-vad.onnx
+ASR_SILERO_VAD_THRESHOLD=0.50
+ASR_SILERO_VAD_EXIT_THRESHOLD=0.35
+ASR_SILERO_VAD_MIN_SPEECH_SEC=0.25
+ASR_SILERO_VAD_MIN_SILENCE_SEC=0.25
+ASR_SILERO_VAD_SPEECH_PAD_SEC=0.15
+ASR_SILERO_VAD_MERGE_GAP_SEC=0.30
+ASR_FORCED_SPLIT_OVERLAP_SEC=0.75
 
 # Retention policies
 RETENTION_RAW_AUDIO_DAYS=7
@@ -359,7 +365,7 @@ The backend deployment process pulls the latest Docker image, runs migrations, a
 4. **Run Database Migrations**
 
    ```bash
-   docker-compose -f docker-compose.deploy.yml exec app alembic upgrade head
+   docker-compose -f docker-compose.deploy.yml exec app alembic upgrade heads
    ```
 
 5. **Restart Containers**
@@ -430,7 +436,7 @@ alembic/versions/
 
 ```bash
 # Upgrade to latest version
-docker-compose -f docker-compose.deploy.yml exec app alembic upgrade head
+docker-compose -f docker-compose.deploy.yml exec app alembic upgrade heads
 
 # Upgrade to specific version
 docker-compose -f docker-compose.deploy.yml exec app alembic upgrade 0010
@@ -636,7 +642,7 @@ docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -c "S
 
 #### Migrations Fail
 
-**Problem**: `alembic upgrade head` fails
+**Problem**: `alembic upgrade heads` fails
 
 **Solution**:
 ```bash

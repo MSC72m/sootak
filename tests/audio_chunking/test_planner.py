@@ -1,61 +1,61 @@
+import pytest
+
 from sootak.modules.audio_chunking.config import ChunkConfig
-from sootak.modules.audio_chunking.planner import CandidateBoundary, build_chunk_plan
+from sootak.modules.audio_chunking.planner import build_chunk_plan
+from sootak.modules.audio_chunking.silero import SpeechSegment
 
 
-def _default_config() -> ChunkConfig:
+def _default_config(*, overlap_sec: float = 0.75) -> ChunkConfig:
     return ChunkConfig(
         min_sec=15.0,
         target_sec=25.0,
         max_sec=40.0,
         search_radius_sec=6.0,
+        forced_split_overlap_sec=overlap_sec,
     )
 
 
-def test_planner_forces_max_when_no_candidates() -> None:
+def _segment(start_sec: float, end_sec: float) -> SpeechSegment:
+    return SpeechSegment(start_sec, end_sec, mean_probability=0.8, peak_probability=0.9)
+
+
+def test_planner_uses_forced_overlap_only_when_speech_has_no_safe_gap() -> None:
     plan = build_chunk_plan(
-        total_duration_sec=91.0,
-        candidates=[],
+        speech_segments=[_segment(0.0, 91.0)],
         config=_default_config(),
     )
 
-    assert len(plan) == 3
-    assert plan[0].start_sec == 0.0
-    assert plan[0].end_sec == 40.0
-    assert plan[0].cut_reason == "forced_max"
-    assert plan[1].start_sec == 40.0
-    assert plan[1].end_sec == 80.0
-    assert plan[1].cut_reason == "forced_max"
-    assert plan[2].start_sec == 80.0
-    assert plan[2].end_sec == 91.0
-    assert plan[2].cut_reason == "eof"
-
-
-def test_planner_prefers_best_candidate_in_preferred_window() -> None:
-    candidates = [
-        CandidateBoundary(time_sec=18.0, confidence=0.90, source="silence"),
-        CandidateBoundary(time_sec=26.0, confidence=0.80, source="silence"),
-        CandidateBoundary(time_sec=24.8, confidence=0.80, source="silence"),
+    assert [(chunk.core_start_sec, chunk.core_end_sec) for chunk in plan] == [
+        (0.0, 40.0),
+        (40.0, 80.0),
+        (80.0, 91.0),
     ]
+    assert [chunk.boundary_after for chunk in plan] == ["forced", "forced", "eof"]
+    assert plan[0].decode_end_sec == 40.75
+    assert plan[1].decode_start_sec == 39.25
+    assert plan[1].decode_end_sec == 80.75
+    assert plan[2].decode_start_sec == 79.25
+
+
+def test_planner_prefers_silero_gap_near_target_without_audio_overlap() -> None:
     plan = build_chunk_plan(
-        total_duration_sec=70.0,
-        candidates=candidates,
+        speech_segments=[_segment(0.0, 20.0), _segment(24.0, 70.0)],
         config=_default_config(),
     )
 
-    assert plan[0].end_sec == 24.8
-    assert plan[0].cut_reason == "target_match"
-    assert plan[0].selected_candidate_source == "silence"
+    assert plan[0].core_end_sec == 22.0
+    assert plan[0].boundary_after == "silero_gap"
+    assert plan[0].decode_end_sec == plan[0].core_end_sec
+    assert plan[1].decode_start_sec == plan[1].core_start_sec
 
 
-def test_planner_uses_fallback_candidate_when_preferred_missing() -> None:
-    candidates = [
-        CandidateBoundary(time_sec=16.0, confidence=0.7, source="silence"),
-    ]
-    plan = build_chunk_plan(
-        total_duration_sec=60.0,
-        candidates=candidates,
-        config=_default_config(),
-    )
+def test_planner_returns_no_chunks_for_no_silero_speech() -> None:
+    assert build_chunk_plan(speech_segments=[], config=_default_config()) == []
 
-    assert plan[0].end_sec == 16.0
-    assert plan[0].cut_reason == "fallback_candidate"
+
+def test_planner_rejects_overlapping_speech_segments() -> None:
+    with pytest.raises(ValueError, match="non-overlapping"):
+        build_chunk_plan(
+            speech_segments=[_segment(0.0, 10.0), _segment(9.0, 20.0)],
+            config=_default_config(),
+        )

@@ -39,7 +39,8 @@ FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
 - `S3_ADDRESSING_STYLE` (default `path`)
 - `S3_BOOTSTRAP_BUCKET_ON_STARTUP` (default `false` in code, enabled in compose)
 - `CHUNK_MIN_SEC`, `CHUNK_TARGET_SEC`, `CHUNK_MAX_SEC`
-- `CHUNK_SEARCH_RADIUS_SEC`, `CHUNK_SILENCE_NOISE_DB`, `CHUNK_SILENCE_MIN_DURATION_SEC`
+- `CHUNK_SEARCH_RADIUS_SEC`
+- `ASR_SILERO_VAD_*`, `ASR_FORCED_SPLIT_OVERLAP_SEC`
 - `ASR_RATE_LIMIT_ENABLED` (default `true`)
 - `ASR_RATE_LIMIT_REFRESH_SEC` (default `3`)
 - `ASR_DEFAULT_REQUESTS_PER_MINUTE` (default `500`)
@@ -157,9 +158,10 @@ The project includes a React-based mini app for Bale messenger.
 
 **Requirements**: See [docs/bale-miniapp-requirements.md](docs/bale-miniapp-requirements.md) - Bale integration checklist
 
-### ASR Limiting Docs
+### ASR Documentation
 
-- See `docs/asr-rate-limiting-v1.md` for architecture, diagrams, and tuning guidance.
+- See `docs/asr-rate-limiting-v1.md` for rate-limit architecture and tuning.
+- See `docs/asr-quality-pipeline-v1.md` for the long-audio quality pipeline, provider fallback, context budgets, operations, and OpenWhispr mechanism audit.
 
 ### Notes About Mirrors
 

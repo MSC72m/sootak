@@ -84,8 +84,11 @@ class TranscriptionEvent:
         chunk_id: str,
         chunk_index: int,
         chunk_object_key: str,
-        start_sec: float,
-        end_sec: float,
+        core_start_sec: float,
+        core_end_sec: float,
+        decode_start_sec: float,
+        decode_end_sec: float,
+        boundary_after: str,
         transcript_raw: str,
     ) -> "TranscriptionEvent":
         return cls(
@@ -96,7 +99,9 @@ class TranscriptionEvent:
                 "chunk_id": chunk_id,
                 "chunk_index": chunk_index,
                 "chunk_object_key": chunk_object_key,
-                "range": [start_sec, end_sec],
+                "core_range": [core_start_sec, core_end_sec],
+                "decode_range": [decode_start_sec, decode_end_sec],
+                "boundary_after": boundary_after,
                 "transcript_raw": transcript_raw,
             },
         )

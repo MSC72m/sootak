@@ -54,8 +54,11 @@ class _RecoveryRepo:
             RecoverableChunk(
                 chunk_id="chk_9",
                 chunk_index=9,
-                start_sec=9.0,
-                end_sec=10.0,
+                core_start_sec=9.0,
+                core_end_sec=10.0,
+                decode_start_sec=9.0,
+                decode_end_sec=10.0,
+                boundary_after="eof",
                 chunk_object_key="chunks/9.wav",
             )
         ]
@@ -169,8 +172,14 @@ class _RetryableChunkRepo:
 
 
 class _TimeoutAsr:
-    async def transcribe_file(self, *, file_path: str, language_hint: str | None) -> str:
-        del file_path, language_hint
+    async def transcribe_file(
+        self,
+        *,
+        file_path: str,
+        language_hint: str | None,
+        dictionary_terms: tuple[str, ...] = (),
+    ) -> str:
+        del file_path, language_hint, dictionary_terms
         raise TimeoutError("asr timed out")
 
 
@@ -191,7 +200,7 @@ async def test_chunk_worker_keeps_retryable_failures_out_of_terminal_state() -> 
     )
     envelope = MessageEnvelope(
         message_id="msg_1",
-        type=MessageType.TRANSCRIPTION_CHUNK_V1,
+        type=MessageType.TRANSCRIPTION_CHUNK_V2,
         occurred_at=datetime.now(tz=UTC),
         trace_id="trc_1",
         idempotency_key="transcription.chunk:chk_1",
@@ -202,8 +211,11 @@ async def test_chunk_worker_keeps_retryable_failures_out_of_terminal_state() -> 
         chunk_id="chk_1",
         chunk_index=0,
         chunk_object_key="chunks/1.wav",
-        start_sec=0.0,
-        end_sec=1.0,
+        core_start_sec=0.0,
+        core_end_sec=1.0,
+        decode_start_sec=0.0,
+        decode_end_sec=1.0,
+        boundary_after="eof",
         language_hint="fa",
     )
 

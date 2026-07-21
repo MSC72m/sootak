@@ -15,9 +15,12 @@ import json
 import logging
 from urllib.parse import urlencode
 
-from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.api.dependencies import get_auth_service, get_db_session
 from sootak.app.api.main import app
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
@@ -29,10 +32,21 @@ TEST_JWT_EXPIRATION_HOURS = 24
 TEST_BOT_TOKEN = "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
 
 
-@pytest.fixture
-def client():
-    """Create a test client for the API."""
-    return TestClient(app)
+@pytest_asyncio.fixture
+async def client(db_session: AsyncSession, auth_service: AuthService) -> AsyncClient:
+    """Create an async ASGI client bound to this test's DB event loop."""
+
+    async def _override_db() -> AsyncSession:
+        return db_session
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_auth_service] = lambda: auth_service
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            yield ac
+    finally:
+        app.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -72,19 +86,19 @@ def create_valid_init_data(user_id: str = "12345") -> str:
         hashlib.sha256,
     ).digest()
 
-    data_check_string = "\n".join(
-        f"{k}={v}" for k, v in sorted(data_dict.items())
-    )
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(data_dict.items()))
     correct_hash = hmac.new(
         secret_key,
         data_check_string.encode(),
         hashlib.sha256,
     ).hexdigest()
 
-    return urlencode({
-        **data_dict,
-        "hash": correct_hash,
-    })
+    return urlencode(
+        {
+            **data_dict,
+            "hash": correct_hash,
+        }
+    )
 
 
 class TestSQLInjectionPrevention:
@@ -94,12 +108,12 @@ class TestSQLInjectionPrevention:
     """
 
     @pytest.mark.security
-    def test_sql_injection_in_init_data_rejected(self, client: TestClient):
+    async def test_sql_injection_in_init_data_rejected(self, client: AsyncClient):
         """Verify SQL injection attempts in InitData are rejected."""
         # Try SQL injection in InitData
         malicious_init_data = "'; DROP TABLE users; --"
 
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": malicious_init_data},
         )
@@ -114,13 +128,13 @@ class TestSQLInjectionPrevention:
         assert "table" not in response_text
 
     @pytest.mark.security
-    def test_sql_injection_in_token_rejected(self, client: TestClient):
+    async def test_sql_injection_in_token_rejected(self, client: AsyncClient):
         """Verify SQL injection attempts in token are rejected."""
         # Try SQL injection in token — the /validate endpoint reads the token
         # from the Authorization: Bearer header, not the JSON body.
         malicious_token = "'; DROP TABLE auth_tokens; --"
 
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/validate",
             headers={"Authorization": f"Bearer {malicious_token}"},
         )
@@ -141,12 +155,12 @@ class TestXSSPrevention:
     """
 
     @pytest.mark.security
-    def test_xss_payload_in_init_data_escaped(self, client: TestClient):
+    async def test_xss_payload_in_init_data_escaped(self, client: AsyncClient):
         """Verify XSS payloads in InitData are escaped in responses."""
         # Try XSS payload in InitData
         xss_payload = "<script>alert('xss')</script>"
 
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": xss_payload},
         )
@@ -160,12 +174,12 @@ class TestXSSPrevention:
         assert "alert(" not in response_text
 
     @pytest.mark.security
-    def test_error_messages_do_not_contain_user_input(self, client: TestClient):
+    async def test_error_messages_do_not_contain_user_input(self, client: AsyncClient):
         """Verify error messages don't echo user input."""
         # Send invalid InitData
-        invalid_init_data = "invalid=data&with=special&chars=<>&\""
+        invalid_init_data = 'invalid=data&with=special&chars=<>&"'
 
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": invalid_init_data},
         )
@@ -185,10 +199,10 @@ class TestCORSConfiguration:
     """
 
     @pytest.mark.security
-    def test_cors_headers_present(self, client: TestClient):
+    async def test_cors_headers_present(self, client: AsyncClient):
         """Verify CORS headers are properly configured."""
         # Try POST request (OPTIONS may not be supported)
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": "test"},
         )
@@ -198,10 +212,10 @@ class TestCORSConfiguration:
         assert response.status_code in [200, 400, 401, 405]
 
     @pytest.mark.security
-    def test_cors_allows_expected_methods(self, client: TestClient):
+    async def test_cors_allows_expected_methods(self, client: AsyncClient):
         """Verify CORS allows expected HTTP methods."""
         # Try POST request
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": "test"},
         )
@@ -217,14 +231,14 @@ class TestNoSecretsInLogs:
     """
 
     @pytest.mark.security
-    def test_tokens_not_logged_in_plaintext(self, client: TestClient, caplog):
+    async def test_tokens_not_logged_in_plaintext(self, client: AsyncClient, caplog):
         """Verify tokens are not logged in plaintext."""
         # Create valid InitData
         init_data = create_valid_init_data()
 
         # Exchange for token
         with caplog.at_level(logging.INFO):
-            response = client.post(
+            response = await client.post(
                 "/v1/miniapp/auth/exchange",
                 json={"init_data": init_data},
             )
@@ -242,14 +256,14 @@ class TestNoSecretsInLogs:
             assert token not in log_text
 
     @pytest.mark.security
-    def test_init_data_not_logged_in_plaintext(self, client: TestClient, caplog):
+    async def test_init_data_not_logged_in_plaintext(self, client: AsyncClient, caplog):
         """Verify InitData is not logged in plaintext."""
         # Create valid InitData
         init_data = create_valid_init_data()
 
         # Exchange for token
         with caplog.at_level(logging.INFO):
-            response = client.post(
+            response = await client.post(
                 "/v1/miniapp/auth/exchange",
                 json={"init_data": init_data},
             )
@@ -263,14 +277,14 @@ class TestNoSecretsInLogs:
             assert init_data not in log_text
 
     @pytest.mark.security
-    def test_jwt_secret_not_logged(self, client: TestClient, caplog):
+    async def test_jwt_secret_not_logged(self, client: AsyncClient, caplog):
         """Verify JWT secret is not logged."""
         # Create valid InitData
         init_data = create_valid_init_data()
 
         # Exchange for token
         with caplog.at_level(logging.DEBUG):
-            response = client.post(
+            response = await client.post(
                 "/v1/miniapp/auth/exchange",
                 json={"init_data": init_data},
             )
@@ -282,14 +296,14 @@ class TestNoSecretsInLogs:
             assert TEST_JWT_SECRET not in log_text
 
     @pytest.mark.security
-    def test_bot_token_not_logged(self, client: TestClient, caplog):
+    async def test_bot_token_not_logged(self, client: AsyncClient, caplog):
         """Verify bot token is not logged."""
         # Create valid InitData
         init_data = create_valid_init_data()
 
         # Exchange for token
         with caplog.at_level(logging.DEBUG):
-            response = client.post(
+            response = await client.post(
                 "/v1/miniapp/auth/exchange",
                 json={"init_data": init_data},
             )
@@ -308,10 +322,10 @@ class TestErrorHandling:
     """
 
     @pytest.mark.security
-    def test_generic_error_messages_for_auth_failures(self, client: TestClient):
+    async def test_generic_error_messages_for_auth_failures(self, client: AsyncClient):
         """Verify generic error messages are used for auth failures."""
         # Try invalid InitData
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": "invalid"},
         )
@@ -328,10 +342,10 @@ class TestErrorHandling:
         assert "traceback" not in error_detail.lower()
 
     @pytest.mark.security
-    def test_no_stack_traces_in_error_responses(self, client: TestClient):
+    async def test_no_stack_traces_in_error_responses(self, client: AsyncClient):
         """Verify stack traces are not included in error responses."""
         # Try invalid InitData
-        response = client.post(
+        response = await client.post(
             "/v1/miniapp/auth/exchange",
             json={"init_data": "invalid"},
         )
@@ -341,5 +355,5 @@ class TestErrorHandling:
         # Response should not contain stack traces
         response_text = response.text
         assert "traceback" not in response_text.lower()
-        assert "file \"" not in response_text.lower()
+        assert 'file "' not in response_text.lower()
         assert "line " not in response_text.lower()

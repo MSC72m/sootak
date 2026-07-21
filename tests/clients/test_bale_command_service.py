@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -39,6 +39,15 @@ class InMemoryAdapterStateStore(BaseAdapterStateStore):
     async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None:
         del ttl_sec
         self._values[key] = value
+
+
+class ScopedBackendApi:
+    """Minimal backend fake for flows whose backend methods are monkeypatched."""
+
+    @contextmanager
+    def auth_scope(self, chat_id: str) -> Any:
+        assert chat_id
+        yield
 
 
 class RecordingDelivery:
@@ -148,11 +157,29 @@ class FakeBackendRuntime:
 async def run_fake_backend_runtime() -> Any:
     uploaded_parts: list[bytes] = []
     base_url_box: dict[str, str] = {"value": ""}
+    expected_internal_token = get_settings().bale_bot_token
+    bearer_token = "test-bale-jwt-555111"
 
-    async def initiate_upload(_: web.Request) -> web.Response:
+    def require_bearer_auth(request: web.Request) -> web.Response | None:
+        if request.headers.get("Authorization") != f"Bearer {bearer_token}":
+            return web.json_response({"detail": "invalid bearer token"}, status=401)
+        return None
+
+    async def issue_bale_token(request: web.Request) -> web.Response:
+        if request.headers.get("X-Internal-Bale-Token") != expected_internal_token:
+            return web.json_response({"detail": "invalid internal token"}, status=401)
+        if (await request.json()).get("bale_user_id") != "555111":
+            return web.json_response({"detail": "invalid bale user"}, status=403)
+        return web.json_response({"user_id": "bale:555111", "token": bearer_token})
+
+    async def initiate_upload(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         return web.json_response({"upload_id": "upl_1", "total_parts": 1})
 
     async def sign_parts(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         app_base = base_url_box["value"]
         return web.json_response(
             {"parts": [{"part_number": 1, "url": f"{app_base}/uploads/upl_1/parts/1"}]}
@@ -162,16 +189,24 @@ async def run_fake_backend_runtime() -> Any:
         uploaded_parts.append(await request.read())
         return web.Response(status=200, headers={"ETag": '"etag-part-1"'})
 
-    async def upload_progress(_: web.Request) -> web.Response:
+    async def upload_progress(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         return web.json_response({"ok": True})
 
-    async def upload_complete(_: web.Request) -> web.Response:
+    async def upload_complete(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         return web.json_response({"ok": True})
 
-    async def create_transcription(_: web.Request) -> web.Response:
+    async def create_transcription(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         return web.json_response({"transcription_id": "trn_1"})
 
-    async def get_transcription(_: web.Request) -> web.Response:
+    async def get_transcription(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         return web.json_response(
             {
                 "id": "trn_1",
@@ -186,10 +221,13 @@ async def run_fake_backend_runtime() -> Any:
             }
         )
 
-    async def get_partial(_: web.Request) -> web.Response:
+    async def get_partial(request: web.Request) -> web.Response:
+        if denied := require_bearer_auth(request):
+            return denied
         return web.Response(status=204)
 
     app = web.Application()
+    app.router.add_post("/v1/internal/auth/bale-token", issue_bale_token)
     app.router.add_post("/v1/uploads/initiate", initiate_upload)
     app.router.add_post("/v1/uploads/{upload_id}/parts/sign", sign_parts)
     app.router.add_put("/uploads/{upload_id}/parts/{part_number}", upload_part)
@@ -310,7 +348,7 @@ async def test_ingest_voice_migrates_pending_delivery_state(monkeypatch: pytest.
     adapter = BaleAdapterService(
         state_store=state_store,
         delivery=delivery,
-        backend_api=object(),  # type: ignore[arg-type]
+        backend_api=ScopedBackendApi(),  # type: ignore[arg-type]
     )
     service = BaleCommandService(adapter=adapter)
 
@@ -386,7 +424,7 @@ async def test_media_ingest_failure_updates_existing_placeholder(monkeypatch: py
     adapter = BaleAdapterService(
         state_store=state_store,
         delivery=delivery,
-        backend_api=object(),  # type: ignore[arg-type]
+        backend_api=ScopedBackendApi(),  # type: ignore[arg-type]
     )
     worker = BaleMediaIngestWorkerService(adapter=adapter)
 

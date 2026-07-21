@@ -1,7 +1,13 @@
+from __future__ import annotations
+
 from datetime import UTC, datetime
 from functools import lru_cache
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+
+if TYPE_CHECKING:
+    from sootak.modules.transcription.application.contracts import TranscriptionBillingPort
 
 from sootak.common.config import get_settings
 from sootak.modules.billing.workers.notification_worker import handle_notification_message
@@ -27,6 +33,7 @@ from sootak.modules.intelligence.application.generators import (
 )
 from sootak.modules.intelligence.application.worker_services import IntelligenceRunWorkerService
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
+from sootak.modules.transcription.application.cleanup_worker import CleanupWorkerService
 from sootak.modules.transcription.application.worker_services import (
     PrepareTranscriptionWorkerService,
     TranscribeChunkWorkerService,
@@ -62,11 +69,13 @@ from sootak.platform.queue.contracts import (
     AdapterBaleMediaIngestPayload,
     AdapterBaleOrchestratePayload,
     ChunkPayload,
+    CleanupPayload,
     IntelligenceRunPayload,
     MessageEnvelope,
     MessageType,
     PreparePayload,
 )
+from sootak.platform.text import TranscriptSectioner, build_token_counter
 
 
 settings = get_settings()
@@ -103,17 +112,25 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
+        if settings.billing_enabled:
+            billing: TranscriptionBillingPort = TranscriptionBillingAdapter(
+                build_billing_service(session),
+                cost_per_minute=settings.billing_transcription_cost_per_minute,
+            )
+        else:
+            billing = NoopTranscriptionBilling()
         service = PrepareTranscriptionWorkerService(
             repository=repository,
             storage=get_storage(),
             chunking=get_chunking(),
             publisher=get_publisher(),
+            billing=billing,
         )
         await service.handle(envelope, payload)
 
 
 @broker.task(
-    task_name=MessageType.TRANSCRIPTION_CHUNK_V1,
+    task_name=MessageType.TRANSCRIPTION_CHUNK_V2,
     retry_on_error=True,
     max_retries=settings.task_retry_chunk_max,
 )
@@ -125,7 +142,7 @@ async def transcription_chunk_task(message: dict[str, Any]) -> None:
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
         if settings.billing_enabled:
-            billing = TranscriptionBillingAdapter(
+            billing: TranscriptionBillingPort = TranscriptionBillingAdapter(
                 build_billing_service(session),
                 cost_per_minute=settings.billing_transcription_cost_per_minute,
             )
@@ -139,6 +156,22 @@ async def transcription_chunk_task(message: dict[str, Any]) -> None:
             asr_call_limiter=get_asr_call_limiter(),
             billing=billing,
         )
+        await service.handle(envelope, payload)
+
+
+@broker.task(
+    task_name=MessageType.TRANSCRIPTION_CLEANUP_V1,
+    retry_on_error=True,
+    max_retries=settings.task_retry_cleanup_max,
+)
+async def transcription_cleanup_task(message: dict[str, Any]) -> None:
+    envelope = MessageEnvelope.model_validate(message)
+    payload = CleanupPayload.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=settings.queue_name_cleanup)
+
+    async with SessionFactory() as session:
+        repository = SqlAlchemyTranscriptionRepository(session)
+        service = CleanupWorkerService(repository=repository)
         await service.handle(envelope, payload)
 
 
@@ -221,13 +254,19 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
 
     async with SessionFactory() as session:
         ai_client = get_ai_client()
+        # Shared sectioner for long-audio safety across all intelligence features.
+        sectioner = TranscriptSectioner(
+            token_counter=build_token_counter(),
+            max_tokens=settings.text_section_max_tokens,
+            overlap_tokens=settings.text_section_overlap_tokens,
+        )
         service = IntelligenceRunWorkerService(
             intelligence_repository=SqlAlchemyIntelligenceRepository(session),
             transcription_repository=SqlAlchemyTranscriptionRepository(session),
-            summary_generator=SummaryGenerator(ai_client=ai_client),
-            tasks_generator=TasksGenerator(ai_client=ai_client),
-            translation_generator=TranslationGenerator(ai_client=ai_client),
-            chapters_generator=ChaptersGenerator(ai_client=ai_client),
+            summary_generator=SummaryGenerator(ai_client=ai_client, sectioner=sectioner),
+            tasks_generator=TasksGenerator(ai_client=ai_client, sectioner=sectioner),
+            translation_generator=TranslationGenerator(ai_client=ai_client, sectioner=sectioner),
+            chapters_generator=ChaptersGenerator(ai_client=ai_client, sectioner=sectioner),
             billing_service=build_billing_service(session),
         )
         await service.handle(envelope, payload)

@@ -185,11 +185,19 @@ class CreditBalanceInfo(BaseModel):
 
 
 class PlanFeatures(BaseModel):
-    """Plan features."""
+    """Public, canonical plan features with safe legacy-row normalization.
 
-    ai_features_enabled: bool
-    requests_per_hour: int
-    concurrent_jobs: int
+    Canonical catalog rows are written by migration ``0021`` with all fields
+    below. Older rows can contain presentation-only keys such as ``api_access``
+    and ``max_duration_minutes``; retain their useful overlapping fields while
+    supplying restrictive defaults for canonical fields they do not define.
+    This keeps the API readable during migration without making legacy data a
+    second catalog source of truth.
+    """
+
+    ai_features_enabled: bool = False
+    requests_per_hour: int = 0
+    concurrent_jobs: int = 1
     priority_processing: bool = False
 
 

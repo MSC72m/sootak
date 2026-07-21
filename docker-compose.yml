@@ -83,14 +83,12 @@ services:
       CHUNK_TARGET_SEC: ${CHUNK_TARGET_SEC:-25}
       CHUNK_MAX_SEC: ${CHUNK_MAX_SEC:-40}
       CHUNK_SEARCH_RADIUS_SEC: ${CHUNK_SEARCH_RADIUS_SEC:-6}
-      CHUNK_SILENCE_NOISE_DB: ${CHUNK_SILENCE_NOISE_DB:-38}
-      CHUNK_SILENCE_MIN_DURATION_SEC: ${CHUNK_SILENCE_MIN_DURATION_SEC:-0.25}
       ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://api.openai.com/v1}
       ASR_API_KEY: ${ASR_API_KEY:-}
       ASR_MODEL: ${ASR_MODEL:-whisper-1}
       ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
       REDIS_ENABLED: ${REDIS_ENABLED:-true}
-      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_HOST: redis
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
@@ -113,7 +111,7 @@ services:
       PYTHONPATH: /app/src
     volumes:
       - .:/app
-    command: sh -c "alembic upgrade head && uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "alembic upgrade heads && uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000"
 
   worker:
     build:
@@ -170,14 +168,12 @@ services:
       CHUNK_TARGET_SEC: ${CHUNK_TARGET_SEC:-25}
       CHUNK_MAX_SEC: ${CHUNK_MAX_SEC:-40}
       CHUNK_SEARCH_RADIUS_SEC: ${CHUNK_SEARCH_RADIUS_SEC:-6}
-      CHUNK_SILENCE_NOISE_DB: ${CHUNK_SILENCE_NOISE_DB:-38}
-      CHUNK_SILENCE_MIN_DURATION_SEC: ${CHUNK_SILENCE_MIN_DURATION_SEC:-0.25}
       ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://api.openai.com/v1}
       ASR_API_KEY: ${ASR_API_KEY:-}
       ASR_MODEL: ${ASR_MODEL:-whisper-1}
       ASR_TIMEOUT_SEC: ${ASR_TIMEOUT_SEC:-120}
       REDIS_ENABLED: ${REDIS_ENABLED:-true}
-      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_HOST: redis
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
@@ -256,7 +252,7 @@ services:
       S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
       S3_BOOTSTRAP_BUCKET_ON_STARTUP: ${S3_BOOTSTRAP_BUCKET_ON_STARTUP:-true}
       REDIS_ENABLED: ${REDIS_ENABLED:-true}
-      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_HOST: redis
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

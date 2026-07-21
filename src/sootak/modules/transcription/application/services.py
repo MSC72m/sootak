@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+from typing import Literal
 
 from sootak.app.api.schemas import (
     CancelTranscriptionResponse,
@@ -299,11 +300,17 @@ class TranscriptionService:
         if entity.status != TranscriptionStatus.COMPLETED or not entity.raw_complete_text:
             raise ConflictError("final transcription is not ready")
         completed_at = entity.completed_at or utcnow()
+        # Prefer cleaned text if cleanup was successful; fall back to raw.
+        output_type: Literal["raw_complete", "cleaned_complete"] = "raw_complete"
+        text = entity.raw_complete_text
+        if entity.cleaned_complete_text and entity.cleanup_status == "ok":
+            output_type = "cleaned_complete"
+            text = entity.cleaned_complete_text
         return ResultResponse(
             transcription_id=entity.id,
             status=entity.status,
-            output_type="raw_complete",
-            text=entity.raw_complete_text,
+            output_type=output_type,
+            text=text,
             completed_at=completed_at,
         )
 
@@ -407,8 +414,11 @@ class TranscriptionService:
                 chunk_id=chunk.chunk_id,
                 chunk_index=chunk.chunk_index,
                 chunk_object_key=chunk.chunk_object_key,
-                start_sec=chunk.start_sec,
-                end_sec=chunk.end_sec,
+                core_start_sec=chunk.core_start_sec,
+                core_end_sec=chunk.core_end_sec,
+                decode_start_sec=chunk.decode_start_sec,
+                decode_end_sec=chunk.decode_end_sec,
+                boundary_after=chunk.boundary_after,
                 language_hint=None,
                 trace_id=trace_id,
             )

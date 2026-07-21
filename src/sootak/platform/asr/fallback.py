@@ -8,8 +8,11 @@ it (``TimeoutError``/``OSError`` -> retryable; anything else -> terminal).
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
-from sootak.platform.asr.contracts import AsrAdapter
+
+if TYPE_CHECKING:
+    from sootak.platform.asr.contracts import AsrAdapter, AsrTranscriptionResult
 
 
 logger = logging.getLogger(__name__)
@@ -25,14 +28,22 @@ class FallbackAsrAdapter:
             raise ValueError("FallbackAsrAdapter requires at least one adapter")
         self._adapters = adapters
 
-    async def transcribe_file(self, *, file_path: str, language_hint: str | None) -> str:
+    async def transcribe_file(
+        self,
+        *,
+        file_path: str,
+        language_hint: str | None,
+        dictionary_terms: tuple[str, ...] = (),
+    ) -> AsrTranscriptionResult:
         last_exc: Exception | None = None
         for index, adapter in enumerate(self._adapters):
             try:
                 return await adapter.transcribe_file(
-                    file_path=file_path, language_hint=language_hint
+                    file_path=file_path,
+                    language_hint=language_hint,
+                    dictionary_terms=dictionary_terms,
                 )
-            except Exception as exc:  # noqa: BLE001 - deliberately try the next leg
+            except Exception as exc:
                 last_exc = exc
                 logger.warning(
                     "asr provider leg failed; trying fallback",

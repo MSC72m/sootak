@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from httpx import ASGITransport, AsyncClient
 import pytest
@@ -79,7 +79,7 @@ async def authed_user(db_session: AsyncSession) -> dict[str, str]:
             plan_id="plan_pro_test",
             status="active",
             started_at=datetime.now(UTC),
-            expires_at=datetime.now(UTC),
+            expires_at=datetime.now(UTC) + timedelta(days=30),
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )

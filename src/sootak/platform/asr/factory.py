@@ -9,6 +9,8 @@ def _build_single(provider: str, model: str) -> AsrAdapter:
     if provider in ("openai_whisper", "scribe_v2"):
         return OpenAiAsrAdapter(model=model, provider=provider)
     if provider == "whisper_cpp":
+        if not get_settings().asr_whisper_cpp_enabled:
+            raise ValidationError("ASR_WHISPER_CPP_ENABLED is required for whisper_cpp")
         from sootak.platform.asr.whisper_cpp import WhisperCppAsrAdapter
 
         return WhisperCppAsrAdapter()

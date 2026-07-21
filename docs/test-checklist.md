@@ -74,7 +74,7 @@ Use this checklist before deploying to production to ensure code quality and sta
 
 - [ ] **Test database migrations**
   ```bash
-  alembic upgrade head
+  alembic upgrade heads
   ```
   - [ ] All migrations apply successfully
   - [ ] No migration errors

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     rabbitmq_url: str = "amqp://admin:admin@localhost:5672/"
     queue_name_prepare: str = "q.transcription.prepare"
     queue_name_chunk: str = "q.transcription.chunk"
+    queue_name_cleanup: str = "q.transcription.cleanup"
     queue_name_adapter_bale_orchestrate: str = "q.adapter.bale.orchestrate"
     queue_name_adapter_bale_delivery: str = "q.adapter.bale.delivery"
     queue_name_adapter_bale_media_ingest: str = "q.adapter.bale.media.ingest"
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
 
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7
+    task_retry_cleanup_max: int = 3
 
     s3_bucket_name: str = "voice-messages"
     s3_region: str = "us-east-1"
@@ -66,14 +68,12 @@ class Settings(BaseSettings):
     chunk_target_sec: float = 15.0
     chunk_max_sec: float = 40.0
     chunk_search_radius_sec: float = 7.0
-    chunk_silence_noise_db: float = -38.0
-    chunk_silence_min_duration_sec: float = 0.25
 
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
     asr_model: str = "scribe_v2"
     asr_timeout_sec: int = 120
-    asr_provider: Literal["openai_whisper", "scribe_v2"] = "openai_whisper"
+    asr_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp"] = "openai_whisper"
     asr_fallback_on_error: bool = False
     asr_rate_limit_enabled: bool = True
     asr_rate_limit_refresh_sec: int = 3
@@ -95,6 +95,7 @@ class Settings(BaseSettings):
     # seekable output is what makes 12-18h audio safe (root-cause OOM fix).
     asr_normalize_enabled: bool = True
     asr_ffmpeg_binary: str = "ffmpeg"
+    asr_ffprobe_binary: str = "ffprobe"
     asr_normalize_sample_rate: int = 16000
     asr_normalize_channels: int = 1
     asr_ffmpeg_timeout_sec: float = 3600.0
@@ -113,12 +114,18 @@ class Settings(BaseSettings):
     asr_speech_gate_window_peak: float = 0.02
     asr_speech_gate_strong_rms: float = 0.006
 
-    # --- ASR quality pipeline: VAD backend (Mechanism 5) ------------------ #
-    # Boundary/segment detection backend. "energy" is the dependency-free
-    # default; "webrtc" uses the already-vendored webrtcvad. Silero (torch) is
-    # intentionally left as a future seam to avoid a heavy dependency.
-    asr_vad_backend: Literal["energy", "webrtc"] = "energy"
-    asr_vad_webrtc_mode: int = 2
+    # --- ASR quality pipeline: Silero VAD and forced-boundary ownership ----- #
+    # The only production segmentation backend. The model artifact is provisioned
+    # with the worker image; missing/incompatible models fail preparation loudly.
+    asr_silero_vad_model_path: str = "models/silero-vad.onnx"
+    asr_silero_vad_threshold: float = 0.50
+    asr_silero_vad_exit_threshold: float = 0.35
+    asr_silero_vad_min_speech_sec: float = 0.25
+    asr_silero_vad_min_silence_sec: float = 0.25
+    asr_silero_vad_speech_pad_sec: float = 0.15
+    asr_silero_vad_merge_gap_sec: float = 0.30
+    # Applied only at an unavoidable forced cut; never across a Silero gap.
+    asr_forced_split_overlap_sec: float = 0.75
 
     # --- ASR quality pipeline: provider fallback (Mechanisms 17-19) ------- #
     # Primary is ``asr_provider`` (above). When fallback is enabled the chain is
@@ -132,6 +139,7 @@ class Settings(BaseSettings):
     # Self-hosted whisper.cpp HTTP server (Mechanism 18). Disabled by default.
     asr_whisper_cpp_enabled: bool = False
     asr_whisper_cpp_url: str = "http://127.0.0.1:8178"
+    asr_whisper_cpp_model: str = "ggml-large-v3-turbo.bin"
     asr_whisper_cpp_timeout_sec: float = 300.0
 
     # --- ASR quality pipeline: LLM cleanup (Mechanisms 10-12) ------------- #
@@ -142,6 +150,17 @@ class Settings(BaseSettings):
     # Language policy for cleanup instructions: "auto" derives from the job's
     # language hint; "fa"/"en" force a specific instruction set.
     asr_cleanup_language_policy: Literal["auto", "fa", "en"] = "auto"
+
+    # --- Optional dictation quality/product mechanisms (7, 8, 14, 16) ---- #
+    # Global defaults are intentionally config-backed until per-user dictionary
+    # storage is introduced. Comma-separated terms preserve preferred spellings.
+    asr_dictionary_terms: str = ""
+    asr_dictionary_prompt_max_chars: int = 900
+    # JSON object of spoken trigger -> replacement text; expanded only after
+    # cleanup, and its triggers are included in ASR dictionary hints.
+    asr_snippets_json: str = "{}"
+    asr_agent_enabled: bool = False
+    asr_agent_name: str = ""
 
     # --- Shared token-aware transcript sectioning (platform/text) --------- #
     # Used by cleanup AND the intelligence features so a 15s clip and an 18h

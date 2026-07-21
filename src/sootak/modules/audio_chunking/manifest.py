@@ -17,18 +17,20 @@ def build_manifest(
         "chunks": [
             {
                 "index": c.index,
-                "start_sec": c.start_sec,
-                "end_sec": c.end_sec,
-                "duration_sec": c.duration_sec,
-                "cut_reason": c.cut_reason,
-                "selected_candidate_source": c.selected_candidate_source,
-                "selected_candidate_confidence": c.selected_candidate_confidence,
+                "core_start_sec": c.core_start_sec,
+                "core_end_sec": c.core_end_sec,
+                "decode_start_sec": c.decode_start_sec,
+                "decode_end_sec": c.decode_end_sec,
+                "core_duration_sec": c.core_duration_sec,
+                "decode_duration_sec": c.decode_duration_sec,
+                "boundary_after": c.boundary_after,
+                "selected_gap_confidence": c.selected_gap_confidence,
             }
             for c in chunks
         ],
         "metrics": {
             "total_chunks": len(chunks),
-            "forced_cut_count": sum(1 for c in chunks if c.cut_reason == "forced_max"),
+            "forced_cut_count": sum(1 for c in chunks if c.boundary_after == "forced"),
         },
     }
 

@@ -30,6 +30,9 @@ broker.add_middlewares(
 broker.with_queue(Queue(name=settings.queue_name_prepare, routing_key=settings.queue_name_prepare))
 broker.with_queue(Queue(name=settings.queue_name_chunk, routing_key=settings.queue_name_chunk))
 broker.with_queue(
+    Queue(name=settings.queue_name_cleanup, routing_key=settings.queue_name_cleanup)
+)
+broker.with_queue(
     Queue(
         name=settings.queue_name_adapter_bale_orchestrate,
         routing_key=settings.queue_name_adapter_bale_orchestrate,
