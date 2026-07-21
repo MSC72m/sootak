@@ -36,6 +36,7 @@ class BillingService:
         self,
         session: AsyncSession,
         event_publisher: EventPublisherPort | None = None,
+        usage_cost_recorder: Any = None,
         *,
         config: SettingsPort,
         clock: ClockPort,
@@ -49,6 +50,7 @@ class BillingService:
         )
         self._settings: SettingsPort = config
         self._event_publisher = event_publisher
+        self._usage_cost_recorder = usage_cost_recorder
 
     async def _publish(self, event: Any) -> None:
         """Publish a domain event through the injected publisher.
@@ -264,6 +266,9 @@ class BillingService:
         reservation_id: str,
         actual_amount: int,
         reason: DeductionReason = DeductionReason.TRANSCRIPTION,
+        *,
+        # Optional cost metadata for usage-cost ledger
+        cost_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Settle a held reservation: deduct the actual cost, release the rest.
 
@@ -271,10 +276,14 @@ class BillingService:
         path, releases the originally reserved hold, and writes a deduction
         ledger entry. Idempotent by ``reservation_id`` (double-settle is a no-op).
 
+        If ``cost_metadata`` is provided and a usage_cost_recorder is wired,
+        records an immutable usage-cost entry for pricing/margin analysis.
+
         Args:
             reservation_id: The reservation to settle.
             actual_amount: The actually-consumed credit amount to deduct.
             reason: Deduction reason recorded on the ledger entry.
+            cost_metadata: Optional dict with provider, model, tokens, latency, etc.
 
         Returns:
             The updated credit balance snapshot.
@@ -290,6 +299,39 @@ class BillingService:
             actual_amount,
             balance.total_credits,
         )
+
+        # Record usage-cost if metadata provided and recorder is wired
+        if cost_metadata and self._usage_cost_recorder:
+            try:
+                await self._usage_cost_recorder.record(
+                    user_id=balance.user_id,
+                    idempotency_key=f"cost:{reservation_id}",
+                    feature_type=cost_metadata.get("feature_type", reason.value),
+                    provider=cost_metadata.get("provider", "unknown"),
+                    model=cost_metadata.get("model", "unknown"),
+                    reference_id=cost_metadata.get("reference_id"),
+                    audio_duration_sec=cost_metadata.get("audio_duration_sec"),
+                    asr_request_count=cost_metadata.get("asr_request_count"),
+                    asr_retry_count=cost_metadata.get("asr_retry_count"),
+                    asr_latency_ms=cost_metadata.get("asr_latency_ms"),
+                    estimated_tokens=cost_metadata.get("estimated_tokens"),
+                    input_tokens=cost_metadata.get("input_tokens"),
+                    output_tokens=cost_metadata.get("output_tokens"),
+                    storage_bytes=cost_metadata.get("storage_bytes"),
+                    storage_retention_days=cost_metadata.get("storage_retention_days"),
+                    egress_bytes=cost_metadata.get("egress_bytes"),
+                    provider_cost=cost_metadata.get("provider_cost"),
+                    provider_currency=cost_metadata.get("provider_currency"),
+                    cost_toman=cost_metadata.get("cost_toman"),
+                    fx_rate=cost_metadata.get("fx_rate"),
+                    credits_charged=actual_amount,
+                    worker_cpu_sec=cost_metadata.get("worker_cpu_sec"),
+                    queue_wait_sec=cost_metadata.get("queue_wait_sec"),
+                    metadata=cost_metadata.get("metadata"),
+                )
+            except Exception:
+                logger.exception("Failed to record usage cost for %s", reservation_id)
+
         await self._check_low_balance_internal(balance.user_id, balance)
         return self._balance_snapshot(balance)
 

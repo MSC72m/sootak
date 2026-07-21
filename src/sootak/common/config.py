@@ -267,6 +267,12 @@ class Settings(BaseSettings):
     # (they were never charged).
     payment_pending_timeout_min: int = 30
 
+    # FX and payment cost configuration for cost observability
+    # 1 USD = this many Iranian Toman (IRR)
+    fx_usd_to_irr: float = 200000.0
+    # Payment gateway fee percentage (e.g., 0.02 for 2%)
+    payment_gateway_fee_percent: float = 0.0
+
     # Auth configuration
     jwt_secret: str = "change-me-in-production"
     jwt_expiration_hours: int = 24

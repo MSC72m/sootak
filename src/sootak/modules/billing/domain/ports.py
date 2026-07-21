@@ -213,6 +213,11 @@ class BillingConfig:
     # the reconciliation job (see PaymentService.reconcile_pending_payments).
     payment_pending_timeout_min: int = 30
 
+    # FX rate: 1 USD = IRR Toman (e.g., 420000 for 420,000 IRR/USD)
+    fx_usd_to_irr: float = 420000.0
+    # Payment gateway fee percentage (e.g., 0.02 for 2%)
+    payment_gateway_fee_percent: float = 0.0
+
 
 @runtime_checkable
 class SettingsPort(Protocol):
@@ -240,6 +245,8 @@ class SettingsPort(Protocol):
     zarinpal_callback_url: str
     bale_payment_provider_token: str
     payment_pending_timeout_min: int
+    fx_usd_to_irr: float
+    payment_gateway_fee_percent: float
 
 
 @runtime_checkable
@@ -315,3 +322,46 @@ class UnitOfWork(Protocol):
     async def commit(self) -> None: ...
 
     async def rollback(self) -> None: ...
+
+
+@runtime_checkable
+class UsageCostRecorderPort(Protocol):
+    """Port for recording immutable usage-cost ledger entries.
+
+    The billing service records cost entries when transcription or AI features
+    are settled. The concrete adapter writes to the ``usage_cost_records`` table.
+    """
+
+    async def record(
+        self,
+        *,
+        user_id: str,
+        idempotency_key: str,
+        feature_type: str,
+        provider: str,
+        model: str,
+        reference_id: str | None = None,
+        audio_duration_sec: float | None = None,
+        asr_request_count: int | None = None,
+        asr_retry_count: int | None = None,
+        asr_latency_ms: float | None = None,
+        estimated_tokens: int | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        storage_bytes: int | None = None,
+        storage_retention_days: float | None = None,
+        egress_bytes: int | None = None,
+        provider_cost: float | None = None,
+        provider_currency: str | None = None,
+        cost_toman: float | None = None,
+        fx_rate: float | None = None,
+        credits_charged: int | None = None,
+        payment_amount_toman: int | None = None,
+        payment_gateway_fee_toman: int | None = None,
+        credits_purchased: int | None = None,
+        worker_cpu_sec: float | None = None,
+        queue_wait_sec: float | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record an immutable usage-cost entry (idempotent)."""
+        ...

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -50,6 +51,12 @@ class PlanModel(BillingBase):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+    # Provider cost benchmarks (snapshot at plan creation, for margin calculation)
+    asr_cost_per_minute: Mapped[float | None] = mapped_column(Numeric(precision=8, scale=4), nullable=True)
+    ai_cost_per_1k_input_tokens: Mapped[float | None] = mapped_column(Numeric(precision=8, scale=4), nullable=True)
+    ai_cost_per_1k_output_tokens: Mapped[float | None] = mapped_column(Numeric(precision=8, scale=4), nullable=True)
+    storage_cost_per_gb_day: Mapped[float | None] = mapped_column(Numeric(precision=8, scale=4), nullable=True)
+    egress_cost_per_gb: Mapped[float | None] = mapped_column(Numeric(precision=8, scale=4), nullable=True)
 
 
 class SubscriptionModel(BillingBase):
@@ -324,3 +331,86 @@ class UsageEventModel(BillingBase):
         DateTime(timezone=True), server_default=func.now()
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UsageCostRecordModel(BillingBase):
+    """SQLAlchemy model for immutable usage-cost ledger.
+
+    Append-only audit trail capturing per-operation provider costs, token
+    usage, storage, and FX conversion for pricing and margin analysis.
+    Unlike operational_metrics (approximate buckets), this table is
+    idempotent-keyed, immutable, and captures invoice-grade inputs.
+    """
+
+    __tablename__ = "usage_cost_records"
+    __table_args__ = (
+        Index("ix_usage_cost_user_created", "user_id", "created_at"),
+        Index("ix_usage_cost_feature_created", "feature_type", "created_at"),
+        Index("ix_usage_cost_provider_created", "provider", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    user_id: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    # Feature type: transcription, ai_summary, ai_translation, ai_tasks, ai_chapters, payment, storage
+    feature_type: Mapped[str] = mapped_column(Text, nullable=False)
+    # Provider: openai, cohere, azure, silero, local-whisper, etc.
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    # Model identifier: gpt-4o-mini, whisper-1, Command-R+, etc.
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    # Reference to the job/transaction (transcription_id, run_id, transaction_id)
+    reference_id: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
+
+    # Usage quantities
+    audio_duration_sec: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    asr_request_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    asr_retry_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    asr_latency_ms: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    estimated_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Storage (bytes retained in S3)
+    storage_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    storage_retention_days: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    # Network egress (bytes sent to client)
+    egress_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    # Provider cost in provider's currency
+    provider_cost: Mapped[float | None] = mapped_column(Numeric(precision=12, scale=6), nullable=True)
+    provider_currency: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Converted cost in Toman (IRR)
+    cost_toman: Mapped[float | None] = mapped_column(Numeric(precision=12, scale=2), nullable=True)
+    # FX rate used (provider_currency -> IRT)
+    fx_rate: Mapped[float | None] = mapped_column(Numeric(precision=14, scale=8), nullable=True)
+
+    # Credits charged to user (if any)
+    credits_charged: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Payment details (for payment records)
+    payment_amount_toman: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payment_gateway_fee_toman: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    credits_purchased: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Infrastructure cost allocation (worker CPU seconds, queue time)
+    worker_cpu_sec: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    queue_wait_sec: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+
+    # Metadata
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class FxRateModel(BillingBase):
+    """SQLAlchemy model for FX rates (admin-managed, cached)."""
+
+    __tablename__ = "fx_rates"
+
+    currency_code: Mapped[str] = mapped_column(Text, primary_key=True)
+    rate_to_irr: Mapped[float] = mapped_column(Numeric(precision=14, scale=2), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)  # manual, api, cached

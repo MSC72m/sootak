@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,9 +36,11 @@ from sootak.modules.billing.infrastructure.models import (
     CreditExpirationModel,
     CreditLedgerModel,
     CreditReservationModel,
+    FxRateModel,
     PlanModel,
     SubscriptionModel,
     TransactionModel,
+    UsageCostRecordModel,
 )
 
 
@@ -888,7 +890,7 @@ def _credit_ledger_to_entity(row: CreditLedgerModel) -> CreditLedgerEntry:
         source=CreditSource(row.source),
         reference_id=row.reference_id,
         idempotency_key=row.idempotency_key,
-        metadata=row.metadata,
+        metadata=row.extra_data,
         created_at=row.created_at,
     )
 
@@ -973,3 +975,216 @@ def _transaction_to_entity(row: TransactionModel) -> Transaction:
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+class UsageCostRepository:
+    """Repository for immutable usage-cost ledger operations."""
+
+    def __init__(self, session: AsyncSession, *, id_generator: IdGeneratorPort):
+        self._session = session
+        self._ids: IdGeneratorPort = id_generator
+
+    async def record(
+        self,
+        *,
+        user_id: str,
+        idempotency_key: str,
+        feature_type: str,
+        provider: str,
+        model: str,
+        reference_id: str | None = None,
+        # Usage quantities
+        audio_duration_sec: float | None = None,
+        asr_request_count: int | None = None,
+        asr_retry_count: int | None = None,
+        asr_latency_ms: float | None = None,
+        estimated_tokens: int | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        # Storage
+        storage_bytes: int | None = None,
+        storage_retention_days: float | None = None,
+        egress_bytes: int | None = None,
+        # Provider cost
+        provider_cost: float | None = None,
+        provider_currency: str | None = None,
+        cost_toman: float | None = None,
+        fx_rate: float | None = None,
+        # Credits charged
+        credits_charged: int | None = None,
+        # Payment details
+        payment_amount_toman: int | None = None,
+        payment_gateway_fee_toman: int | None = None,
+        credits_purchased: int | None = None,
+        # Infrastructure
+        worker_cpu_sec: float | None = None,
+        queue_wait_sec: float | None = None,
+        # Metadata
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record an immutable usage-cost entry (idempotent)."""
+        # Check idempotency first
+        existing = await self._session.get(UsageCostRecordModel, idempotency_key)
+        if existing is not None:
+            return  # Already recorded
+
+        row = UsageCostRecordModel(
+            id=self._ids.new_id("ucr"),
+            idempotency_key=idempotency_key,
+            user_id=user_id,
+            feature_type=feature_type,
+            provider=provider,
+            model=model,
+            reference_id=reference_id,
+            audio_duration_sec=audio_duration_sec,
+            asr_request_count=asr_request_count,
+            asr_retry_count=asr_retry_count,
+            asr_latency_ms=asr_latency_ms,
+            estimated_tokens=estimated_tokens,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            storage_bytes=storage_bytes,
+            storage_retention_days=storage_retention_days,
+            egress_bytes=egress_bytes,
+            provider_cost=provider_cost,
+            provider_currency=provider_currency,
+            cost_toman=cost_toman,
+            fx_rate=fx_rate,
+            credits_charged=credits_charged,
+            payment_amount_toman=payment_amount_toman,
+            payment_gateway_fee_toman=payment_gateway_fee_toman,
+            credits_purchased=credits_purchased,
+            worker_cpu_sec=worker_cpu_sec,
+            queue_wait_sec=queue_wait_sec,
+            extra_data=metadata,
+        )
+        self._session.add(row)
+        await self._session.commit()
+
+    async def get_by_reference(
+        self,
+        reference_id: str,
+        feature_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get usage-cost records by reference_id (e.g., transcription_id)."""
+        stmt = select(UsageCostRecordModel).where(
+            UsageCostRecordModel.reference_id == reference_id
+        )
+        if feature_type:
+            stmt = stmt.where(UsageCostRecordModel.feature_type == feature_type)
+        result = await self._session.execute(stmt)
+        rows = result.scalars().all()
+        return [_usage_cost_to_dict(row) for row in rows]
+
+    async def get_by_user(
+        self,
+        user_id: str,
+        feature_type: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Get usage-cost records for a user."""
+        stmt = (
+            select(UsageCostRecordModel)
+            .where(UsageCostRecordModel.user_id == user_id)
+            .order_by(UsageCostRecordModel.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        if feature_type:
+            stmt = stmt.where(UsageCostRecordModel.feature_type == feature_type)
+        result = await self._session.execute(stmt)
+        rows = result.scalars().all()
+        return [_usage_cost_to_dict(row) for row in rows]
+
+    async def aggregate_cost_by_feature(
+        self,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Aggregate total cost and credits by feature_type for reporting."""
+        stmt = select(
+            UsageCostRecordModel.feature_type,
+            func.count(UsageCostRecordModel.id).label("record_count"),
+            func.coalesce(func.sum(UsageCostRecordModel.cost_toman), 0).label("total_cost_toman"),
+            func.coalesce(func.sum(UsageCostRecordModel.credits_charged), 0).label("total_credits_charged"),
+            func.coalesce(func.sum(UsageCostRecordModel.audio_duration_sec), 0).label("total_audio_sec"),
+            func.coalesce(func.sum(UsageCostRecordModel.input_tokens), 0).label("total_input_tokens"),
+            func.coalesce(func.sum(UsageCostRecordModel.output_tokens), 0).label("total_output_tokens"),
+        ).group_by(UsageCostRecordModel.feature_type)
+
+        if start_date:
+            stmt = stmt.where(UsageCostRecordModel.created_at >= start_date)
+        if end_date:
+            stmt = stmt.where(UsageCostRecordModel.created_at <= end_date)
+
+        result = await self._session.execute(stmt)
+        return [dict(row._mapping) for row in result]
+
+
+class FxRateRepository:
+    """Repository for FX rate operations."""
+
+    def __init__(self, session: AsyncSession):
+        self._session = session
+
+    async def get_rate(self, currency_code: str) -> float | None:
+        """Get FX rate for a currency (returns rate_to_irr)."""
+        row = await self._session.get(FxRateModel, currency_code)
+        return float(row.rate_to_irr) if row else None
+
+    async def set_rate(
+        self,
+        currency_code: str,
+        rate_to_irr: float,
+        source: str = "manual",
+    ) -> None:
+        """Set or update an FX rate."""
+        row = FxRateModel(
+            currency_code=currency_code,
+            rate_to_irr=rate_to_irr,
+            source=source,
+        )
+        self._session.add(row)
+        await self._session.commit()
+
+    async def get_all_rates(self) -> dict[str, float]:
+        """Get all FX rates."""
+        stmt = select(FxRateModel)
+        result = await self._session.execute(stmt)
+        return {row.currency_code: float(row.rate_to_irr) for row in result.scalars()}
+
+
+def _usage_cost_to_dict(row: UsageCostRecordModel) -> dict[str, Any]:
+    """Convert UsageCostRecordModel to dict for API response."""
+    return {
+        "id": row.id,
+        "idempotency_key": row.idempotency_key,
+        "user_id": row.user_id,
+        "feature_type": row.feature_type,
+        "provider": row.provider,
+        "model": row.model,
+        "reference_id": row.reference_id,
+        "audio_duration_sec": float(row.audio_duration_sec) if row.audio_duration_sec else None,
+        "asr_request_count": row.asr_request_count,
+        "asr_retry_count": row.asr_retry_count,
+        "asr_latency_ms": float(row.asr_latency_ms) if row.asr_latency_ms else None,
+        "estimated_tokens": row.estimated_tokens,
+        "input_tokens": row.input_tokens,
+        "output_tokens": row.output_tokens,
+        "storage_bytes": row.storage_bytes,
+        "storage_retention_days": float(row.storage_retention_days) if row.storage_retention_days else None,
+        "egress_bytes": row.egress_bytes,
+        "provider_cost": float(row.provider_cost) if row.provider_cost else None,
+        "provider_currency": row.provider_currency,
+        "cost_toman": float(row.cost_toman) if row.cost_toman else None,
+        "fx_rate": float(row.fx_rate) if row.fx_rate else None,
+        "credits_charged": row.credits_charged,
+        "payment_amount_toman": row.payment_amount_toman,
+        "payment_gateway_fee_toman": row.payment_gateway_fee_toman,
+        "credits_purchased": row.credits_purchased,
+        "worker_cpu_sec": float(row.worker_cpu_sec) if row.worker_cpu_sec else None,
+        "queue_wait_sec": float(row.queue_wait_sec) if row.queue_wait_sec else None,
+        "extra_data": row.extra_data,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }

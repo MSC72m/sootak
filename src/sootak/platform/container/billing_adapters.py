@@ -75,6 +75,8 @@ def build_billing_config(settings: Any) -> BillingConfig:
         zarinpal_callback_url=settings.zarinpal_callback_url,
         bale_payment_provider_token=settings.bale_payment_provider_token,
         payment_pending_timeout_min=settings.payment_pending_timeout_min,
+        fx_usd_to_irr=settings.fx_usd_to_irr,
+        payment_gateway_fee_percent=settings.payment_gateway_fee_percent,
     )
 
 
@@ -191,6 +193,7 @@ def build_billing_service(
     *,
     settings: Settings | None = None,
     event_publisher: EventPublisherPort | None = None,
+    usage_cost_recorder: Any = None,
 ) -> BillingService:
     """Build a fully-wired :class:`BillingService` from a session."""
     from sootak.modules.billing.application.services import BillingService
@@ -198,6 +201,7 @@ def build_billing_service(
     return BillingService(
         session,
         event_publisher=event_publisher,
+        usage_cost_recorder=usage_cost_recorder,
         config=billing_config(settings),
         clock=billing_clock(),
         id_generator=billing_id_generator(),
@@ -299,3 +303,10 @@ def build_billing_repository(session: AsyncSession) -> BillingRepository:
     return BillingRepository(
         session, clock=billing_clock(), id_generator=billing_id_generator()
     )
+
+
+def build_usage_cost_repository(session: AsyncSession):
+    """Build a :class:`UsageCostRepository` with the shared id generator."""
+    from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
+
+    return UsageCostRepository(session, id_generator=billing_id_generator())

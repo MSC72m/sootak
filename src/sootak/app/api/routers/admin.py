@@ -1,17 +1,25 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, status
+from fastapi import APIRouter, Body, Depends, Query, status
 
-from sootak.app.api.dependencies import get_asr_limit_provider, get_db_metrics_store
+from sootak.app.api.dependencies import get_asr_limit_provider, get_db_metrics_store, get_db_session
 from sootak.app.api.schemas_admin import (
     AsrLimitResponse,
+    CostAggregationListResponse,
+    CostAggregationResponse,
     DeleteAsrLimitResponse,
+    FxRateListResponse,
+    FxRateResponse,
     MetricRowResponse,
     MetricsListResponse,
     UpsertAsrLimitRequest,
+    UpsertFxRateRequest,
+    UsageCostListResponse,
+    UsageCostRecordResponse,
 )
 from sootak.common.config import get_settings
 from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
+from sootak.platform.db.session import AsyncSession
 from sootak.platform.metrics.store import DbMetricsStore
 
 
@@ -101,4 +109,88 @@ async def list_metrics(
             )
             for row in rows
         ]
+    )
+
+
+@router.get("/usage-cost", response_model=UsageCostListResponse, status_code=status.HTTP_200_OK)
+async def list_usage_cost(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    user_id: str | None = None,
+    feature_type: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> UsageCostListResponse:
+    from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
+
+    repo = UsageCostRepository(session, id_generator=lambda p: f"{p}{id(session)}")
+    if user_id:
+        records = await repo.get_by_user(user_id=user_id, feature_type=feature_type, limit=limit, offset=offset)
+    else:
+        records = []
+    return UsageCostListResponse(
+        items=[UsageCostRecordResponse(**r) for r in records],
+        total_count=len(records),
+    )
+
+
+@router.get("/usage-cost/aggregate", response_model=CostAggregationListResponse, status_code=status.HTTP_200_OK)
+async def aggregate_usage_cost(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    start_date: str | None = Query(None, description="ISO datetime start"),
+    end_date: str | None = Query(None, description="ISO datetime end"),
+) -> CostAggregationListResponse:
+    from datetime import datetime
+
+    from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
+
+    start = datetime.fromisoformat(start_date) if start_date else None
+    end = datetime.fromisoformat(end_date) if end_date else None
+
+    repo = UsageCostRepository(session, id_generator=lambda p: f"{p}{id(session)}")
+    aggregates = await repo.aggregate_cost_by_feature(start_date=start, end_date=end)
+    return CostAggregationListResponse(
+        items=[
+            CostAggregationResponse(
+                feature_type=str(row["feature_type"]),
+                record_count=int(row["record_count"]),
+                total_cost_toman=float(row["total_cost_toman"]),
+                total_credits_charged=int(row["total_credits_charged"]),
+                total_audio_sec=float(row["total_audio_sec"]),
+                total_input_tokens=int(row["total_input_tokens"]),
+                total_output_tokens=int(row["total_output_tokens"]),
+            )
+            for row in aggregates
+        ]
+    )
+
+
+@router.get("/fx-rates", response_model=FxRateListResponse, status_code=status.HTTP_200_OK)
+async def list_fx_rates(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> FxRateListResponse:
+    from sootak.modules.billing.infrastructure.repositories import FxRateRepository
+
+    repo = FxRateRepository(session)
+    rates = await repo.get_all_rates()
+    return FxRateListResponse(
+        items=[
+            FxRateResponse(currency_code=code, rate_to_irr=rate, source="db")
+            for code, rate in rates.items()
+        ]
+    )
+
+
+@router.put("/fx-rates", response_model=FxRateResponse, status_code=status.HTTP_200_OK)
+async def upsert_fx_rate(
+    body: Annotated[UpsertFxRateRequest, Body(...)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> FxRateResponse:
+    from sootak.modules.billing.infrastructure.repositories import FxRateRepository
+
+    repo = FxRateRepository(session)
+    await repo.set_rate(body.currency_code, body.rate_to_irr, body.source)
+    return FxRateResponse(
+        currency_code=body.currency_code,
+        rate_to_irr=body.rate_to_irr,
+        source=body.source,
     )
