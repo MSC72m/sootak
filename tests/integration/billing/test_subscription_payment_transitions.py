@@ -14,8 +14,14 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.entities import (
     DowngradeNotAllowedError,
     SubscriptionRequiredError,
+    Transaction,
 )
-from sootak.modules.billing.domain.enums import AIFeatureType
+from sootak.modules.billing.domain.enums import (
+    AIFeatureType,
+    PaymentMethod,
+    TransactionStatus,
+    TransactionType,
+)
 from sootak.modules.billing.domain.ports import (
     BillingConfig,
     PaymentCallbackResult,
@@ -309,3 +315,40 @@ async def test_g_ai_entitlement_freezes_then_reactivation_allows(harness_db_sess
     assert (await e.check_ai_feature_entitlement("g", AIFeatureType.SUMMARY))[
         "required_credits"
     ] == cfg().billing_ai_summary_cost
+
+
+async def test_legacy_pending_downgrade_completion_is_failed_without_credit_or_plan_change(
+    harness_db_session: Any,
+) -> None:
+    now = datetime.now(UTC)
+    basic, pro = await seed(
+        harness_db_session,
+        "legacy-downgrade",
+        subscription=(
+            create_test_plan(plan_id="pro-legacy-downgrade", tier="pro"),
+            "active",
+            now + timedelta(days=10),
+            None,
+        ),
+    )
+    # Seed a transaction as it existed before initiation downgrade hardening.
+    transaction = Transaction(
+        id="txn-legacy-downgrade", user_id="legacy-downgrade",
+        type=TransactionType.SUBSCRIPTION, plan_id=basic.id,
+        amount_toman=basic.price_toman, credits_added=basic.credits,
+        payment_method=PaymentMethod.ZARINPAL, status=TransactionStatus.PENDING,
+    )
+    await service(harness_db_session)._transaction_repo.create_transaction(transaction)
+    await harness_db_session.commit()
+
+    outcome = await service(harness_db_session)._complete_transaction(transaction, {"amount": 10000})
+    assert outcome is None
+    persisted = await harness_db_session.get(TransactionModel, transaction.id)
+    subscription = (await harness_db_session.execute(
+        select(SubscriptionModel).where(SubscriptionModel.user_id == "legacy-downgrade")
+    )).scalar_one()
+    balance = await harness_db_session.get(CreditBalanceModel, "legacy-downgrade")
+    assert persisted.status == TransactionStatus.FAILED.value
+    assert "downgrade denied" in persisted.error_message
+    assert subscription.plan_id == pro.id
+    assert balance is None or balance.total_credits == 0

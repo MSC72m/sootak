@@ -830,6 +830,10 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
 
 async def run_ingress() -> None:
     logging.basicConfig(level=logging.INFO)
+    # httpx INFO logs include full request URLs. Bale uploads use presigned S3
+    # URLs whose query parameters are bearer-like credentials, so keep transport
+    # request logging out of normal service logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = get_settings()
     delay_sec = 1.0
     await broker.startup()

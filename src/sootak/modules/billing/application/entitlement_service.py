@@ -3,6 +3,7 @@
 import logging
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.billing.domain.entities import (
@@ -16,6 +17,7 @@ from sootak.modules.billing.domain.ports import (
     RateLimiterPort,
     SettingsPort,
 )
+from sootak.modules.billing.infrastructure.models import CreditExpirationModel
 from sootak.modules.billing.infrastructure.repositories import (
     BillingRepository,
     PlanRepository,
@@ -80,6 +82,7 @@ class EntitlementService:
         self._plan_repo = PlanRepository(session, clock=clock)
         self._subscription_repo = SubscriptionRepository(session, clock=clock)
         self._settings: SettingsPort = config
+        self._clock = clock
         self._rate_limiter = rate_limiter
 
     async def check_transcription_entitlement(
@@ -98,16 +101,30 @@ class EntitlementService:
         Raises:
             InsufficientCreditsError: If user has insufficient credits
         """
-        # A balance is preserved but frozen unless an active/grace subscription exists.
-        await self._require_active_or_grace_subscription(user_id)
-        # Calculate required credits
+        # Calculate required credits before deciding whether the narrowly scoped
+        # welcome-credit path can apply.
         cost_per_minute = self._settings.billing_transcription_cost_per_minute
         duration_minutes = estimated_duration_sec / 60.0
         required_credits = max(1, int(duration_minutes * cost_per_minute))
 
-        # Get user's balance
+        # Get user's balance. Reservation remains independently atomic in the
+        # billing repository; this is an entitlement pre-check only.
         balance = await self._billing_repo.get_or_create_credit_balance(user_id)
         available_credits = balance.available_credits
+        subscription = await self._subscription_repo.get_user_subscription(user_id)
+        active_or_grace = subscription is not None and (
+            subscription.is_active() or subscription.is_in_grace_period()
+        )
+        if not active_or_grace and (
+            subscription is not None
+            or not await self._has_spendable_welcome_credits(
+                user_id, required_credits, available_credits
+            )
+        ):
+            # A user without any subscription may spend only currently unexpired
+            # welcome credits, and only for transcription. Cap bucket credits by
+            # available balance so credits already reserved cannot be reused.
+            raise SubscriptionRequiredError("An active or grace subscription is required")
 
         # Check sufficient credits
         if available_credits < required_credits:
@@ -286,6 +303,31 @@ class EntitlementService:
             subscription.is_active() or subscription.is_in_grace_period()
         ):
             raise SubscriptionRequiredError("An active or grace subscription is required")
+
+    async def _has_spendable_welcome_credits(
+        self, user_id: str, required_credits: int, available_credits: int
+    ) -> bool:
+        """Whether unexpired welcome buckets can cover this transcription.
+
+        ``available_credits`` accounts for active reservations; the source
+        buckets establish that this no-subscription spend is welcome-only.
+        """
+        welcome_credits = await self._session.scalar(
+            select(func.coalesce(func.sum(CreditExpirationModel.credits), 0)).where(
+                CreditExpirationModel.user_id == user_id,
+                CreditExpirationModel.source == "welcome",
+                CreditExpirationModel.is_expired.is_(False),
+                CreditExpirationModel.expires_at > self._clock.now(),
+            )
+        )
+        # A trial is valid only while the entire spendable balance is welcome
+        # credit. This keeps the later atomic reservation/settlement source-
+        # agnostic without ever allowing a mixed paid+welcome balance to spend
+        # frozen paid credits after a subscription ends.
+        return (
+            int(welcome_credits or 0) == available_credits
+            and available_credits >= required_credits
+        )
 
     async def _get_user_plan(self, user_id: str):
         """Internal method to get user's plan."""

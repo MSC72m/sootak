@@ -9,16 +9,22 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from sootak.common.clock import SystemClock
 from sootak.modules.billing.application.entitlement_service import EntitlementService
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.entities import SubscriptionRequiredError
-from sootak.modules.billing.domain.enums import PlanTier, SubscriptionStatus
+from sootak.modules.billing.domain.enums import (
+    AIFeatureType,
+    CreditSource,
+    PlanTier,
+    SubscriptionStatus,
+)
 from sootak.modules.billing.domain.ports import BillingConfig
 from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
+    CreditExpirationModel,
     PlanModel,
     SubscriptionModel,
 )
@@ -121,3 +127,80 @@ async def test_overdue_active_subscription_cannot_spend_when_expiry_scheduler_is
     balance = await db_session.get(CreditBalanceModel, "spend-overdue-active")
     assert balance is not None
     assert balance.total_credits == 77
+
+
+@pytest.mark.billing
+async def test_no_subscription_can_spend_only_unexpired_welcome_credits_for_transcription(
+    db_session,
+) -> None:
+    user_id = "spend-welcome"
+    await _seed(db_session, user_id, None)
+    await db_session.execute(
+        update(CreditBalanceModel)
+        .where(CreditBalanceModel.user_id == user_id)
+        .values(total_credits=20)
+    )
+    db_session.add_all([
+        CreditExpirationModel(
+            id="welcome-live", user_id=user_id, credits=20,
+            expires_at=datetime.now(UTC) + timedelta(days=1), source="welcome",
+        ),
+    ])
+    await db_session.commit()
+
+    entitlements = _entitlements(db_session)
+    allowed = await entitlements.check_transcription_entitlement(user_id, 60)
+    assert allowed["allowed"] is True
+    await entitlements._billing_repo.reserve(user_id, "welcome-reserve", 10)
+    assert (await db_session.get(CreditBalanceModel, user_id)).reserved_credits == 10
+    with pytest.raises(SubscriptionRequiredError):
+        await entitlements.check_ai_feature_entitlement(user_id, AIFeatureType.SUMMARY)
+    with pytest.raises(SubscriptionRequiredError):
+        await PaymentService(db_session, {}, config=BillingConfig(), clock=SystemClock(), id_generator=_Ids()).initiate_zarinpal_top_up(user_id, 1)
+
+
+@pytest.mark.billing
+async def test_no_subscription_expired_or_non_welcome_credits_remain_denied(db_session) -> None:
+    for user_id, source, expires_at in (
+        ("spend-welcome-expired", "welcome", datetime.now(UTC) - timedelta(days=1)),
+        ("spend-topup-only", "top_up", datetime.now(UTC) + timedelta(days=1)),
+    ):
+        await _seed(db_session, user_id, None)
+        await db_session.execute(
+            update(CreditBalanceModel)
+            .where(CreditBalanceModel.user_id == user_id)
+            .values(total_credits=20)
+        )
+        db_session.add(CreditExpirationModel(
+            id=f"expiration-{user_id}", user_id=user_id, credits=20,
+            expires_at=expires_at, source=source,
+        ))
+        await db_session.commit()
+        with pytest.raises(SubscriptionRequiredError):
+            await _entitlements(db_session).check_transcription_entitlement(user_id, 60)
+
+
+@pytest.mark.billing
+async def test_no_subscription_mixed_welcome_and_paid_balance_remains_frozen(db_session) -> None:
+    """Trial spend never leaks into a balance that also contains paid credit."""
+    user_id = "spend-mixed-balance"
+    await _seed(db_session, user_id, None)
+    await db_session.execute(
+        update(CreditBalanceModel)
+        .where(CreditBalanceModel.user_id == user_id)
+        .values(total_credits=30)
+    )
+    db_session.add_all([
+        CreditExpirationModel(
+            id="welcome-mixed", user_id=user_id, credits=20,
+            expires_at=datetime.now(UTC) + timedelta(days=1), source="welcome",
+        ),
+        CreditExpirationModel(
+            id="paid-mixed", user_id=user_id, credits=10,
+            expires_at=datetime.now(UTC) + timedelta(days=1), source="top_up",
+        ),
+    ])
+    await db_session.commit()
+
+    with pytest.raises(SubscriptionRequiredError):
+        await _entitlements(db_session).check_transcription_entitlement(user_id, 60)

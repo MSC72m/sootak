@@ -22,6 +22,10 @@ class TestEntitlementServiceTranscriptionCheck:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
@@ -47,6 +51,10 @@ class TestEntitlementServiceTranscriptionCheck:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
@@ -70,6 +78,10 @@ class TestEntitlementServiceTranscriptionCheck:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_billing_repo') as mock_billing:
             mock_billing.get_or_create_credit_balance = AsyncMock(return_value=MagicMock(
@@ -93,6 +105,10 @@ class TestEntitlementServiceAIFeatureCheck:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -122,6 +138,10 @@ class TestEntitlementServiceAIFeatureCheck:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -149,6 +169,10 @@ class TestEntitlementServiceAIFeatureCheck:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -182,6 +206,10 @@ class TestEntitlementServiceRateLimits:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock()
@@ -204,6 +232,10 @@ class TestEntitlementServiceRateLimits:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
@@ -224,6 +256,10 @@ class TestEntitlementServiceRateLimits:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None
@@ -312,6 +348,10 @@ class TestEntitlementServiceGetUserPlan:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_plan = MagicMock(
@@ -345,6 +385,10 @@ class TestEntitlementServiceGetUserPlan:
         service = build_entitlement_service(session)
         service._rate_limiter = None
         service._require_active_or_grace_subscription = AsyncMock()
+        active_subscription = MagicMock()
+        active_subscription.is_active.return_value = True
+        active_subscription.is_in_grace_period.return_value = False
+        service._subscription_repo.get_user_subscription = AsyncMock(return_value=active_subscription)
 
         with patch.object(service, '_get_user_plan') as mock_get_plan:
             mock_get_plan.return_value = None

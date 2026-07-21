@@ -721,8 +721,24 @@ class PaymentService:
             completion_action: str | None = None
             expires_at: datetime | None = None
             balance = None
+            denied_downgrade = False
             async with self._atomic_settlement():
-                if transaction.type == TransactionType.TOP_UP:
+                if transaction.type == TransactionType.SUBSCRIPTION and transaction.plan_id:
+                    plan = await self._plan_repo.get_plan(transaction.plan_id)
+                    if plan is None:
+                        raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
+                    if await self._is_active_or_grace_downgrade(transaction.user_id, plan):
+                        # This PENDING transaction predates initiation hardening.
+                        # Terminally deny it while holding its settlement lock;
+                        # no subscription or credit writes are staged.
+                        locked.status = TransactionStatus.FAILED.value
+                        locked.error_message = "downgrade denied at payment completion"
+                        locked.updated_at = self._clock.now()
+                        denied_downgrade = True
+
+                if denied_downgrade:
+                    pass
+                elif transaction.type == TransactionType.TOP_UP:
                     balance = await self._billing_service.add_credits(
                         user_id=transaction.user_id,
                         amount=transaction.credits_added,
@@ -753,16 +769,16 @@ class PaymentService:
                         user_id=transaction.user_id, plan=plan, transaction_id=transaction.id
                     )
 
-                # Flip status LAST on the locked row. Staged now, persisted by the
-                # single commit below. BUG-14: persist the gateway-issued ref_id in
-                # its dedicated column for receipts/reconciliation (Req 6.5).
-                locked.status = TransactionStatus.COMPLETED.value
-                locked.completed_at = self._clock.now()
-                locked.payment_gateway_response = gateway_response
-                ref_id = gateway_response.get("ref_id")
-                if ref_id is not None:
-                    locked.ref_id = str(ref_id)
-                locked.updated_at = self._clock.now()
+                # Flip status LAST on successful settlements only. A legacy
+                # downgrade is deliberately terminal FAILED instead.
+                if not denied_downgrade:
+                    locked.status = TransactionStatus.COMPLETED.value
+                    locked.completed_at = self._clock.now()
+                    locked.payment_gateway_response = gateway_response
+                    ref_id = gateway_response.get("ref_id")
+                    if ref_id is not None:
+                        locked.ref_id = str(ref_id)
+                    locked.updated_at = self._clock.now()
 
             # Single atomic commit — persists credits + subscription + status
             # together and releases the FOR UPDATE lock.
@@ -773,6 +789,10 @@ class PaymentService:
             # the callback caller marks/handles the failure.
             await self._session.rollback()
             raise
+
+        if denied_downgrade:
+            logger.warning("Denied legacy downgrade transaction at completion: %s", transaction.id)
+            return None
 
         logger.info(
             f"Transaction completed: transaction_id={transaction.id}, "
@@ -989,6 +1009,19 @@ class PaymentService:
         ):
             raise SubscriptionRequiredError("An active or grace subscription is required")
         return subscription
+
+    async def _is_active_or_grace_downgrade(self, user_id: str, target_plan: Any) -> bool:
+        """Check live subscription state again while settlement is row-locked."""
+        current_subscription = await self._subscription_repo.get_user_subscription(user_id)
+        if current_subscription is None or not (
+            current_subscription.is_active() or current_subscription.is_in_grace_period()
+        ):
+            return False
+        current_plan = await self._plan_repo.get_plan(current_subscription.plan_id)
+        if current_plan is None:
+            return False
+        ranks = {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}
+        return ranks[target_plan.tier] < ranks[current_plan.tier]
 
     async def _pending_or_allowed_plan_purchase(
         self, user_id: str, plan: Any
