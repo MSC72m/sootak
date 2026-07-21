@@ -769,6 +769,30 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
                 text="خطا در ارسال فاکتور پرداخت. لطفاً دوباره تلاش کنید.",
             )
 
+    @dp.callback_query(F.data == "show_topups")
+    async def on_show_topups(callback: CallbackQuery) -> None:
+        if callback.message is not None:
+            await _safe_callback_answer(callback, "در حال نمایش بسته‌ها")
+            await command_service.show_topups(chat_id=str(callback.message.chat.id))
+
+    @dp.callback_query(F.data.startswith("topup:"))
+    async def on_topup(callback: CallbackQuery) -> None:
+        if callback.message is not None and callback.data:
+            await _safe_callback_answer(callback, "انتخاب روش پرداخت")
+            await command_service.choose_topup_payment_method(chat_id=str(callback.message.chat.id), credits=int(callback.data.split(":", 1)[1]))
+
+    @dp.callback_query(F.data.startswith("topup_zp:"))
+    async def on_topup_zp(callback: CallbackQuery) -> None:
+        if callback.message is not None and callback.data:
+            await _safe_callback_answer(callback, "در حال ایجاد لینک پرداخت")
+            await command_service.purchase_topup_zarinpal(chat_id=str(callback.message.chat.id), credits=int(callback.data.split(":", 1)[1]))
+
+    @dp.callback_query(F.data.startswith("topup_bw:"))
+    async def on_topup_bw(callback: CallbackQuery) -> None:
+        if callback.message is not None and callback.data:
+            await _safe_callback_answer(callback, "در حال ارسال فاکتور")
+            await command_service.purchase_topup_bale_wallet(chat_id=str(callback.message.chat.id), credits=int(callback.data.split(":", 1)[1]))
+
     @dp.message(F.voice | F.audio | F.document)
     async def on_media(message: Message) -> None:
         await _process_media(

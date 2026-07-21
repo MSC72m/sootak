@@ -16,6 +16,10 @@ from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.pyav_analysis import load_mono_pcm16
 from sootak.modules.clients.bale.formatter import (
+from sootak.modules.billing.domain.entities import (
+    DowngradeNotAllowedError,
+    SubscriptionRequiredError,
+)
     _WELCOME_TEXT,
     BaleNavFormatter,
     BaleStatusFormatter,
@@ -47,6 +51,7 @@ from sootak.platform.container.billing_adapters import (
     build_billing_service,
     build_payment_service,
     build_plan_repository,
+    build_subscription_repository,
 )
 from sootak.platform.container.providers import get_publisher
 from sootak.platform.db.session import get_async_session
@@ -1021,6 +1026,63 @@ class BaleCommandService:
             await self._adapter.delivery.send_message(chat_id=chat_id, text=text, markup=markup)
             return
 
+    async def show_topups(self, *, chat_id: str) -> None:
+        """Offer configured top-up packs only while credits are spendable."""
+        async for session in get_async_session():
+            try:
+                subscription = await build_subscription_repository(session).get_user_subscription(_bale_user_id(chat_id))
+                if subscription is None or not (subscription.is_active() or subscription.is_in_grace_period()):
+                    raise SubscriptionRequiredError("subscription required")
+                options = get_settings().billing_top_up_options
+            except SubscriptionRequiredError:
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="برای خرید اعتبار ابتدا باید پلن فعال یا در دوره مهلت داشته باشید. لطفاً از /plans پلن تهیه یا تمدید کنید.", markup=None)
+                return
+            rows = [[DeliveryMarkupButton(label=f"{credits:,} اعتبار", action=f"topup:{credits}")] for credits in sorted(options)]
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="🪙 بسته اعتبار موردنظر را انتخاب کنید:", markup=DeliveryMarkup(rows=rows))
+
+    async def choose_topup_payment_method(self, *, chat_id: str, credits: int) -> None:
+        options = get_settings().billing_top_up_options
+        if credits not in options:
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="بسته اعتبار انتخاب‌شده معتبر نیست.", markup=None)
+            return
+        async for session in get_async_session():
+            try:
+                subscription = await build_subscription_repository(session).get_user_subscription(_bale_user_id(chat_id))
+                if subscription is None or not (subscription.is_active() or subscription.is_in_grace_period()):
+                    raise SubscriptionRequiredError("subscription required")
+            except SubscriptionRequiredError:
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="برای شارژ اعتبار ابتدا پلن خود را فعال یا تمدید کنید: /plans", markup=None)
+                return
+        await self._adapter.delivery.send_message(chat_id=chat_id, text=f"شارژ {credits:,} اعتبار ({options[credits]:,} تومان)\nروش پرداخت را انتخاب کنید:", markup=DeliveryMarkup(rows=[[DeliveryMarkupButton(label="💳 زرین‌پال", action=f"topup_zp:{credits}")], [DeliveryMarkupButton(label="👛 کیف پول بله", action=f"topup_bw:{credits}")]]))
+
+    async def purchase_topup_zarinpal(self, *, chat_id: str, credits: int) -> None:
+        async for session in get_async_session():
+            try:
+                result = await build_payment_service(session).initiate_zarinpal_top_up(_bale_user_id(chat_id), credits)
+            except SubscriptionRequiredError:
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="برای شارژ اعتبار ابتدا پلن خود را فعال یا تمدید کنید: /plans", markup=None)
+                return
+            except Exception:
+                logger.exception("top-up zarinpal initiation failed")
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="خطا در ایجاد لینک شارژ اعتبار.", markup=None)
+                return
+            await self._adapter.delivery.send_message(chat_id=chat_id, text=f"لینک پرداخت شارژ اعتبار:\n💳 {result['payment_url']}", markup=None)
+
+    async def purchase_topup_bale_wallet(self, *, chat_id: str, credits: int) -> None:
+        from sootak.modules.billing.infrastructure.payment_adapters import BaleWalletAdapter
+        async for session in get_async_session():
+            try:
+                bot = getattr(self._adapter.delivery, "bot", None)
+                await build_payment_service(session, bale_wallet_adapter=BaleWalletAdapter(bot=bot) if bot else None).initiate_bale_wallet_top_up(_bale_user_id(chat_id), int(chat_id), credits)
+            except SubscriptionRequiredError:
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="برای شارژ اعتبار ابتدا پلن خود را فعال یا تمدید کنید: /plans", markup=None)
+                return
+            except Exception:
+                logger.exception("top-up bale wallet initiation failed")
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="خطا در ارسال فاکتور شارژ اعتبار.", markup=None)
+                return
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="👛 فاکتور شارژ اعتبار ارسال شد. آن را پرداخت کنید.", markup=None)
+
     async def purchase_plan_zarinpal(self, *, chat_id: str, plan_id: str) -> None:
         """Initiate a Zarinpal payment for ``plan_id`` and deliver the payment link.
 
@@ -1033,6 +1095,9 @@ class BaleCommandService:
             payment_service = build_payment_service(session)
             try:
                 result = await payment_service.initiate_zarinpal_payment(user_id, plan_id)
+            except DowngradeNotAllowedError:
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="کاهش پلن ممکن نیست؛ پلن فعلی را تمدید یا ارتقا دهید.", markup=None)
+                return
             except Exception as exc:
                 logger.error(f"Zarinpal purchase initiation failed for {user_id}/{plan_id}: {exc}")
                 await self._adapter.delivery.send_message(
@@ -1042,6 +1107,9 @@ class BaleCommandService:
                 )
                 return
 
+            if result.get("reused"):
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="یک پرداخت در انتظار برای این پلن دارید. لطفاً همان پرداخت را از سر بگیرید.\nشناسه تراکنش: " + result["transaction_id"], markup=None)
+                return
             payment_url = result.get("payment_url")
             if not payment_url:
                 await self._adapter.delivery.send_message(
@@ -1086,6 +1154,9 @@ class BaleCommandService:
                     chat_id=int(chat_id),
                     plan_id=plan_id,
                 )
+            except DowngradeNotAllowedError:
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="کاهش پلن ممکن نیست؛ پلن فعلی را تمدید یا ارتقا دهید.", markup=None)
+                return
             except Exception as exc:
                 logger.error(f"Bale wallet purchase initiation failed for {user_id}/{plan_id}: {exc}")
                 await self._adapter.delivery.send_message(
@@ -2310,12 +2381,21 @@ class BaleCommandService:
                 result = await payment_service.handle_successful_payment(payment_data)
                 logger.info(f"Payment completed: {result}")
 
-                # Send confirmation message
+                if result.get("status") == "already_completed":
+                    return
+                completion = result.get("completion") or {}
+                kind = completion.get("kind")
+                tier = completion.get("tier")
+                action = {"activated": "فعال شد", "renewed": "تمدید شد", "upgraded": "ارتقا یافت"}.get(completion.get("action"), "فعال شد")
+                subject = "شارژ اعتبار" if kind == "top_up" else f"پلن {_plan_name_persian(tier or '')} {action}"
+                expiry = completion.get("expires_at")
+                expiry_text = f"\n📅 انقضا: {expiry}" if expiry else ""
                 await self._adapter.delivery.send_message(
                     chat_id=chat_id,
-                    text=f"✅ پرداخت با موفقیت انجام شد!\n"
-                         f"اعتبار شما شارژ شد.\n"
-                         f"شناسه تراکنش: {result['transaction_id']}",
+                    text=(f"✅ سپاس از پرداخت شما؛ {subject}.\n"
+                          f"🪙 اعتبار افزوده: {completion.get('credits_added', 0):,} واحد\n"
+                          f"💰 موجودی قابل استفاده: {completion.get('new_available_balance', 0):,} واحد"
+                          f"{expiry_text}\n🧾 شناسه تراکنش: {result['transaction_id']}"),
                     markup=None,
                 )
             except Exception as exc:

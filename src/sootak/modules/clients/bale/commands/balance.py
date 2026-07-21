@@ -60,7 +60,7 @@ async def handle_balance_command(
             expiration_text = f"\nتاریخ انقضا: {subscription.expires_at.strftime('%Y/%m/%d')}"
 
     spendability_text = (
-        "✅ اعتبار شما قابل استفاده است. شارژ اعتبار فعلا از داشبورد در دسترس است."
+        "✅ اعتبار شما قابل استفاده است. شارژ اعتبار فعلا از داشبورد و دکمه شارژ اعتبار در دسترس است."
         if current_subscription
         else "🔒 اعتبار شما محفوظ است اما تا فعال‌سازی/تمدید پلن قابل استفاده نیست"
     )
@@ -76,6 +76,7 @@ async def handle_balance_command(
     markup = DeliveryMarkup(
         rows=[
             [DeliveryMarkupButton(label=manage_label, action="show_plans")],
+            *([[DeliveryMarkupButton(label="🪙 شارژ اعتبار", action="show_topups")]] if current_subscription else []),
             [DeliveryMarkupButton(label="📊 داشبورد", action="open_app:balance")],
         ]
     )

@@ -525,6 +525,42 @@ class PaymentService:
             await self._session.commit()
             raise
 
+    async def initiate_bale_wallet_top_up(self, user_id: str, chat_id: int, credits: int) -> dict[str, Any]:
+        """Send a Bale Wallet invoice for a configured, eligible top-up."""
+        gateway = self._get_gateway("bale_wallet")
+        await self._require_active_or_grace_subscription(user_id)
+        amount_toman = self._settings.billing_top_up_options.get(credits)
+        if amount_toman is None:
+            raise ValueError(f"Unsupported top-up credit amount: {credits}")
+
+        transaction_id = self._ids.new_id("txn")
+        transaction = Transaction(
+            id=transaction_id, user_id=user_id, type=TransactionType.TOP_UP,
+            amount_toman=amount_toman, credits_added=credits,
+            payment_method=PaymentMethod.BALE_WALLET, status=TransactionStatus.INITIATED,
+        )
+        await self._transaction_repo.create_transaction(transaction)
+        try:
+            result = await gateway.initiate_payment(PaymentInitiationRequest(
+                amount=amount_toman, description=f"شارژ {credits} اعتبار سوتک",
+                callback_url="", transaction_id=transaction_id,
+                metadata={"chat_id": chat_id, "credits": credits, "type": TransactionType.TOP_UP.value},
+            ))
+            if not result.success:
+                raise Exception(result.error_message or "Invoice sending failed")
+            await self._transaction_repo.update_transaction(
+                transaction_id=transaction_id, updates={"status": TransactionStatus.PENDING}
+            )
+            await self._session.commit()
+            return {"transaction_id": transaction_id, "status": "invoice_sent"}
+        except Exception as exc:
+            await self._transaction_repo.update_transaction(
+                transaction_id=transaction_id,
+                updates={"status": TransactionStatus.FAILED, "error_message": str(exc)},
+            )
+            await self._session.commit()
+            raise
+
     async def handle_pre_checkout_query(self, query: dict[str, Any]) -> bool:
         """Validate a Bale pre-checkout query and RETURN the approve decision.
 

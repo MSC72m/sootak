@@ -20,6 +20,7 @@ Bale bot HTTP API.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 import random
 from typing import TYPE_CHECKING, Any
 
@@ -33,14 +34,15 @@ import pytest_asyncio
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.entities import Plan
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason, PlanTier
-from sootak.modules.billing.domain.ports import PaymentInitiationResult
+from sootak.modules.billing.domain.ports import PaymentCallbackResult, PaymentInitiationResult
 from sootak.modules.billing.domain.value_objects import Price
-from sootak.modules.billing.infrastructure.models import TransactionModel
+from sootak.modules.billing.infrastructure.models import SubscriptionModel, TransactionModel
 from sootak.modules.billing.infrastructure.repositories import PlanRepository
 from sootak.modules.billing.workers import notification_worker
 from sootak.modules.billing.workers.notification_worker import handle_notification_message
@@ -118,9 +120,7 @@ class _FakeGateway:
     def supports_pre_checkout(self) -> bool:
         return self._name == "bale_wallet"
 
-    async def initiate_payment(
-        self, request: PaymentInitiationRequest
-    ) -> PaymentInitiationResult:
+    async def initiate_payment(self, request: PaymentInitiationRequest) -> PaymentInitiationResult:
         self.requests.append(request)
         return PaymentInitiationResult(
             success=True,
@@ -128,6 +128,9 @@ class _FakeGateway:
             gateway_payment_id=f"A{new_id('auth')}",
             payment_url=self._payment_url,
         )
+
+    async def handle_callback(self, request: Any) -> PaymentCallbackResult:
+        return PaymentCallbackResult(success=True, should_complete_transaction=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -270,9 +273,7 @@ async def test_plans_command_renders_plans_with_purchase_buttons(
     assert f"purchase_plan:{pro}" in actions
 
 
-async def test_balance_command_shows_balance_and_purchase_entry(
-    monkeypatch, session_maker
-) -> None:
+async def test_balance_command_shows_balance_and_purchase_entry(monkeypatch, session_maker) -> None:
     chat_id = await _seed_user(session_maker)
     user_id = f"bale:{chat_id}"
     async with session_maker() as session:
@@ -290,13 +291,9 @@ async def test_balance_command_shows_balance_and_purchase_entry(
 # --------------------------------------------------------------------------- #
 # Purchase flow: method choice -> real transaction + working link/invoice.
 # --------------------------------------------------------------------------- #
-async def test_purchase_plan_offers_zarinpal_and_bale_wallet(
-    monkeypatch, session_maker
-) -> None:
+async def test_purchase_plan_offers_zarinpal_and_bale_wallet(monkeypatch, session_maker) -> None:
     chat_id = await _seed_user(session_maker)
-    plan_id = await _seed_plan(
-        session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000
-    )
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000)
     _patch_session(monkeypatch, session_maker)
 
     delivery = RecordingDelivery()
@@ -313,9 +310,7 @@ async def test_zarinpal_purchase_initiates_real_transaction_and_returns_link(
 ) -> None:
     chat_id = await _seed_user(session_maker)
     user_id = f"bale:{chat_id}"
-    plan_id = await _seed_plan(
-        session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000
-    )
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000)
     pay_url = "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000123"
     fake_zp = _FakeGateway("zarinpal", payment_url=pay_url)
     _patch_session(monkeypatch, session_maker)
@@ -344,9 +339,7 @@ async def test_bale_wallet_purchase_initiates_transaction_and_confirms(
 ) -> None:
     chat_id = await _seed_user(session_maker)
     user_id = f"bale:{chat_id}"
-    plan_id = await _seed_plan(
-        session_maker, tier=PlanTier.BASIC, credits=500, price_toman=50_000
-    )
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.BASIC, credits=500, price_toman=50_000)
     fake_bw = _FakeGateway("bale_wallet", payment_url=None)
     _patch_session(monkeypatch, session_maker)
     _patch_payment_service(
@@ -370,6 +363,159 @@ async def test_bale_wallet_purchase_initiates_transaction_and_confirms(
 # --------------------------------------------------------------------------- #
 # Callback routing through the real ingress dispatcher (fake Bale bot API).
 # --------------------------------------------------------------------------- #
+
+
+# --------------------------------------------------------------------------- #
+# Top-up eligibility, payment, completion, and downgrade UX.
+# --------------------------------------------------------------------------- #
+async def _seed_active_subscription(
+    session_maker: async_sessionmaker[AsyncSession], user_id: str, plan_id: str
+) -> None:
+    now = datetime.now(UTC)
+    async with session_maker() as session:
+        session.add(
+            SubscriptionModel(
+                id=new_id("sub"),
+                user_id=user_id,
+                plan_id=plan_id,
+                status="active",
+                started_at=now - timedelta(days=1),
+                expires_at=now + timedelta(days=29),
+                grace_period_until=now + timedelta(days=36),
+            )
+        )
+        await session.commit()
+
+
+class _FakeSuccessfulPayment:
+    def __init__(self, transaction_id: str, amount_toman: int) -> None:
+        self.invoice_payload, self.telegram_payment_charge_id = (
+            transaction_id,
+            f"tg-{transaction_id}",
+        )
+        self.provider_payment_charge_id, self.total_amount, self.currency = (
+            f"provider-{transaction_id}",
+            amount_toman * 10,
+            "IRR",
+        )
+
+
+async def test_show_topups_requires_active_or_grace_subscription(
+    monkeypatch, session_maker
+) -> None:
+    chat_id = await _seed_user(session_maker)
+    _patch_session(monkeypatch, session_maker)
+    delivery = RecordingDelivery()
+    await _make_service(delivery).show_topups(chat_id=chat_id)
+    assert "ابتدا باید پلن فعال" in delivery.last["text"]
+    assert not [action for action in delivery.actions() if action.startswith("topup:")]
+    assert await _fetch_transactions(session_maker, f"bale:{chat_id}") == []
+
+
+async def test_topup_zarinpal_persists_configured_pending_transaction(
+    monkeypatch, session_maker
+) -> None:
+    chat_id = await _seed_user(session_maker)
+    user_id = f"bale:{chat_id}"
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.BASIC, credits=500, price_toman=50_000)
+    await _seed_active_subscription(session_maker, user_id, plan_id)
+    credits, amount = next(iter(sorted(get_settings().billing_top_up_options.items())))
+    pay_url, fake_zp = (
+        "https://sandbox.zarinpal.com/pg/StartPay/topup-authority",
+        _FakeGateway(
+            "zarinpal", payment_url="https://sandbox.zarinpal.com/pg/StartPay/topup-authority"
+        ),
+    )
+    _patch_session(monkeypatch, session_maker)
+    _patch_payment_service(monkeypatch, zarinpal=fake_zp)
+    delivery = RecordingDelivery()
+    service = _make_service(delivery)
+    await service.show_topups(chat_id=chat_id)
+    assert f"topup:{credits}" in delivery.actions()
+    await service.choose_topup_payment_method(chat_id=chat_id, credits=credits)
+    assert {f"topup_zp:{credits}", f"topup_bw:{credits}"} <= set(delivery.actions())
+    await service.purchase_topup_zarinpal(chat_id=chat_id, credits=credits)
+    assert pay_url in delivery.last["text"]
+    [txn] = await _fetch_transactions(session_maker, user_id)
+    assert (txn.type, txn.status, txn.payment_method) == ("top_up", "pending", "zarinpal")
+    assert (txn.credits_added, txn.amount_toman, fake_zp.requests[0].amount) == (
+        credits,
+        amount,
+        amount,
+    )
+
+
+async def test_topup_bale_wallet_persists_transaction_and_issues_invoice(
+    monkeypatch, session_maker
+) -> None:
+    chat_id = await _seed_user(session_maker)
+    user_id = f"bale:{chat_id}"
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.BASIC, credits=500, price_toman=50_000)
+    await _seed_active_subscription(session_maker, user_id, plan_id)
+    credits, amount = next(iter(sorted(get_settings().billing_top_up_options.items())))
+    fake_bw = _FakeGateway("bale_wallet", payment_url=None)
+    _patch_session(monkeypatch, session_maker)
+    _patch_payment_service(monkeypatch, bale_wallet=fake_bw)
+    delivery = RecordingDelivery()
+    await _make_service(delivery).purchase_topup_bale_wallet(chat_id=chat_id, credits=credits)
+    assert "فاکتور شارژ اعتبار" in delivery.last["text"]
+    [txn] = await _fetch_transactions(session_maker, user_id)
+    assert (txn.type, txn.status, txn.payment_method) == ("top_up", "pending", "bale_wallet")
+    assert (txn.credits_added, txn.amount_toman, fake_bw.requests[0].amount) == (
+        credits,
+        amount,
+        amount,
+    )
+
+
+async def test_completed_topup_confirms_once_with_balance_and_receipt(
+    monkeypatch, session_maker
+) -> None:
+    chat_id = await _seed_user(session_maker)
+    user_id = f"bale:{chat_id}"
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.BASIC, credits=500, price_toman=50_000)
+    await _seed_active_subscription(session_maker, user_id, plan_id)
+    credits, amount = next(iter(sorted(get_settings().billing_top_up_options.items())))
+    fake_bw = _FakeGateway("bale_wallet", payment_url=None)
+    _patch_session(monkeypatch, session_maker)
+    _patch_payment_service(monkeypatch, bale_wallet=fake_bw)
+    delivery = RecordingDelivery()
+    service = _make_service(delivery)
+    await service.purchase_topup_bale_wallet(chat_id=chat_id, credits=credits)
+    [txn] = await _fetch_transactions(session_maker, user_id)
+    payment = _FakeSuccessfulPayment(txn.id, amount)
+    await service.handle_successful_payment(chat_id, payment)
+    confirmation = delivery.last["text"]
+    assert "سپاس از پرداخت" in confirmation
+    assert "شارژ اعتبار" in confirmation
+    assert f"{credits:,}" in confirmation
+    assert txn.id in confirmation
+    message_count = len(delivery.sent)
+    async with session_maker() as session:
+        balance = await build_billing_service(session).get_credit_balance(user_id)
+        assert balance["available_credits"] == credits
+    await service.handle_successful_payment(chat_id, payment)
+    assert len(delivery.sent) == message_count
+
+
+async def test_lower_tier_purchase_is_rejected_without_transaction(
+    monkeypatch, session_maker
+) -> None:
+    chat_id = await _seed_user(session_maker)
+    user_id = f"bale:{chat_id}"
+    basic = await _seed_plan(session_maker, tier=PlanTier.BASIC, credits=500, price_toman=50_000)
+    pro = await _seed_plan(session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000)
+    await _seed_active_subscription(session_maker, user_id, pro)
+    _patch_session(monkeypatch, session_maker)
+    _patch_payment_service(
+        monkeypatch, zarinpal=_FakeGateway("zarinpal", payment_url="https://pay")
+    )
+    delivery = RecordingDelivery()
+    await _make_service(delivery).purchase_plan_zarinpal(chat_id=chat_id, plan_id=basic)
+    assert "کاهش پلن ممکن نیست" in delivery.last["text"]
+    assert await _fetch_transactions(session_maker, user_id) == []
+
+
 @asynccontextmanager
 async def _fake_bale_runtime():
     sent: list[dict[str, str]] = []
@@ -383,7 +529,14 @@ async def _fake_bale_runtime():
         form = await request.post()
         sent.append({"chat_id": str(form.get("chat_id", "")), "text": str(form.get("text", ""))})
         return web.json_response(
-            {"ok": True, "result": {"message_id": len(sent), "date": 0, "chat": {"id": 1, "type": "private"}}}
+            {
+                "ok": True,
+                "result": {
+                    "message_id": len(sent),
+                    "date": 0,
+                    "chat": {"id": 1, "type": "private"},
+                },
+            }
         )
 
     async def answer_callback_query(_: web.Request) -> web.Response:
@@ -435,9 +588,7 @@ def _callback_update(update_id: int, chat_id: str, data: str) -> Update:
 
 async def test_purchase_callback_routes_to_zarinpal_link(monkeypatch, session_maker) -> None:
     chat_id = await _seed_user(session_maker)
-    plan_id = await _seed_plan(
-        session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000
-    )
+    plan_id = await _seed_plan(session_maker, tier=PlanTier.PRO, credits=2000, price_toman=180_000)
     pay_url = "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000999"
     fake_zp = _FakeGateway("zarinpal", payment_url=pay_url)
     _patch_session(monkeypatch, session_maker)
@@ -464,7 +615,9 @@ async def test_purchase_callback_routes_to_zarinpal_link(monkeypatch, session_ma
 # --------------------------------------------------------------------------- #
 # Low-balance notification delivered via the notifier appears in the chat.
 # --------------------------------------------------------------------------- #
-async def test_low_balance_notification_appears_in_chat(monkeypatch, session_maker, settings) -> None:
+async def test_low_balance_notification_appears_in_chat(
+    monkeypatch, session_maker, settings
+) -> None:
     """Crossing the threshold delivers a low-balance message to the Bale chat.
 
     Full chain with only the un-owned boundaries faked (queue transport + Bale
@@ -502,11 +655,13 @@ async def test_low_balance_notification_appears_in_chat(monkeypatch, session_mak
     assert queue.messages[0]["user_id"] == user_id
 
     async with _fake_bale_runtime() as (bot, sent):
-        notifier = BaleNotifierAdapter(adapter=BaleAdapterService(
-            state_store=object(),  # type: ignore[arg-type]
-            delivery=BaleDelivery(bot=bot),
-            backend_api=object(),  # type: ignore[arg-type]
-        ))
+        notifier = BaleNotifierAdapter(
+            adapter=BaleAdapterService(
+                state_store=object(),  # type: ignore[arg-type]
+                delivery=BaleDelivery(bot=bot),
+                backend_api=object(),  # type: ignore[arg-type]
+            )
+        )
         result = await handle_notification_message(
             queue.messages[0],
             notifier=notifier,
