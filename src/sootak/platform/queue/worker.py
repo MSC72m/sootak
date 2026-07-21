@@ -51,6 +51,7 @@ from sootak.platform.container.billing_adapters import (
     billing_config,
     billing_identity,
     build_billing_service,
+    build_usage_cost_repository,
 )
 from sootak.platform.container.providers import (
     get_ai_client,
@@ -267,7 +268,10 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
             tasks_generator=TasksGenerator(ai_client=ai_client, sectioner=sectioner),
             translation_generator=TranslationGenerator(ai_client=ai_client, sectioner=sectioner),
             chapters_generator=ChaptersGenerator(ai_client=ai_client, sectioner=sectioner),
-            billing_service=build_billing_service(session),
+            billing_service=build_billing_service(
+                session,
+                usage_cost_recorder=build_usage_cost_repository(session),
+            ),
         )
         await service.handle(envelope, payload)
 

@@ -190,11 +190,20 @@ class IntelligenceRunWorkerService:
         if run is None or run.billed_at is not None or run.credits_estimated <= 0:
             return
         event_id = new_id("evt")
+        # Build cost metadata for usage-cost ledger
+        cost_metadata = {
+            "feature_type": f"ai_{run.output_type.value}",
+            "provider": "openai",
+            "model": "gpt-4o-mini",  # Default; actual model depends on config
+            "reference_id": run.id,
+            "credits_charged": run.credits_estimated,
+        }
         try:
             await self._billing_service.settle(
                 reservation_id=reservation_id,
                 actual_amount=run.credits_estimated,
                 reason=DeductionReason.AI_FEATURE,
+                cost_metadata=cost_metadata,
             )
             await self._intelligence_repository.mark_billed(
                 run_id=run.id,

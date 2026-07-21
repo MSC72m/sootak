@@ -270,6 +270,7 @@ def build_payment_service(
         clock=billing_clock(),
         id_generator=billing_id_generator(),
         event_publisher=event_publisher,
+        usage_cost_recorder=build_usage_cost_repository(session),
     )
 
 

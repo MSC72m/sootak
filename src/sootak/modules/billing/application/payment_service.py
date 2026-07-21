@@ -89,6 +89,7 @@ class PaymentService:
         clock: ClockPort,
         id_generator: IdGeneratorPort,
         event_publisher: EventPublisherPort | None = None,
+        usage_cost_recorder: Any = None,
     ):
         self._session = session
         self._clock: ClockPort = clock
@@ -97,9 +98,11 @@ class PaymentService:
         self._transaction_repo = TransactionRepository(session, clock=self._clock)
         self._plan_repo = PlanRepository(session, clock=self._clock)
         self._subscription_repo = SubscriptionRepository(session, clock=self._clock)
+        self._usage_cost_recorder = usage_cost_recorder
         self._billing_service = BillingService(
             session,
             event_publisher=event_publisher,
+            usage_cost_recorder=usage_cost_recorder,
             config=self._settings,
             clock=self._clock,
             id_generator=self._ids,
@@ -783,6 +786,27 @@ class PaymentService:
             # Single atomic commit — persists credits + subscription + status
             # together and releases the FOR UPDATE lock.
             await self._session.commit()
+
+            # Record payment cost for usage ledger (after commit succeeds)
+            if self._usage_cost_recorder and not denied_downgrade:
+                try:
+                    payment_method = transaction.payment_method.value
+                    gateway_fee = int(transaction.amount_toman * self._settings.payment_gateway_fee_percent)
+                    await self._usage_cost_recorder.record(
+                        user_id=transaction.user_id,
+                        idempotency_key=f"cost:payment:{transaction.id}",
+                        feature_type="payment",
+                        provider=payment_method,
+                        model=payment_method,
+                        reference_id=transaction.id,
+                        payment_amount_toman=transaction.amount_toman,
+                        payment_gateway_fee_toman=gateway_fee,
+                        credits_purchased=transaction.credits_added,
+                        credits_charged=0,  # Payment adds credits, doesn't charge
+                        cost_toman=float(transaction.amount_toman),
+                    )
+                except Exception:
+                    logger.exception("Failed to record payment cost for %s", transaction.id)
         except Exception:
             # Fail closed: roll back the whole settlement (releasing the lock) so
             # no partial credit is persisted; the transaction stays PENDING and
