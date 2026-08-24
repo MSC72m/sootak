@@ -57,6 +57,7 @@ from sootak.platform.container.providers import (
     get_ai_client,
     get_asr_adapter,
     get_asr_call_limiter,
+    get_billing_event_publisher,
     get_billing_notifier,
     get_chunking,
     get_publisher,
@@ -115,7 +116,9 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
         repository = SqlAlchemyTranscriptionRepository(session)
         if settings.billing_enabled:
             billing: TranscriptionBillingPort = TranscriptionBillingAdapter(
-                build_billing_service(session),
+                build_billing_service(
+                    session, event_publisher=get_billing_event_publisher()
+                ),
                 cost_per_minute=settings.billing_transcription_cost_per_minute,
             )
         else:
@@ -144,7 +147,9 @@ async def transcription_chunk_task(message: dict[str, Any]) -> None:
         repository = SqlAlchemyTranscriptionRepository(session)
         if settings.billing_enabled:
             billing: TranscriptionBillingPort = TranscriptionBillingAdapter(
-                build_billing_service(session),
+                build_billing_service(
+                    session, event_publisher=get_billing_event_publisher()
+                ),
                 cost_per_minute=settings.billing_transcription_cost_per_minute,
             )
         else:
@@ -271,6 +276,7 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
             billing_service=build_billing_service(
                 session,
                 usage_cost_recorder=build_usage_cost_repository(session),
+                event_publisher=get_billing_event_publisher(),
             ),
         )
         await service.handle(envelope, payload)
@@ -292,11 +298,14 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
 )
 async def billing_notification_task(message: dict[str, Any]) -> dict[str, Any]:
     """Deliver a queued billing notification via the injected NotifierPort."""
+    from sootak.platform.container.billing_adapters import billing_notification_cooldown
+
     return await handle_notification_message(
         message,
         notifier=get_billing_notifier(),
         config=billing_config(),
         identity=billing_identity(),
+        cooldown_port=billing_notification_cooldown(),
     )
 
 
@@ -312,6 +321,7 @@ async def billing_notification_task(message: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 @broker.task(
     task_name="billing.expire_credits",
+    queue_name=settings.queue_name_maintenance,
     schedule=[{"cron": settings.billing_expire_credits_cron}],
 )
 async def scheduled_expire_credits_task() -> dict[str, Any]:
@@ -321,6 +331,7 @@ async def scheduled_expire_credits_task() -> dict[str, Any]:
 
 @broker.task(
     task_name="billing.expire_subscriptions",
+    queue_name=settings.queue_name_maintenance,
     schedule=[{"cron": settings.billing_expire_subscriptions_cron}],
 )
 async def scheduled_expire_subscriptions_task() -> dict[str, Any]:
@@ -330,6 +341,7 @@ async def scheduled_expire_subscriptions_task() -> dict[str, Any]:
 
 @broker.task(
     task_name="billing.expiration_warnings",
+    queue_name=settings.queue_name_maintenance,
     schedule=[{"cron": settings.billing_expiration_warnings_cron}],
 )
 async def scheduled_send_expiration_warnings_task() -> dict[str, Any]:
@@ -339,6 +351,7 @@ async def scheduled_send_expiration_warnings_task() -> dict[str, Any]:
 
 @broker.task(
     task_name="auth.cleanup_expired_tokens",
+    queue_name=settings.queue_name_maintenance,
     schedule=[{"cron": settings.auth_token_cleanup_cron}],
 )
 async def scheduled_cleanup_expired_tokens_task() -> dict[str, Any]:
@@ -348,6 +361,7 @@ async def scheduled_cleanup_expired_tokens_task() -> dict[str, Any]:
 
 @broker.task(
     task_name="billing.reconcile_pending_payments",
+    queue_name=settings.queue_name_maintenance,
     schedule=[{"cron": settings.billing_reconcile_pending_cron}],
 )
 async def scheduled_reconcile_pending_payments_task() -> dict[str, Any]:

@@ -154,7 +154,8 @@ class PaymentService:
                 "payment_url": None,
             }
 
-        # Create transaction
+        # Create transaction (guarded against a concurrent initiate winning the
+        # partial-unique index race — see 0025_active_plan_purchase_unique).
         transaction_id = self._ids.new_id("txn")
         transaction = Transaction(
             id=transaction_id,
@@ -166,18 +167,27 @@ class PaymentService:
             payment_method=PaymentMethod.ZARINPAL,
             status=TransactionStatus.INITIATED,
         )
+        raced = await self._insert_transaction_or_fetch_winner(transaction)
+        if raced is not None:
+            return {
+                "transaction_id": raced.id,
+                "status": "reused",
+                "reused": True,
+                "authority": raced.payment_gateway_id,
+                "payment_url": None,
+            }
 
-        await self._transaction_repo.create_transaction(transaction)
-
-        # Request payment from Zarinpal using abstract interface
-        callback_url = f"{self._settings.zarinpal_callback_url}?transaction_id={transaction_id}"
+        # Request payment from Zarinpal using abstract interface.
+        # Create callback URL (join safely whether or not the configured base
+        # already carries a query string).
+        separator = "?" if "?" not in self._settings.zarinpal_callback_url else "&"
 
         try:
             gateway = self._get_gateway("zarinpal")
             request = PaymentInitiationRequest(
                 amount=plan.price.amount,
                 description=f"خرید پلن {plan.name_fa} - {plan.credits} اعتبار",
-                callback_url=callback_url,
+                callback_url=f"{self._settings.zarinpal_callback_url}{separator}transaction_id={transaction_id}",
                 transaction_id=transaction_id,
                 metadata={
                     "user_id": user_id,
@@ -245,7 +255,10 @@ class PaymentService:
         )
 
         await self._transaction_repo.create_transaction(transaction)
-        callback_url = f"{self._settings.zarinpal_callback_url}?transaction_id={transaction_id}"
+        separator = "?" if "?" not in self._settings.zarinpal_callback_url else "&"
+        callback_url = (
+            f"{self._settings.zarinpal_callback_url}{separator}transaction_id={transaction_id}"
+        )
 
         try:
             gateway = self._get_gateway("zarinpal")
@@ -402,7 +415,24 @@ class PaymentService:
                         completed_now.as_dict() if completed_now is not None else None
                     ),
                 }
-            # Verification failed
+            # Verification failed. A transient error (network/gateway hiccup) is
+            # inconclusive — the user may well have paid — so leave the
+            # transaction PENDING for the reconciliation sweep to retry instead
+            # of terminally failing a possibly-paid payment.
+            if result.error_code in self._TRANSIENT_VERIFY_ERROR_CODES:
+                logger.warning(
+                    "Zarinpal transient verify error for transaction %s (%s); leaving PENDING",
+                    transaction.id,
+                    result.error_code,
+                )
+                await self._session.rollback()
+                return {
+                    "transaction_id": transaction.id,
+                    "status": "verification_pending",
+                    "verified": False,
+                    "error_code": result.error_code,
+                }
+
             await self._transaction_repo.update_transaction(
                 transaction_id=transaction.id,
                 updates={
@@ -421,15 +451,12 @@ class PaymentService:
             }
 
         except Exception as exc:
-            logger.error(f"Zarinpal verification error: {exc}")
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction.id,
-                updates={
-                    "status": TransactionStatus.FAILED,
-                    "error_message": str(exc),
-                },
-            )
-            await self._session.commit()
+            # Never mark FAILED on an unexpected error (DB hiccup, bug, ...):
+            # the user may already have paid. Roll back any partial writes and
+            # re-raise; the transaction stays PENDING so the reconciliation
+            # sweep retries verification on its next run.
+            logger.exception("Zarinpal verification error: %s", exc)
+            await self._session.rollback()
             raise
 
     async def initiate_bale_wallet_payment(
@@ -467,7 +494,8 @@ class PaymentService:
                 "payment_url": None,
             }
 
-        # Create transaction
+        # Create transaction (guarded against a concurrent initiate winning the
+        # partial-unique index race — see 0025_active_plan_purchase_unique).
         transaction_id = self._ids.new_id("txn")
         transaction = Transaction(
             id=transaction_id,
@@ -479,8 +507,15 @@ class PaymentService:
             payment_method=PaymentMethod.BALE_WALLET,
             status=TransactionStatus.INITIATED,
         )
-
-        await self._transaction_repo.create_transaction(transaction)
+        raced = await self._insert_transaction_or_fetch_winner(transaction)
+        if raced is not None:
+            return {
+                "transaction_id": raced.id,
+                "status": "reused",
+                "reused": True,
+                "authority": raced.payment_gateway_id,
+                "payment_url": None,
+            }
 
         # Send invoice via Bale using abstract interface
         try:
@@ -667,6 +702,33 @@ class PaymentService:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def _insert_transaction_or_fetch_winner(
+        self, transaction: Transaction
+    ) -> Transaction | None:
+        """Insert an INITIATED transaction, or return the concurrent winner.
+
+        Backstop for the initiate TOCTOU: two simultaneous initiations can both
+        pass the pending-purchase pre-check; the DB-level partial unique index
+        (``uq_transactions_active_plan_purchase``) lets exactly one insert
+        succeed. The loser rolls back and returns the winning transaction so the
+        caller can serve its checkout instead of creating a second payable
+        invoice. Returns ``None`` when this call's insert won.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        try:
+            await self._transaction_repo.create_transaction(transaction)
+            return None
+        except IntegrityError:
+            await self._session.rollback()
+            if transaction.plan_id is not None:
+                winner = await self._transaction_repo.get_pending_plan_purchase(
+                    transaction.user_id, transaction.plan_id
+                )
+                if winner is not None:
+                    return winner
+            raise
+
     @asynccontextmanager
     async def _atomic_settlement(self) -> AsyncIterator[None]:
         """Coalesce the multi-step settlement into a single commit.
@@ -716,6 +778,17 @@ class PaymentService:
                 f"Transaction already completed (duplicate callback ignored): {transaction.id}"
             )
             return None
+        if locked.status == TransactionStatus.REFUNDED.value:
+            # Money was returned to the user (ops action); crediting again would
+            # give away free credits.
+            raise ValueError(
+                f"Transaction {transaction.id} is REFUNDED; refusing to complete it"
+            )
+        # INITIATED/PENDING are the normal completion states. FAILED is also
+        # allowed through deliberately: the reconciliation sweep may have
+        # failed a stale transaction before a late-but-genuine callback (or a
+        # delayed successful_payment) arrived — the charge really happened, so
+        # honoring it here is the money-safe outcome.
 
         try:
             # Credits + subscription + status as one atomic unit. Each reused
@@ -724,24 +797,8 @@ class PaymentService:
             completion_action: str | None = None
             expires_at: datetime | None = None
             balance = None
-            denied_downgrade = False
             async with self._atomic_settlement():
-                if transaction.type == TransactionType.SUBSCRIPTION and transaction.plan_id:
-                    plan = await self._plan_repo.get_plan(transaction.plan_id)
-                    if plan is None:
-                        raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
-                    if await self._is_active_or_grace_downgrade(transaction.user_id, plan):
-                        # This PENDING transaction predates initiation hardening.
-                        # Terminally deny it while holding its settlement lock;
-                        # no subscription or credit writes are staged.
-                        locked.status = TransactionStatus.FAILED.value
-                        locked.error_message = "downgrade denied at payment completion"
-                        locked.updated_at = self._clock.now()
-                        denied_downgrade = True
-
-                if denied_downgrade:
-                    pass
-                elif transaction.type == TransactionType.TOP_UP:
+                if transaction.type == TransactionType.TOP_UP:
                     balance = await self._billing_service.add_credits(
                         user_id=transaction.user_id,
                         amount=transaction.credits_added,
@@ -772,23 +829,21 @@ class PaymentService:
                         user_id=transaction.user_id, plan=plan, transaction_id=transaction.id
                     )
 
-                # Flip status LAST on successful settlements only. A legacy
-                # downgrade is deliberately terminal FAILED instead.
-                if not denied_downgrade:
-                    locked.status = TransactionStatus.COMPLETED.value
-                    locked.completed_at = self._clock.now()
-                    locked.payment_gateway_response = gateway_response
-                    ref_id = gateway_response.get("ref_id")
-                    if ref_id is not None:
-                        locked.ref_id = str(ref_id)
-                    locked.updated_at = self._clock.now()
+                # Flip status LAST on successful settlements only.
+                locked.status = TransactionStatus.COMPLETED.value
+                locked.completed_at = self._clock.now()
+                locked.payment_gateway_response = gateway_response
+                ref_id = gateway_response.get("ref_id")
+                if ref_id is not None:
+                    locked.ref_id = str(ref_id)
+                locked.updated_at = self._clock.now()
 
             # Single atomic commit — persists credits + subscription + status
             # together and releases the FOR UPDATE lock.
             await self._session.commit()
 
             # Record payment cost for usage ledger (after commit succeeds)
-            if self._usage_cost_recorder and not denied_downgrade:
+            if self._usage_cost_recorder:
                 try:
                     payment_method = transaction.payment_method.value
                     gateway_fee = int(transaction.amount_toman * self._settings.payment_gateway_fee_percent)
@@ -813,10 +868,6 @@ class PaymentService:
             # the callback caller marks/handles the failure.
             await self._session.rollback()
             raise
-
-        if denied_downgrade:
-            logger.warning("Denied legacy downgrade transaction at completion: %s", transaction.id)
-            return None
 
         logger.info(
             f"Transaction completed: transaction_id={transaction.id}, "
@@ -982,18 +1033,25 @@ class PaymentService:
         return "failed"
 
     async def _reconcile_bale_wallet_transaction(self, transaction: Transaction) -> str:
-        """Reconcile a stale Bale-wallet transaction.
+        """Reconcile a stale Bale-wallet transaction: leave it PENDING.
 
-        Bale-wallet completion is driven exclusively by a ``successful_payment``
-        callback that runs the idempotent completion path; a stale PENDING/INITIATED
-        Bale transaction therefore never received one and was never charged, so it
-        is safe (and correct) to mark it FAILED.
+        Bale-wallet charges are driven exclusively by a ``successful_payment``
+        callback; unlike Zarinpal there is no server-side verify endpoint we
+        could consult here. If the ingress was down when the user approved the
+        invoice, the charge DID happen but the callback was lost — marking the
+        transaction FAILED would strand that money with no recovery path (and a
+        late ``successful_payment`` would then hit a terminal row). Unpaid
+        invoices simply expire harmlessly on Bale's side, so the safe policy is
+        to skip: the row stays PENDING, and initiation reuses/caps it via the
+        age-limited ``_pending_or_allowed_plan_purchase`` so the user is never
+        blocked from retrying. Ops signal via metric + log.
         """
-        await self._mark_reconciled_failed(
-            transaction,
-            "reconcile: Bale-wallet payment timed out without a successful payment; never charged",
+        logger.warning(
+            "reconcile: skipping stale Bale-wallet transaction %s "
+            "(cannot verify charge server-side; leaving PENDING)",
+            transaction.id,
         )
-        return "failed"
+        return "skipped"
 
     async def _mark_reconciled_failed(self, transaction: Transaction, reason: str) -> bool:
         """Mark a stale transaction FAILED, row-safely and idempotently.
@@ -1034,25 +1092,27 @@ class PaymentService:
             raise SubscriptionRequiredError("An active or grace subscription is required")
         return subscription
 
-    async def _is_active_or_grace_downgrade(self, user_id: str, target_plan: Any) -> bool:
-        """Check live subscription state again while settlement is row-locked."""
-        current_subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if current_subscription is None or not (
-            current_subscription.is_active() or current_subscription.is_in_grace_period()
-        ):
-            return False
-        current_plan = await self._plan_repo.get_plan(current_subscription.plan_id)
-        if current_plan is None:
-            return False
-        ranks = {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}
-        return ranks[target_plan.tier] < ranks[current_plan.tier]
-
     async def _pending_or_allowed_plan_purchase(
         self, user_id: str, plan: Any
     ) -> Transaction | None:
         existing = await self._transaction_repo.get_pending_plan_purchase(user_id, plan.id)
         if existing is not None:
-            return existing
+            # Only reuse a *recent* pending transaction. A stale one (older than
+            # the reconciliation timeout) would otherwise pin the user to a dead
+            # checkout forever ("reused" with no payment URL and nothing left to
+            # pay) — let this initiation proceed fresh; the sweep resolves the
+            # old row.
+            age_limit = timedelta(minutes=self._settings.payment_pending_timeout_min)
+            created_at = existing.created_at
+            now = self._clock.now()
+            if created_at is not None and (now - created_at) <= age_limit:
+                return existing
+            logger.info(
+                "ignoring stale pending plan purchase for reuse: user=%s plan=%s txn=%s",
+                user_id,
+                plan.id,
+                existing.id,
+            )
         subscription = await self._subscription_repo.get_user_subscription(user_id)
         if subscription and (subscription.is_active() or subscription.is_in_grace_period()):
             current = await self._plan_repo.get_plan(subscription.plan_id)

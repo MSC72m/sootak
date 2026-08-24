@@ -140,6 +140,10 @@ class EntitlementService:
         # Get user's plan for rate limits
         plan = await self._get_user_plan(user_id)
 
+        # Enforce the per-plan hourly request budget (previously defined but
+        # never called — the advertised plan limit simply did not exist).
+        rate_limit = await self.check_rate_limits(user_id, "transcription")
+
         return {
             "allowed": True,
             "required_credits": required_credits,
@@ -147,6 +151,7 @@ class EntitlementService:
             "remaining_credits": available_credits - required_credits,
             "estimated_duration_minutes": round(duration_minutes, 2),
             "plan_tier": plan.tier.value if plan else "none",
+            "rate_limit_remaining": rate_limit.get("remaining"),
         }
 
     async def check_ai_feature_entitlement(
@@ -203,6 +208,9 @@ class EntitlementService:
                 },
             )
 
+        # Enforce the per-plan hourly request budget (previously never enforced).
+        rate_limit = await self.check_rate_limits(user_id, f"ai_feature:{feature_type.value}")
+
         return {
             "allowed": True,
             "feature_type": feature_type.value,
@@ -210,6 +218,7 @@ class EntitlementService:
             "available_credits": available_credits,
             "remaining_credits": available_credits - required_credits,
             "plan_tier": plan.tier.value,
+            "rate_limit_remaining": rate_limit.get("remaining"),
         }
 
     async def check_rate_limits(self, user_id: str, operation: str) -> dict[str, Any]:

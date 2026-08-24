@@ -2382,14 +2382,21 @@ class BaleCommandService:
             )
             try:
                 result = await payment_service.handle_successful_payment(payment_data)
-                logger.info(f"Payment completed: {result}")
+                # Redact gateway charge ids: they are bearer-like refund
+                # capabilities and must not land verbatim in service logs.
+                safe_result = {
+                    k: (v[:6] + "…(redacted)" if isinstance(v, str) and "charge_id" in k and v else v)
+                    for k, v in result.items()
+                }
+                logger.info(f"Payment completed: {safe_result}")
 
                 if result.get("status") == "already_completed":
                     return
                 completion = result.get("completion") or {}
                 kind = completion.get("kind")
                 tier = completion.get("tier")
-                action = {"activated": "فعال شد", "renewed": "تمدید شد", "upgraded": "ارتقا یافت"}.get(completion.get("action"), "فعال شد")
+                completion_action = completion.get("action")
+                action = {"activated": "فعال شد", "renewed": "تمدید شد", "upgraded": "ارتقا یافت"}.get(completion_action, "فعال شد")
                 subject = "شارژ اعتبار" if kind == "top_up" else f"پلن {_plan_name_persian(tier or '')} {action}"
                 expiry = completion.get("expires_at")
                 expiry_text = f"\n📅 انقضا: {expiry}" if expiry else ""

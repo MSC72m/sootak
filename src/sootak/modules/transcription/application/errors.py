@@ -15,6 +15,19 @@ class InsufficientCreditsError(SootakError):
     status_code = 402
 
 
+class SubscriptionRequiredError(SootakError):
+    """Raised when a transcription is requested without an eligible subscription.
+
+    The subscription/welcome-trial policy (an active or grace subscription is
+    required; no-subscription users may spend only unexpired welcome credits)
+    was previously enforced nowhere on the live creation path, letting expired
+    subscribers spend frozen credits. Maps to HTTP 403 via SootakError.
+    """
+
+    code = "SUBSCRIPTION_REQUIRED"
+    status_code = 403
+
+
 @dataclass(slots=True)
 class RetryableWorkerError(RuntimeError):
     cause: FailureCause

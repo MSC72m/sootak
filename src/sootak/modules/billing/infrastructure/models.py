@@ -14,6 +14,7 @@ from sqlalchemy import (
     Numeric,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -242,6 +243,16 @@ class TransactionModel(BillingBase):
         Index("idx_transactions_status", "status", "created_at"),
         Index("idx_transactions_gateway_id", "payment_gateway_id"),
         Index("idx_transactions_ref_id", "ref_id"),
+        # Backstop against the initiate TOCTOU: at most ONE live subscription
+        # checkout per (user, plan). Two concurrent initiates would otherwise
+        # create two payable invoices; paying both double-charges the user.
+        Index(
+            "uq_transactions_active_plan_purchase",
+            "user_id",
+            "plan_id",
+            unique=True,
+            postgresql_where=text("type = 'subscription' AND status IN ('initiated', 'pending')"),
+        ),
         CheckConstraint("type IN ('subscription', 'top_up')", name="transactions_type_check"),
         CheckConstraint(
             "payment_method IN ('zarinpal', 'bale_wallet')",

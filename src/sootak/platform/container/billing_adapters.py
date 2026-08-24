@@ -139,6 +139,36 @@ class BaleNotifierAdapter:
         await self._adapter.delivery.send_message(chat_id=chat_id, text=text, markup=None)
 
 
+class RedisNotificationCooldown:
+    """NotificationCooldownPort backed by Redis (SET NX EX).
+
+    Shared across every worker process, so a "low balance" warning reaches a
+    user at most once per window no matter which worker consumes the event.
+    Fails open: if Redis is unavailable/unenabled, the claim succeeds so
+    notifications are never suppressed by an infrastructure outage.
+    """
+
+    _PREFIX = "billing:notify-cooldown:"
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def try_acquire(self, key: str, *, ttl_sec: int) -> bool:
+        result = await self._client.set(
+            key=f"{self._PREFIX}{key}",
+            value="1",
+            ex=max(1, ttl_sec),
+            nx=True,
+        )
+        if result is None:
+            # Redis disabled or unavailable -> fail open.
+            return True
+        return bool(result)
+
+    async def release(self, key: str) -> None:
+        await self._client.delete(key=f"{self._PREFIX}{key}")
+
+
 class NewIdGenerator:
     """IdGeneratorPort adapter backed by the app-wide ``new_id`` helper.
 
@@ -176,6 +206,14 @@ def billing_id_generator() -> NewIdGenerator:
 def billing_identity() -> BaleIdentityAdapter:
     """Shared :class:`IdentityPort` adapter for the Bale deployment."""
     return BaleIdentityAdapter()
+
+
+@lru_cache(maxsize=1)
+def billing_notification_cooldown() -> RedisNotificationCooldown:
+    """Shared :class:`NotificationCooldownPort` adapter (Redis-backed)."""
+    from sootak.platform.redis.client import RedisClient
+
+    return RedisNotificationCooldown(client=RedisClient())
 
 
 def billing_config(settings: Settings | None = None) -> BillingConfig:
@@ -233,6 +271,20 @@ def build_entitlement_service(
     )
 
 
+@lru_cache(maxsize=1)
+def _shared_zarinpal_adapter() -> "PaymentGatewayPort":
+    """Process-wide Zarinpal gateway instance.
+
+    The adapter owns an ``httpx.AsyncClient`` connection pool. Constructing a
+    fresh adapter per request (the previous behavior) leaked a pool per
+    callback/initiate/reconcile call. The adapter is stateless apart from its
+    settings snapshot, so sharing one per process is safe.
+    """
+    from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapter
+
+    return ZarinpalAdapter()
+
+
 def build_payment_service(
     session: AsyncSession,
     *,
@@ -246,18 +298,18 @@ def build_payment_service(
 
     Provide ``gateways`` to inject an exact gateway registry (used by tests and
     hosts that fully control the set). Otherwise the Zarinpal gateway is always
-    wired (built here unless one is injected) and the Bale-wallet gateway is
-    added only when a concrete adapter is provided (it needs a live bot
-    transport). There is no implicit fallback inside the service itself.
+    wired (shared process-wide instance unless one is injected) and the
+    Bale-wallet gateway is added only when a concrete adapter is provided (it
+    needs a live bot transport). There is no implicit fallback inside the
+    service itself.
     """
     from sootak.modules.billing.application.payment_service import PaymentService
-    from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapter
 
     if gateways is not None:
         registry: dict[str, PaymentGatewayPort] = dict(gateways)
     else:
         zarinpal = (
-            zarinpal_adapter if zarinpal_adapter is not None else ZarinpalAdapter()
+            zarinpal_adapter if zarinpal_adapter is not None else _shared_zarinpal_adapter()
         )
         registry = {zarinpal.get_gateway_name(): zarinpal}
         if bale_wallet_adapter is not None:

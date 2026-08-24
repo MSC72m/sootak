@@ -21,6 +21,8 @@ from sootak.modules.billing.domain.enums import DeductionReason
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from sootak.modules.billing.application.services import BillingService
 
 
@@ -45,14 +47,39 @@ class TranscriptionBillingAdapter:
         billing_service: BillingService,
         *,
         cost_per_minute: int,
+        entitlement_gate: (
+            Callable[..., Awaitable[dict[str, object]]] | None
+        ) = None,
     ) -> None:
         self._billing = billing_service
         self._cost_per_minute = max(0, int(cost_per_minute))
+        # Optional subscription/welcome-trial policy check (EntitlementService.
+        # check_transcription_entitlement). Injected at the composition root;
+        # ``None`` keeps legacy behavior (credits-only enforcement).
+        self._entitlement_gate = entitlement_gate
 
     def _estimate_credits(self, duration_sec: float) -> int:
         """Duration (seconds) -> integer credit cost, minimum 1 credit."""
         duration_minutes = max(0.0, float(duration_sec)) / 60.0
         return max(1, int(duration_minutes * self._cost_per_minute))
+
+    async def check_entitlement(
+        self,
+        *,
+        user_id: str,
+        estimated_duration_sec: float,
+    ) -> None:
+        """Run the subscription/welcome-trial policy gate (when wired).
+
+        Re-raises the billing-domain error untouched; the transcription service
+        maps it onto its own HTTP-mapped error and cancels the just-created row.
+        """
+        if self._entitlement_gate is None:
+            return
+        await self._entitlement_gate(
+            user_id=user_id,
+            estimated_duration_sec=estimated_duration_sec,
+        )
 
     async def reserve(
         self,
@@ -148,6 +175,14 @@ class NoopTranscriptionBilling:
     Keeps the transcription pipeline fully functional (and existing unit tests
     green) without a billing backend.
     """
+
+    async def check_entitlement(
+        self,
+        *,
+        user_id: str,
+        estimated_duration_sec: float,
+    ) -> None:
+        return None
 
     async def reserve(
         self,

@@ -122,6 +122,38 @@ class _Ctx:
                 source=CreditSource.TOP_UP,
                 transaction_id=f"seed-{internal_user_id}-{amount}",
             )
+            # Transcription creation enforces the subscription policy; seed an
+            # active subscription so these upload-reuse tests exercise the
+            # happy path.
+            from datetime import UTC, datetime, timedelta
+
+            from sootak.modules.billing.infrastructure.models import (
+                PlanModel,
+                SubscriptionModel as BillingSubscriptionModel,
+            )
+
+            plan = PlanModel(
+                id=f"plan-{internal_user_id}",
+                name="reuse-test",
+                name_fa="reuse-test",
+                tier="basic",
+                credits=amount,
+                price_toman=1_000_000,
+                validity_period_days=30,
+                features={"ai_features": False},
+            )
+            session.add(plan)
+            session.add(
+                BillingSubscriptionModel(
+                    id=f"sub-{internal_user_id}",
+                    user_id=internal_user_id,
+                    plan_id=plan.id,
+                    status="active",
+                    started_at=datetime.now(UTC),
+                    expires_at=datetime.now(UTC) + timedelta(days=30),
+                )
+            )
+            await session.commit()
 
     async def seed_uploaded_session(self, internal_user_id: str, size_bytes: int) -> str:
         upload_id = new_id("upl")

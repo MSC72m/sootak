@@ -882,8 +882,8 @@ class TranscribeChunkWorkerService:
         Replaces the old post-paid emit-usage-event flow. On COMPLETED, the
         actual audio duration (summed from real chunk time-spans -- BUG-20 fix)
         drives the settlement; the reservation's unused remainder is released.
-        On FAILED, the full reservation is released. Both operations are
-        idempotent by reservation id, so retries and duplicate terminal
+        On FAILED or CANCELED, the full reservation is released. Both operations
+        are idempotent by reservation id, so retries and duplicate terminal
         transitions are safe no-ops.
         """
         if entity.status == TranscriptionStatus.COMPLETED:
@@ -894,5 +894,5 @@ class TranscribeChunkWorkerService:
                 transcription_id=entity.id,
                 actual_duration_sec=actual_duration_sec,
             )
-        elif entity.status == TranscriptionStatus.FAILED:
+        elif entity.status in {TranscriptionStatus.FAILED, TranscriptionStatus.CANCELED}:
             await self._billing.release(transcription_id=entity.id)

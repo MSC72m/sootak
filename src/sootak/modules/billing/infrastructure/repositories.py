@@ -61,6 +61,24 @@ class BillingRepository:
         self._clock: ClockPort = clock
         self._ids: IdGeneratorPort = id_generator
 
+    @staticmethod
+    def _is_idempotency_key_violation(exc: IntegrityError) -> bool:
+        """True only when ``exc`` is a unique violation on an idempotency key.
+
+        The broad ``except IntegrityError`` blocks previously swallowed EVERY
+        integrity failure — including CHECK/FK violations that signal real
+        accounting bugs — as if they were benign concurrent replays, silently
+        returning a "successful" balance while nothing was written. Only the
+        unique-violation on the ledger/reservation idempotency key (pgcode
+        23505 with the column in the message) is an expected race; anything
+        else must propagate.
+        """
+        orig = exc.orig
+        pgcode = getattr(orig, "pgcode", None)
+        if pgcode != "23505":
+            return False
+        return "idempotency_key" in str(orig)
+
     async def get_credit_balance(self, user_id: str) -> CreditBalance | None:
         """Get credit balance for a user."""
         row = await self._session.get(CreditBalanceModel, user_id)
@@ -191,7 +209,9 @@ class BillingRepository:
         entity = _credit_balance_to_entity(row)
         try:
             await self._session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not self._is_idempotency_key_violation(exc):
+                raise
             # A concurrent transaction inserted the same idempotency_key first;
             # treat as an idempotent no-op and return the persisted balance.
             await self._session.rollback()
@@ -228,6 +248,9 @@ class BillingRepository:
             await self._session.commit()
             return _credit_balance_to_entity(row)
 
+        if amount <= 0:
+            raise ValueError(f"Deduction amount must be positive: {amount}")
+
         available = row.total_credits - row.reserved_credits
         if available < amount:
             await self._session.rollback()
@@ -261,7 +284,9 @@ class BillingRepository:
         entity = _credit_balance_to_entity(row)
         try:
             await self._session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not self._is_idempotency_key_violation(exc):
+                raise
             # A concurrent transaction applied the same idempotency_key first;
             # treat as an idempotent no-op and return the persisted balance.
             await self._session.rollback()
@@ -382,6 +407,27 @@ class BillingRepository:
             return None
         return _credit_reservation_to_entity(row)
 
+    async def get_stale_held_reservations(self, *, cutoff: datetime) -> list[CreditReservation]:
+        """List HELD reservations created before ``cutoff`` (stale-hold sweeper).
+
+        A reservation is leaked when the job that would settle/release it dies
+        permanently (retry exhaustion, worker crash mid-flight, missed cancel).
+        Left alone the user's credits stay locked in ``reserved_credits``
+        forever; this query feeds the scheduled sweeper that releases them.
+        """
+        stmt = (
+            select(CreditReservationModel)
+            .where(
+                CreditReservationModel.state == ReservationState.HELD.value,
+                CreditReservationModel.created_at <= cutoff,
+            )
+            .order_by(CreditReservationModel.created_at.asc())
+            .limit(500)
+        )
+        result = await self._session.execute(stmt)
+        rows = result.scalars().all()
+        return [_credit_reservation_to_entity(row) for row in rows]
+
     async def reserve(
         self,
         user_id: str,
@@ -401,16 +447,20 @@ class BillingRepository:
         if amount <= 0:
             raise ValueError(f"Reservation amount must be positive: {amount}")
 
+        # Lock order: reservation row FIRST, then balance row — the same order
+        # settle()/release() use. The previous balance→reservation order could
+        # deadlock against a concurrent settle/release of the same reservation
+        # (each transaction holding one lock and waiting on the other's).
+        existing = await self._lock_reservation_row(reservation_id)
+        if existing is not None:
+            # Idempotent replay: a reservation with this id already exists.
+            await self._session.commit()
+            return await self._get_balance_or_raise(user_id)
+
         await self._ensure_balance_row(user_id)
         row = await self._lock_balance_row(user_id)
         if row is None:  # pragma: no cover - row was just ensured above
             raise ValueError(f"User {user_id} has no credit balance")
-
-        # Idempotency: a reservation with this id already exists -> no-op.
-        existing = await self._lock_reservation_row(reservation_id)
-        if existing is not None:
-            await self._session.commit()
-            return _credit_balance_to_entity(row)
 
         available = row.total_credits - row.reserved_credits
         if available < amount:
@@ -439,7 +489,9 @@ class BillingRepository:
         entity = _credit_balance_to_entity(row)
         try:
             await self._session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not self._is_idempotency_key_violation(exc):
+                raise
             # A concurrent transaction inserted the same reservation id first;
             # treat as an idempotent no-op and return the persisted balance.
             await self._session.rollback()
@@ -483,6 +535,21 @@ class BillingRepository:
         now = self._clock.now()
         reserved = resv.amount_reserved
 
+        # Never deduct more than the user agreed to hold. Actual usage is
+        # measured after the fact and can drift above the estimate (decode
+        # spans include boundary context); letting it overrun could drive
+        # total_credits negative (CHECK violation) and corrupt the balance.
+        # Overruns are capped at the hold — undercharging slightly is always
+        # safer than overdrafting a user's real money.
+        if actual_amount > reserved:
+            logger.warning(
+                "settle: actual usage %s exceeds reservation %s for %s; capping at hold",
+                actual_amount,
+                reserved,
+                reservation_id,
+            )
+            actual_amount = reserved
+
         # Release the full hold first so available is restored, then deduct the
         # actually-consumed amount from the total.
         row.reserved_credits -= reserved
@@ -523,7 +590,9 @@ class BillingRepository:
         entity = _credit_balance_to_entity(row)
         try:
             await self._session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not self._is_idempotency_key_violation(exc):
+                raise
             # A concurrent settle applied the same ledger key first; no-op.
             await self._session.rollback()
             return await self._get_balance_or_raise(resv.user_id)
@@ -818,12 +887,18 @@ class TransactionRepository:
         status: TransactionStatus | None = None,
         limit: int = 50,
         offset: int = 0,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
     ) -> list[Transaction]:
         """Get transactions for a user with optional filtering."""
         stmt = select(TransactionModel).where(TransactionModel.user_id == user_id)
 
         if status:
             stmt = stmt.where(TransactionModel.status == status.value)
+        if start_date is not None:
+            stmt = stmt.where(TransactionModel.created_at >= start_date)
+        if end_date is not None:
+            stmt = stmt.where(TransactionModel.created_at <= end_date)
 
         stmt = stmt.order_by(TransactionModel.created_at.desc()).limit(limit).offset(offset)
 

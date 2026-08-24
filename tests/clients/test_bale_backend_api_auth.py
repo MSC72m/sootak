@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sootak.app.api.dependencies import get_db_session
 from sootak.app.api.main import app
 from sootak.common.config import get_settings
-from sootak.modules.billing.infrastructure.models import CreditBalanceModel
+from sootak.modules.billing.infrastructure.models import CreditBalanceModel, PlanModel
 from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.infrastructure.models import TranscriptionModel, UserModel
@@ -186,6 +186,36 @@ async def _seed_user_with_credits(
         await session.flush()
         session.add(
             CreditBalanceModel(user_id=user_id, total_credits=credits, reserved_credits=0)
+        )
+        # The transcription creation path enforces the subscription policy
+        # (active or grace subscription required); seed an active subscription
+        # so this auth-focused test exercises the happy path.
+        from datetime import UTC, datetime, timedelta
+
+        from sootak.modules.billing.infrastructure.models import (
+            SubscriptionModel as BillingSubscriptionModel,
+        )
+
+        plan = PlanModel(
+            id=f"plan-auth-{user_id}",
+            name="auth-test",
+            name_fa="auth-test",
+            tier="basic",
+            credits=credits,
+            price_toman=1_000_000,
+            validity_period_days=30,
+            features={"ai_features": False},
+        )
+        session.add(plan)
+        session.add(
+            BillingSubscriptionModel(
+                id=f"sub-auth-{user_id}",
+                user_id=user_id,
+                plan_id=plan.id,
+                status="active",
+                started_at=datetime.now(UTC),
+                expires_at=datetime.now(UTC) + timedelta(days=30),
+            )
         )
         await session.commit()
 

@@ -6,36 +6,70 @@ module (Req 9.1). The concrete notifier adapter is wired in the app composition
 root and passed in by the broker task.
 """
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import logging
+import threading
 from typing import Any
 
-from sootak.modules.billing.domain.ports import IdentityPort, NotifierPort, SettingsPort
+from sootak.modules.billing.domain.ports import (
+    IdentityPort,
+    NotificationCooldownPort,
+    NotifierPort,
+    SettingsPort,
+)
 
 
 logger = logging.getLogger(__name__)
 
 
-# Cooldown tracking (in-memory for MVP, should use Redis in production)
-_notification_cooldowns: dict[str, datetime] = {}
+# Fallback cooldown tracking for when no shared (Redis-backed) port is injected.
+# Deliberately bounded: without a bound this dict grows forever in a
+# long-lived worker process.
+_inprocess_cooldowns: dict[str, datetime] = {}
+_inprocess_lock = threading.Lock()
+_INPROCESS_COOLDOWN_MAX_ENTRIES = 10_000
 
 
-def _should_send_notification(user_id: str, notification_type: str, cooldown_hours: int = 24) -> bool:
-    """Check if notification should be sent based on cooldown."""
-    key = f"{user_id}:{notification_type}"
-    last_sent = _notification_cooldowns.get(key)
+async def _acquire_cooldown(
+    key: str,
+    *,
+    cooldown_hours: float,
+    cooldown_port: NotificationCooldownPort | None,
+) -> bool:
+    """Claim a notification slot; ``False`` means "suppressed (recently sent)".
 
-    if last_sent is None:
+    Uses the injected shared port when available so all worker processes agree;
+    falls back to a bounded in-process dict otherwise (single-process deploys
+    and tests).
+    """
+    ttl_sec = int(cooldown_hours * 3600)
+    if cooldown_port is not None:
+        return await cooldown_port.try_acquire(key, ttl_sec=ttl_sec)
+
+    now = datetime.now(UTC)
+    with _inprocess_lock:
+        last_sent = _inprocess_cooldowns.get(key)
+        if last_sent is not None and now - last_sent <= timedelta(hours=cooldown_hours):
+            return False
+        if len(_inprocess_cooldowns) >= _INPROCESS_COOLDOWN_MAX_ENTRIES:
+            # Drop the oldest entries rather than growing unboundedly.
+            for stale_key in sorted(_inprocess_cooldowns, key=lambda k: _inprocess_cooldowns[k])[
+                : len(_inprocess_cooldowns) // 2
+            ]:
+                del _inprocess_cooldowns[stale_key]
+        _inprocess_cooldowns[key] = now
         return True
 
-    cooldown_delta = timedelta(hours=cooldown_hours)
-    return datetime.utcnow() - last_sent > cooldown_delta
 
-
-def _mark_notification_sent(user_id: str, notification_type: str) -> None:
-    """Mark notification as sent."""
-    key = f"{user_id}:{notification_type}"
-    _notification_cooldowns[key] = datetime.utcnow()
+async def _release_cooldown(
+    key: str, *, cooldown_port: NotificationCooldownPort | None
+) -> None:
+    """Drop a claimed cooldown slot after a failed delivery so retries work."""
+    if cooldown_port is not None:
+        await cooldown_port.release(key)
+        return
+    with _inprocess_lock:
+        _inprocess_cooldowns.pop(key, None)
 
 
 async def process_low_balance_notification(
@@ -44,6 +78,7 @@ async def process_low_balance_notification(
     *,
     config: SettingsPort,
     identity: IdentityPort,
+    cooldown_port: NotificationCooldownPort | None = None,
 ) -> dict[str, Any]:
     """
     Process low balance notification.
@@ -57,6 +92,7 @@ async def process_low_balance_notification(
         notifier: Injected transport used to deliver the message.
         config: Injected billing settings (from the composition root).
         identity: Injected resolver mapping a user id to a delivery target.
+        cooldown_port: Shared deduplication window (Redis-backed in prod).
 
     Returns:
         dict with processing result
@@ -74,7 +110,8 @@ async def process_low_balance_notification(
         return {"status": "error", "reason": "missing_user_id"}
 
     # Check cooldown
-    if not _should_send_notification(user_id, "low_balance", cooldown_hours=24):
+    cooldown_key = f"{user_id}:low_balance"
+    if not await _acquire_cooldown(cooldown_key, cooldown_hours=24, cooldown_port=cooldown_port):
         logger.info(f"Low balance notification on cooldown for user: {user_id}")
         return {"status": "skipped", "reason": "cooldown"}
 
@@ -97,9 +134,6 @@ async def process_low_balance_notification(
 
         await notifier.send_message(chat_id=chat_id, text=message_text)
 
-        # Mark notification as sent
-        _mark_notification_sent(user_id, "low_balance")
-
         logger.info(f"Low balance notification sent: user_id={user_id}")
 
         return {
@@ -108,14 +142,14 @@ async def process_low_balance_notification(
             "notification_type": "low_balance",
         }
 
-    except Exception as exc:
+    except Exception:
+        # Release the claimed cooldown so a queue retry can re-acquire it.
+        await _release_cooldown(cooldown_key, cooldown_port=cooldown_port)
         logger.exception(f"Error sending low balance notification: user_id={user_id}")
-        # Don't raise - notification failures shouldn't block other operations
-        return {
-            "status": "error",
-            "user_id": user_id,
-            "error": str(exc),
-        }
+        # Re-raise: the broker's retry middleware redelivers the message (and
+        # finally dead-letters it). Swallowing here acked transient failures
+        # and silently lost the notification forever.
+        raise
 
 
 async def process_expiration_warning_notification(
@@ -124,6 +158,7 @@ async def process_expiration_warning_notification(
     *,
     config: SettingsPort,
     identity: IdentityPort,
+    cooldown_port: NotificationCooldownPort | None = None,
 ) -> dict[str, Any]:
     """
     Process credit expiration warning notification.
@@ -137,6 +172,7 @@ async def process_expiration_warning_notification(
         notifier: Injected transport used to deliver the message.
         config: Injected billing settings (from the composition root).
         identity: Injected resolver mapping a user id to a delivery target.
+        cooldown_port: Shared deduplication window (Redis-backed in prod).
 
     Returns:
         dict with processing result
@@ -157,7 +193,10 @@ async def process_expiration_warning_notification(
 
     # Check cooldown (different cooldown for 7-day vs 1-day warnings)
     cooldown_hours = 48 if days_until_expiry > 2 else 12
-    if not _should_send_notification(user_id, f"expiration_{days_until_expiry}d", cooldown_hours=cooldown_hours):
+    cooldown_key = f"{user_id}:expiration_{days_until_expiry}d"
+    if not await _acquire_cooldown(
+        cooldown_key, cooldown_hours=cooldown_hours, cooldown_port=cooldown_port
+    ):
         logger.info(f"Expiration warning on cooldown for user: {user_id}")
         return {"status": "skipped", "reason": "cooldown"}
 
@@ -201,9 +240,6 @@ async def process_expiration_warning_notification(
 
         await notifier.send_message(chat_id=chat_id, text=message_text)
 
-        # Mark notification as sent
-        _mark_notification_sent(user_id, f"expiration_{days_until_expiry}d")
-
         logger.info(f"Expiration warning sent: user_id={user_id}")
 
         return {
@@ -213,14 +249,12 @@ async def process_expiration_warning_notification(
             "days_until_expiry": days_until_expiry,
         }
 
-    except Exception as exc:
+    except Exception:
+        # Release the claimed cooldown so a queue retry can re-acquire it.
+        await _release_cooldown(cooldown_key, cooldown_port=cooldown_port)
         logger.exception(f"Error sending expiration warning: user_id={user_id}")
-        # Don't raise - notification failures shouldn't block other operations
-        return {
-            "status": "error",
-            "user_id": user_id,
-            "error": str(exc),
-        }
+        # Re-raise so the broker's retry middleware redelivers (then DLQs).
+        raise
 
 
 async def handle_notification_message(
@@ -229,13 +263,14 @@ async def handle_notification_message(
     *,
     config: SettingsPort,
     identity: IdentityPort,
+    cooldown_port: NotificationCooldownPort | None = None,
 ) -> dict[str, Any]:
     """
     Handle notification message from queue.
 
     This is the entry point for the Taskiq worker. The concrete ``notifier``,
-    ``config`` and ``identity`` are all provided explicitly by the app
-    composition root (see ``sootak.platform.queue.worker``).
+    ``config``, ``identity`` and ``cooldown_port`` are all provided explicitly
+    by the app composition root (see ``sootak.platform.queue.worker``).
     """
     notification_type = message.get("type")
 
@@ -245,6 +280,7 @@ async def handle_notification_message(
             notifier=notifier,
             config=config,
             identity=identity,
+            cooldown_port=cooldown_port,
         )
     if notification_type == "expiration_warning":
         return await process_expiration_warning_notification(
@@ -252,6 +288,7 @@ async def handle_notification_message(
             notifier=notifier,
             config=config,
             identity=identity,
+            cooldown_port=cooldown_port,
         )
     logger.error(f"Unknown notification type: {notification_type}")
     return {

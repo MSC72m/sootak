@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
@@ -153,12 +153,18 @@ async def _fetch_usage_page(
         is_transcription = row.source == DeductionReason.TRANSCRIPTION.value
         extra = row.extra_data or {}
         duration = extra.get("duration_sec")
+        try:
+            parsed_duration = float(duration) if duration is not None else None
+        except (TypeError, ValueError):
+            # Ledger metadata is user/history-shaped; a malformed value must not
+            # 500 the whole usage page.
+            parsed_duration = None
         entries.append(
             UsageEntry(
                 id=row.id,
                 type="transcription" if is_transcription else "ai_feature",
                 transcription_id=row.reference_id if is_transcription else None,
-                duration_sec=float(duration) if duration is not None else None,
+                duration_sec=parsed_duration,
                 feature_type=None
                 if is_transcription
                 else (extra.get("feature_type") or row.source),
@@ -282,10 +288,12 @@ class PlansResponse(BaseModel):
 class PurchaseInitiationRequest(BaseModel):
     """Purchase initiation request."""
 
-    type: str = Field(..., description="'subscription' or 'top_up'")
+    type: Literal["subscription", "top_up"] = Field(..., description="'subscription' or 'top_up'")
     plan_id: str | None = Field(None, description="Required for subscription")
-    credits: int | None = Field(None, description="Required for top_up")
-    payment_method: str = Field(..., description="'zarinpal' or 'bale_wallet'")
+    credits: int | None = Field(None, ge=1, description="Required for top_up")
+    payment_method: Literal["zarinpal", "bale_wallet"] = Field(
+        ..., description="'zarinpal' or 'bale_wallet'"
+    )
 
 
 class PurchaseInitiationResponse(BaseModel):
@@ -514,13 +522,13 @@ async def initiate_purchase(
     if request.payment_method == "zarinpal":
         try:
             if request.type == "subscription":
-                assert request.plan_id is not None
+                assert request.plan_id is not None  # validated above
                 result = await payment_service.initiate_zarinpal_payment(
                     user_id=user_id,
                     plan_id=request.plan_id,
                 )
             else:
-                assert request.credits is not None
+                assert request.credits is not None  # validated above
                 result = await payment_service.initiate_zarinpal_top_up(
                     user_id=user_id,
                     credits=request.credits,
@@ -629,18 +637,25 @@ async def get_transactions(
                 detail=f"Invalid status: {status_filter}",
             )
 
-    # Get transactions
+    # Get transactions (date filters were previously accepted then silently
+    # ignored — clients received unfiltered pages with a disagreeing total).
     transactions = await transaction_repo.get_user_transactions(
         user_id=user_id,
         status=status_enum,
         limit=limit,
         offset=offset,
+        start_date=start_date,
+        end_date=end_date,
     )
 
     # Real total row count for correct pagination (audit D2 — was len(page)).
     count_conditions = [TransactionModel.user_id == user_id]
     if status_enum is not None:
         count_conditions.append(TransactionModel.status == status_enum.value)
+    if start_date is not None:
+        count_conditions.append(TransactionModel.created_at >= start_date)
+    if end_date is not None:
+        count_conditions.append(TransactionModel.created_at <= end_date)
     total = await session.scalar(
         select(func.count()).select_from(TransactionModel).where(*count_conditions)
     )

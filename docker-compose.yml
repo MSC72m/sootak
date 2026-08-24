@@ -108,6 +108,9 @@ services:
       AI_API_BASE_URL: ${AI_API_BASE_URL:-https://api.openai.com/v1}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      ZARINPAL_MERCHANT_ID: ${ZARINPAL_MERCHANT_ID:-}
+      ZARINPAL_SANDBOX: ${ZARINPAL_SANDBOX:-true}
+      ZARINPAL_CALLBACK_URL: ${ZARINPAL_CALLBACK_URL:-}
       PYTHONPATH: /app/src
     volumes:
       - .:/app
@@ -193,6 +196,12 @@ services:
       AI_API_BASE_URL: ${AI_API_BASE_URL:-https://api.openai.com/v1}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      ZARINPAL_MERCHANT_ID: ${ZARINPAL_MERCHANT_ID:-}
+      ZARINPAL_SANDBOX: ${ZARINPAL_SANDBOX:-true}
+      ZARINPAL_CALLBACK_URL: ${ZARINPAL_CALLBACK_URL:-}
+      BALE_PAYMENT_PROVIDER_TOKEN: ${BALE_PAYMENT_PROVIDER_TOKEN:-}
+      PAYMENT_PENDING_TIMEOUT_MIN: ${PAYMENT_PENDING_TIMEOUT_MIN:-30}
+      QUEUE_NAME_MAINTENANCE: ${QUEUE_NAME_MAINTENANCE:-q.maintenance}
       PYTHONPATH: /app/src
     volumes:
       - .:/app

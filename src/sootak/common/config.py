@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     queue_name_adapter_bale_orchestrate: str = "q.adapter.bale.orchestrate"
     queue_name_adapter_bale_delivery: str = "q.adapter.bale.delivery"
     queue_name_adapter_bale_media_ingest: str = "q.adapter.bale.media.ingest"
+    queue_name_maintenance: str = "q.maintenance"
     queue_broker_qos: int = 100
 
     worker_processes: int = 8
@@ -279,8 +280,6 @@ class Settings(BaseSettings):
     miniapp_init_data_max_age_sec: int = 300
 
     # Queue configuration for billing
-    queue_name_billing_usage: str = "q.billing.usage"
-    queue_name_billing_process: str = "q.billing.process"
     queue_name_billing_notifications: str = "q.billing.notifications"
     queue_name_intelligence_run: str = "q.intelligence.run"
     billing_worker_concurrency: int = 10
@@ -363,10 +362,26 @@ def collect_critical_config_problems(settings: Settings) -> list[str]:
             "(the internal bale-token auth degrades to an empty shared secret otherwise)."
         )
 
-    if not settings.zarinpal_sandbox and not settings.zarinpal_merchant_id.strip():
+    if not settings.zarinpal_merchant_id.strip():
+        # Required for BOTH sandbox and live: the compose defaults previously
+        # shipped an empty merchant id with sandbox enabled, so a "production"
+        # stack silently ran against Zarinpal's sandbox and every real payment
+        # failed without any startup warning.
         problems.append(
-            "zarinpal_merchant_id is empty while zarinpal_sandbox is disabled; "
-            "set ZARINPAL_MERCHANT_ID for live payments."
+            "zarinpal_merchant_id is empty; set ZARINPAL_MERCHANT_ID "
+            "(required for sandbox and live payments)."
+        )
+
+    if not settings.zarinpal_callback_url.strip():
+        problems.append(
+            "zarinpal_callback_url is empty; set ZARINPAL_CALLBACK_URL "
+            "(the gateway cannot return users to the mini-app otherwise)."
+        )
+
+    if not settings.bale_payment_provider_token.strip():
+        problems.append(
+            "bale_payment_provider_token is empty; set BALE_PAYMENT_PROVIDER_TOKEN "
+            "(Bale-wallet invoices/pre-checkout cannot be honored otherwise)."
         )
 
     if "postgres:postgres@" in settings.postgres_dsn:

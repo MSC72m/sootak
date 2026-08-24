@@ -57,9 +57,16 @@ def get_transcription_service(
     repository = SqlAlchemyTranscriptionRepository(session)
     settings = get_settings()
     if settings.billing_enabled:
+        from sootak.platform.container.billing_adapters import build_entitlement_service
+        from sootak.platform.container.providers import get_billing_event_publisher
+
         billing = TranscriptionBillingAdapter(
-            build_billing_service(session),
+            build_billing_service(session, event_publisher=get_billing_event_publisher()),
             cost_per_minute=settings.billing_transcription_cost_per_minute,
+            # Subscription/welcome-trial policy gate + per-plan rate budget.
+            entitlement_gate=build_entitlement_service(
+                session
+            ).check_transcription_entitlement,
         )
     else:
         billing = NoopTranscriptionBilling()

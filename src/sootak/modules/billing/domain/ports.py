@@ -310,6 +310,29 @@ class IdentityPort(Protocol):
 
 
 @runtime_checkable
+class NotificationCooldownPort(Protocol):
+    """Deduplication window for user-facing notifications.
+
+    Must be shared across ALL worker processes — an in-process dict lets each
+    of N workers send the same "low balance" warning independently. The concrete
+    adapter is Redis-backed and wired at the composition root; implementations
+    should fail open (return ``True``) when the backing store is unavailable.
+    """
+
+    async def try_acquire(self, key: str, *, ttl_sec: int) -> bool:
+        """Atomically claim a cooldown slot.
+
+        Returns ``True`` (and starts the TTL window) if no live window exists
+        for ``key``; returns ``False`` if one is already active.
+        """
+        ...
+
+    async def release(self, key: str) -> None:
+        """Drop the cooldown slot for ``key`` (delivery failed; allow retry)."""
+        ...
+
+
+@runtime_checkable
 class UnitOfWork(Protocol):
     """Transactional session provider.
 

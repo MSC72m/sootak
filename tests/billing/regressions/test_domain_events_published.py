@@ -44,10 +44,6 @@ def test_bug10_low_balance_deduction_enqueues_a_notification() -> None:
     assert "TODO: Publish event to notification queue" not in source, (
         "_check_low_balance_internal still only logs; it must enqueue a low-balance notification"
     )
-    worker_source = read_source("modules/billing/workers/usage_worker.py")
-    assert "TODO: Publish to notification queue" not in worker_source, (
-        "usage_worker detects low balance but never enqueues a notification"
-    )
 
 
 async def test_bug09_deduction_publishes_credit_deducted_event(harness_db_session) -> None:

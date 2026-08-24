@@ -579,29 +579,9 @@ class BaleWalletAdapter:
             logger.error(f"Failed to send Bale invoice: {exc}")
             raise Exception(f"Failed to send Bale invoice: {exc}") from exc
 
-    async def answer_pre_checkout_query(
-        self, query_id: str, ok: bool, error_message: str | None = None
-    ) -> bool:
-        """
-        Answer pre-checkout query from Bale.
-
-        Args:
-            query_id: Pre-checkout query ID
-            ok: Whether to approve the payment
-            error_message: Error message if not approved
-
-        Returns:
-            True if answer sent successfully
-        """
-        try:
-            await self._bot.answer_pre_checkout_query(
-                pre_checkout_query_id=query_id,
-                ok=ok,
-                error_message=error_message,
-            )
-            logger.info(f"Pre-checkout query answered: query_id={query_id}, ok={ok}")
-            return True
-
-        except Exception as exc:
-            logger.error(f"Failed to answer pre-checkout query: {exc}")
-            raise Exception(f"Failed to answer pre-checkout query: {exc}") from exc
+    # NOTE (P0 double-answer fix, commit e80c91d): the Bale pre-checkout query
+    # is answered EXACTLY ONCE by the ingress/worker handler based on the
+    # decision returned by PaymentService.handle_pre_checkout_query. This
+    # adapter deliberately exposes NO answer_pre_checkout_query — a second
+    # answering path caused "query expired" errors and payments that never
+    # completed. Do not reintroduce one here.

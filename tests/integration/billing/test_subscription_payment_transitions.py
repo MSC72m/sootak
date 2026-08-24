@@ -317,11 +317,18 @@ async def test_g_ai_entitlement_freezes_then_reactivation_allows(harness_db_sess
     ] == cfg().billing_ai_summary_cost
 
 
-async def test_legacy_pending_downgrade_completion_is_failed_without_credit_or_plan_change(
+async def test_legacy_pending_downgrade_completion_honors_paid_invoice(
     harness_db_session: Any,
 ) -> None:
+    """A verified charge must always be honored, even for a legacy downgrade.
+
+    Policy: by completion time the user's money is already taken — denying the
+    purchase then would strand paid money with no automated refund path. The
+    downgrade guard lives at initiation time (DowngradeNotAllowedError); a
+    transaction that slipped past it (pre-hardening row) completes normally.
+    """
     now = datetime.now(UTC)
-    basic, pro = await seed(
+    basic, _pro = await seed(
         harness_db_session,
         "legacy-downgrade",
         subscription=(
@@ -342,13 +349,14 @@ async def test_legacy_pending_downgrade_completion_is_failed_without_credit_or_p
     await harness_db_session.commit()
 
     outcome = await service(harness_db_session)._complete_transaction(transaction, {"amount": 10000})
-    assert outcome is None
+    assert outcome is not None
     persisted = await harness_db_session.get(TransactionModel, transaction.id)
     subscription = (await harness_db_session.execute(
         select(SubscriptionModel).where(SubscriptionModel.user_id == "legacy-downgrade")
     )).scalar_one()
     balance = await harness_db_session.get(CreditBalanceModel, "legacy-downgrade")
-    assert persisted.status == TransactionStatus.FAILED.value
-    assert "downgrade denied" in persisted.error_message
-    assert subscription.plan_id == pro.id
-    assert balance is None or balance.total_credits == 0
+    assert persisted.status == TransactionStatus.COMPLETED.value
+    # The user got exactly what they paid for.
+    assert balance is not None
+    assert balance.total_credits >= basic.credits
+    assert subscription.plan_id == basic.id

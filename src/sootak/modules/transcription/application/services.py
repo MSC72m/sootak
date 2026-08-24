@@ -20,6 +20,7 @@ from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import (
     InsufficientCreditsError as BillingInsufficientCreditsError,
+    SubscriptionRequiredError as BillingSubscriptionRequiredError,
 )
 from sootak.modules.transcription.application.contracts import (
     CachePort,
@@ -27,7 +28,10 @@ from sootak.modules.transcription.application.contracts import (
     TranscriptionBillingPort,
     TranscriptionRepository,
 )
-from sootak.modules.transcription.application.errors import InsufficientCreditsError
+from sootak.modules.transcription.application.errors import (
+    InsufficientCreditsError,
+    SubscriptionRequiredError,
+)
 from sootak.modules.transcription.domain.enums import (
     SourceChannel,
     TranscriptionStatus,
@@ -135,6 +139,13 @@ class TranscriptionService:
             expected_size_bytes=upload_context.expected_size_bytes
         )
         try:
+            # Subscription/welcome-trial policy gate (previously defined but
+            # never enforced on this path — expired subscribers could spend
+            # frozen credits).
+            await self._billing.check_entitlement(
+                user_id=upload_context.user_id,
+                estimated_duration_sec=estimated_duration_sec,
+            )
             await self._billing.reserve(
                 user_id=upload_context.user_id,
                 transcription_id=entity.id,
@@ -148,6 +159,16 @@ class TranscriptionService:
                 reason="insufficient_credits",
             )
             raise InsufficientCreditsError(str(exc.args[0]) if exc.args else str(exc)) from exc
+        except BillingSubscriptionRequiredError as exc:
+            await self._repository.cancel_transcription(
+                transcription_id=entity.id,
+                trace_id=trace_id,
+                source="billing",
+                reason="subscription_required",
+            )
+            raise SubscriptionRequiredError(
+                str(exc.args[0]) if exc.args else "An active or grace subscription is required"
+            ) from exc
 
         await self._repository.append_event(
             event=TranscriptionEvent.job_created(

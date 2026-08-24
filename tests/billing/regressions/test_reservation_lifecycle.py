@@ -40,11 +40,26 @@ def test_bug04_reserved_credits_is_persisted_by_a_repository_write() -> None:
     )
 
 
-def test_bug05_usage_worker_has_no_accept_billing_loss_path() -> None:
-    """BUG-05: the post-paid 'billing loss accepted' branch must be removed (Req 8.5)."""
-    source = read_source("modules/billing/workers/usage_worker.py")
-    assert "billing loss accepted" not in source.lower(), (
-        "usage_worker still swallows InsufficientCreditsError as an accepted billing loss"
+def test_bug05_postpaid_usage_event_pipeline_is_removed() -> None:
+    """BUG-05 (final state): the post-paid usage-event pipeline is fully removed.
+
+    The pre-paid reserve()/settle() model replaced it; keeping the legacy
+    post-paid consumer around risked double-charging users (post-paid deduct on
+    top of an already-settled reservation).
+    """
+    from tests.billing.regressions.conftest import SRC_ROOT
+
+    assert not (SRC_ROOT / "modules/billing/workers/usage_worker.py").exists(), (
+        "legacy post-paid usage worker must not exist alongside the reserve/settle flow"
+    )
+    publisher_source = read_source("platform/queue/publisher.py")
+    assert "publish_usage_event" not in publisher_source, (
+        "QueuePublisher still exposes the dead post-paid publish_usage_event entry point"
+    )
+    assert "billing loss accepted" not in read_source(
+        "modules/billing/application/services.py"
+    ).lower(), (
+        "BillingService still swallows InsufficientCreditsError as an accepted billing loss"
     )
 
 

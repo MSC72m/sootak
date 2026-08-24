@@ -1,6 +1,6 @@
 """Scheduled jobs for billing maintenance tasks."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import Any
 
@@ -25,6 +25,22 @@ from sootak.platform.db.session import get_async_session
 
 
 logger = logging.getLogger(__name__)
+
+
+def _now() -> Any:
+    """Timezone-aware UTC now (matches the ``timestamptz`` columns).
+
+    Naive ``datetime.utcnow()`` here silently shifted expiry/grace windows by
+    the DB session timezone; always compare aware datetimes.
+    """
+    return SystemClock().now()
+
+
+async def _publish_notification(notification: dict[str, Any]) -> None:
+    """Enqueue a user-facing notification via the queue publisher."""
+    from sootak.platform.container.providers import get_publisher
+
+    await get_publisher().publish_billing_notification(notification)
 
 
 async def expire_credits_job(
@@ -157,9 +173,10 @@ async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
         subscription_repo = SubscriptionRepository(session, clock=SystemClock())
 
         # Find active subscriptions that have expired
+        now = _now()
         stmt = select(SubscriptionModel).where(
             SubscriptionModel.status == SubscriptionStatus.ACTIVE,
-            SubscriptionModel.expires_at <= datetime.utcnow(),
+            SubscriptionModel.expires_at <= now,
         )
         result = await session.execute(stmt)
         expired_active = result.scalars().all()
@@ -168,7 +185,7 @@ async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
         grace_period_days = settings.billing_subscription_grace_period_days
         moved_to_grace = 0
         for sub in expired_active:
-            grace_until = datetime.utcnow() + timedelta(days=grace_period_days)
+            grace_until = now + timedelta(days=grace_period_days)
             await subscription_repo.update_subscription(
                 subscription_id=sub.id,
                 updates={
@@ -181,7 +198,7 @@ async def expire_subscriptions_job(session: AsyncSession) -> dict[str, Any]:
         # Find grace period subscriptions that have ended
         stmt = select(SubscriptionModel).where(
             SubscriptionModel.status == SubscriptionStatus.GRACE_PERIOD,
-            SubscriptionModel.grace_period_until <= datetime.utcnow(),
+            SubscriptionModel.grace_period_until <= _now(),
         )
         result = await session.execute(stmt)
         expired_grace = result.scalars().all()
@@ -235,10 +252,11 @@ async def send_expiration_warnings_job(session: AsyncSession) -> dict[str, Any]:
 
     try:
         warnings_sent = 0
+        now = _now()
 
         # Find credits expiring in 7 days
-        seven_days_from_now = datetime.utcnow() + timedelta(days=7)
-        six_days_from_now = datetime.utcnow() + timedelta(days=6)
+        seven_days_from_now = now + timedelta(days=7)
+        six_days_from_now = now + timedelta(days=6)
 
         stmt = select(CreditExpirationModel).where(
             CreditExpirationModel.is_expired == False,  # noqa: E712
@@ -250,30 +268,48 @@ async def send_expiration_warnings_job(session: AsyncSession) -> dict[str, Any]:
         expiring_7d = result.scalars().all()
 
         for exp in expiring_7d:
-            # TODO: Publish to notification queue
+            days_until_expiry = max(1, int((exp.expires_at - now).total_seconds() // 86400))
+            await _publish_notification(
+                {
+                    "type": "expiration_warning",
+                    "user_id": exp.user_id,
+                    "expiring_credits": exp.credits,
+                    "expires_at": exp.expires_at.isoformat(),
+                    "days_until_expiry": days_until_expiry,
+                }
+            )
             logger.info(
-                f"7-day expiration warning: user_id={exp.user_id}, "
+                f"7-day expiration warning queued: user_id={exp.user_id}, "
                 f"credits={exp.credits}, expires_at={exp.expires_at}"
             )
             warnings_sent += 1
 
         # Find credits expiring in 1 day
-        tomorrow = datetime.utcnow() + timedelta(days=1)
-        today = datetime.utcnow()
+        tomorrow = now + timedelta(days=1)
 
         stmt = select(CreditExpirationModel).where(
             CreditExpirationModel.is_expired == False,  # noqa: E712
             CreditExpirationModel.credits > 0,
-            CreditExpirationModel.expires_at >= today,
+            CreditExpirationModel.expires_at >= now,
             CreditExpirationModel.expires_at <= tomorrow,
         )
         result = await session.execute(stmt)
         expiring_1d = result.scalars().all()
 
         for exp in expiring_1d:
-            # TODO: Publish to notification queue
+            hours_remaining = (exp.expires_at - now).total_seconds() / 3600.0
+            await _publish_notification(
+                {
+                    "type": "expiration_warning",
+                    "user_id": exp.user_id,
+                    "expiring_credits": exp.credits,
+                    "expires_at": exp.expires_at.isoformat(),
+                    # <=1 keeps the worker's urgent wording.
+                    "days_until_expiry": 1 if hours_remaining <= 24 else 0,
+                }
+            )
             logger.info(
-                f"1-day expiration warning: user_id={exp.user_id}, "
+                f"1-day expiration warning queued: user_id={exp.user_id}, "
                 f"credits={exp.credits}, expires_at={exp.expires_at}"
             )
             warnings_sent += 1
@@ -297,23 +333,19 @@ async def cleanup_expired_tokens_job(session: AsyncSession) -> dict[str, Any]:
     Clean up expired auth tokens.
 
     This job removes auth tokens that have expired to keep the
-    database clean and performant.
+    database clean and performant. Auth hygiene is independent of the billing
+    feature flag (it was wrongly gated on it, silently disabling cleanup when
+    billing was toggled off).
 
     Returns:
         dict with job result
     """
-    settings = get_settings()
-
-    if not settings.billing_enabled:
-        logger.info("Billing disabled, skipping token cleanup job")
-        return {"status": "skipped", "reason": "billing_disabled"}
-
     logger.info("Starting token cleanup job")
 
     try:
         # Delete expired tokens
         stmt = delete(AuthTokenModel).where(
-            AuthTokenModel.expires_at <= datetime.utcnow()
+            AuthTokenModel.expires_at <= _now()
         )
 
         result = await session.execute(stmt)
@@ -341,8 +373,10 @@ async def reconcile_pending_payments_job(
 
     Delegates to :meth:`PaymentService.reconcile_pending_payments`, which
     re-verifies stale Zarinpal authorities (paid -> completed+credited exactly
-    once; unpaid -> failed) and fails stale Bale-wallet transactions that were
-    never charged. Gated by ``billing_enabled`` like the other maintenance jobs.
+    once; unpaid -> failed, matching Zarinpal's auto-refund of unverified
+    authorities) and skips stale Bale-wallet transactions (their charges cannot
+    be verified server-side, so they are never auto-failed). Gated by
+    ``billing_enabled`` like the other maintenance jobs.
 
     Args:
         session: Active DB session (the reconciliation path owns its own commits).
@@ -363,10 +397,19 @@ async def reconcile_pending_payments_job(
     try:
         # Built at the composition root so the job runs against the real,
         # fully-wired Zarinpal gateway in production.
-        from sootak.platform.container.billing_adapters import build_payment_service
+        from sootak.platform.container.billing_adapters import (
+            build_billing_service,
+            build_payment_service,
+        )
 
         payment_service = build_payment_service(session, settings=settings)
         summary = await payment_service.reconcile_pending_payments()
+
+        # Same sweep also releases stale HELD credit reservations: holds leaked
+        # by permanently-dead jobs (retry exhaustion / crash mid-flight) would
+        # otherwise lock users' credits forever.
+        stale_holds = await build_billing_service(session).release_stale_reservations()
+        summary["stale_reservations_released"] = stale_holds["released"]
 
         logger.info("Pending-payment reconciliation job completed: %s", summary)
         return {"status": "success", **summary}

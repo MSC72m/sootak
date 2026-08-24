@@ -26,6 +26,10 @@ def _settings(**overrides) -> Settings:
         "bale_bot_token": "",
         "zarinpal_sandbox": True,
         "zarinpal_merchant_id": "",
+        # Pinned so ambient environment variables can never mask (or satisfy)
+        # the payment-credential checks regardless of test ordering.
+        "zarinpal_callback_url": "",
+        "bale_payment_provider_token": "",
         "postgres_dsn": "postgresql+asyncpg://postgres:postgres@localhost:5432/sootak",
         "rabbitmq_url": "amqp://admin:admin@localhost:5672/",
         "s3_access_key_id": "minioadmin",
@@ -36,15 +40,19 @@ def _settings(**overrides) -> Settings:
 
 
 def _secure_prod(**overrides) -> Settings:
-    return _settings(
-        jwt_secret="a-very-strong-random-secret-value",
-        bale_bot_token="123:realtoken",
-        postgres_dsn="postgresql+asyncpg://sootak:s3cret@db:5432/sootak",
-        rabbitmq_url="amqp://sootak:s3cret@rabbit:5672/",
-        s3_access_key_id="AKIAREAL",
-        s3_secret_access_key="realsecret",
-        **overrides,
-    )
+    base: dict = {
+        "jwt_secret": "a-very-strong-random-secret-value",
+        "bale_bot_token": "123:realtoken",
+        "postgres_dsn": "postgresql+asyncpg://sootak:s3cret@db:5432/sootak",
+        "rabbitmq_url": "amqp://sootak:s3cret@rabbit:5672/",
+        "s3_access_key_id": "AKIAREAL",
+        "s3_secret_access_key": "realsecret",
+        "zarinpal_merchant_id": "real-merchant",
+        "zarinpal_callback_url": "https://api.example.com/v1/bale/payment/callback",
+        "bale_payment_provider_token": "real-provider-token",
+    }
+    base.update(overrides)
+    return _settings(**base)
 
 
 def test_startup_config_validation_passes_in_dev_with_defaults() -> None:
@@ -68,10 +76,20 @@ def test_startup_config_validation_fails_fast_with_insecure_defaults() -> None:
     assert "bale_bot_token" in message
 
 
-def test_config_validation_reports_all_five_default_problems() -> None:
+def test_config_validation_reports_all_default_problems() -> None:
     problems = collect_critical_config_problems(_settings())
-    # jwt, bale token, postgres, rabbitmq, s3 (zarinpal skipped: sandbox on).
-    assert len(problems) == 5
+    joined = "\n".join(problems)
+    for needle in (
+        "jwt_secret",
+        "bale_bot_token",
+        "zarinpal_merchant_id",
+        "zarinpal_callback_url",
+        "bale_payment_provider_token",
+        "postgres_dsn",
+        "rabbitmq_url",
+        "minioadmin",
+    ):
+        assert needle in joined, f"missing problem for {needle!r}: {problems}"
 
 
 def test_config_validation_passes_with_secure_prod_values() -> None:
@@ -80,16 +98,18 @@ def test_config_validation_passes_with_secure_prod_values() -> None:
     validate_critical_config(settings)  # must not raise
 
 
-def test_zarinpal_merchant_required_only_when_not_sandbox() -> None:
-    # Sandbox on + empty merchant → acceptable.
-    sandbox = _secure_prod(zarinpal_sandbox=True, zarinpal_merchant_id="")
-    assert collect_critical_config_problems(sandbox) == []
-
-    # Live gateway + empty merchant → hard failure.
-    live = _secure_prod(zarinpal_sandbox=False, zarinpal_merchant_id="")
-    problems = collect_critical_config_problems(live)
+def test_zarinpal_payment_credentials_required_even_in_sandbox() -> None:
+    """Regression: an empty merchant id previously passed while sandbox was on,
+    so a compose-based 'production' stack silently ran sandbox payments."""
+    # Sandbox on + empty merchant → hard failure (was silently accepted).
+    sandbox = _secure_prod(zarinpal_merchant_id="")
+    problems = collect_critical_config_problems(sandbox)
     assert any("zarinpal_merchant_id" in p for p in problems)
 
-    # Live gateway + configured merchant → acceptable.
-    live_ok = _secure_prod(zarinpal_sandbox=False, zarinpal_merchant_id="real-merchant")
-    assert collect_critical_config_problems(live_ok) == []
+    # Empty callback URL / provider token are likewise fatal in prod.
+    assert any("zarinpal_callback_url" in p for p in collect_critical_config_problems(
+        _secure_prod(zarinpal_callback_url="")
+    ))
+    assert any("bale_payment_provider_token" in p for p in collect_critical_config_problems(
+        _secure_prod(bale_payment_provider_token="")
+    ))

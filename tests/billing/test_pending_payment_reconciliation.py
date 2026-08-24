@@ -289,10 +289,16 @@ async def test_fresh_within_timeout_pending_txn_is_left_untouched(
     assert await _get_balance(session, user_id) == 0
 
 
-async def test_stale_bale_wallet_pending_txn_is_failed_without_credit(
+async def test_stale_bale_wallet_pending_txn_is_left_pending_without_credit(
     harness_db_session: Any,
 ) -> None:
-    """A stale Bale-wallet PENDING txn (never charged) -> FAILED, no credit."""
+    """A stale Bale-wallet PENDING txn is left PENDING (skipped), no credit.
+
+    Policy: Bale-wallet charges cannot be verified server-side. If the ingress
+    was down when the user approved the invoice, the charge DID happen but the
+    callback was lost — marking the row FAILED would strand that money with no
+    recovery path, so the sweep skips it instead.
+    """
     session = harness_db_session
     user_id = "u_recon_bale"
     await _seed_user(session, user_id)
@@ -312,9 +318,10 @@ async def test_stale_bale_wallet_pending_txn_is_failed_without_credit(
 
     summary = await service.reconcile_pending_payments()
 
-    assert summary["failed"] == 1
+    assert summary["skipped"] == 1
+    assert summary["failed"] == 0
     assert gateway.verified_authorities == []
-    assert await _get_status(session, "txn_bale") == TransactionStatus.FAILED.value
+    assert await _get_status(session, "txn_bale") == TransactionStatus.PENDING.value
     assert await _get_balance(session, user_id) == 0
 
 

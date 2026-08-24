@@ -62,3 +62,11 @@ broker.with_queue(
         routing_key=settings.queue_name_billing_notifications,
     )
 )
+# Cron/maintenance jobs (credit/subscription expiry, payment reconciliation,
+# auth-token cleanup). Every task published by the taskiq scheduler MUST carry
+# an explicit ``queue_name`` label: with more than one declared queue the
+# AioPikaBroker routes solely by that label, and a missing label publishes with
+# routing key "" which no queue is bound to — RabbitMQ silently drops it.
+broker.with_queue(
+    Queue(name=settings.queue_name_maintenance, routing_key=settings.queue_name_maintenance)
+)

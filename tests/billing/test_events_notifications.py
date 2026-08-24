@@ -140,10 +140,10 @@ async def _seed_user(session_maker: async_sessionmaker[AsyncSession]) -> str:
 
 @pytest.fixture(autouse=True)
 def _reset_notification_cooldowns():
-    """The worker keeps an in-memory cooldown map; isolate every test."""
-    notification_worker._notification_cooldowns.clear()
+    """The worker keeps an in-process cooldown map fallback; isolate every test."""
+    notification_worker._inprocess_cooldowns.clear()
     yield
-    notification_worker._notification_cooldowns.clear()
+    notification_worker._inprocess_cooldowns.clear()
 
 
 # --------------------------------------------------------------------------- #

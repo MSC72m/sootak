@@ -164,32 +164,6 @@ class QueuePublisher:
         )
         await kicker.kiq(message.model_dump(mode="json"))
 
-    async def publish_usage_event(
-        self,
-        *,
-        user_id: str,
-        transcription_id: str,
-        duration_sec: float,
-        trace_id: str,
-    ) -> None:
-        """Publish usage event for billing."""
-        from sootak.common.ids import new_id
-
-        message = {
-            "id": new_id("evt"),
-            "user_id": user_id,
-            "event_type": "transcription",
-            "transcription_id": transcription_id,
-            "duration_sec": duration_sec,
-            "trace_id": trace_id,
-        }
-        kicker: Any = AsyncKicker(
-            task_name="billing.usage_event.v1",
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_billing_usage},
-        )
-        await kicker.kiq(message)
-
     async def publish_intelligence_run(
         self,
         *,

@@ -2,6 +2,7 @@
 
 import logging
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import RedirectResponse
@@ -18,6 +19,24 @@ logger = logging.getLogger(__name__)
 # Money-path metric emitted for every Zarinpal callback outcome (Req 11.3). The
 # ``outcome`` tag is one of: completed | already_completed | failed | error.
 METRIC_PAYMENT_CALLBACK = "payment_callback"
+
+
+def _redact(value: str | None, *, keep: int = 6) -> str:
+    """Truncate a gateway capability token for logging (bearer-like until expiry)."""
+    if not value:
+        return ""
+    return f"{value[:keep]}…({len(value)} chars)"
+
+
+def _miniapp_redirect(base_url: str, params: dict[str, Any]) -> str:
+    """Build the miniapp return URL with safely encoded query params.
+
+    Gateway error messages are free-form (Persian text, ``&``, spaces);
+    interpolating them raw corrupted the URL. The base host is fixed config, so
+    encoding the params is sufficient (no open-redirect surface).
+    """
+    separator = "&" if "?" in base_url else "?"
+    return f"{base_url}{separator}{urlencode(params)}"
 
 # NOTE: main.py includes this router with ``prefix=settings.api_v1_prefix``
 # (``/v1``). The router prefix must therefore NOT repeat ``/v1`` or the callback
@@ -68,7 +87,11 @@ async def zarinpal_callback(
 
     logger.info(
         "zarinpal callback received",
-        extra={"trace_id": trace_id, "authority": Authority, "status": Status},
+        extra={
+            "trace_id": trace_id,
+            "authority": _redact(Authority),
+            "status": Status,
+        },
     )
 
     try:
@@ -83,10 +106,13 @@ async def zarinpal_callback(
 
         if verified and payment_status == "completed":
             outcome = "completed"
-            redirect_url = (
-                f"{miniapp_url}?payment=success"
-                f"&transaction_id={transaction_id}"
-                f"&ref_id={result.get('ref_id', '')}"
+            redirect_url = _miniapp_redirect(
+                miniapp_url,
+                {
+                    "payment": "success",
+                    "transaction_id": transaction_id,
+                    "ref_id": result.get("ref_id", ""),
+                },
             )
             logger.info(
                 "payment completed",
@@ -99,21 +125,39 @@ async def zarinpal_callback(
 
         elif payment_status == "already_completed":
             outcome = "already_completed"
-            redirect_url = (
-                f"{miniapp_url}?payment=already_completed&transaction_id={transaction_id}"
+            redirect_url = _miniapp_redirect(
+                miniapp_url,
+                {"payment": "already_completed", "transaction_id": transaction_id},
             )
             logger.info(
                 "payment already completed",
                 extra={"trace_id": trace_id, "transaction_id": transaction_id},
             )
 
+        elif payment_status == "verification_pending":
+            # Transient gateway error during verify — the payment may still have
+            # succeeded; the reconciliation sweep will resolve it. Tell the user
+            # it's being processed rather than claiming failure.
+            outcome = "failed"
+            redirect_url = _miniapp_redirect(
+                miniapp_url,
+                {"payment": "pending", "transaction_id": transaction_id},
+            )
+            logger.warning(
+                "payment verification pending (transient); reconcile will retry",
+                extra={"trace_id": trace_id, "transaction_id": transaction_id},
+            )
+
         else:
             outcome = "failed"
             error_message = result.get("error", "Payment failed")
-            redirect_url = (
-                f"{miniapp_url}?payment=failed"
-                f"&transaction_id={transaction_id}"
-                f"&error={error_message}"
+            redirect_url = _miniapp_redirect(
+                miniapp_url,
+                {
+                    "payment": "failed",
+                    "transaction_id": transaction_id,
+                    "error": error_message,
+                },
             )
             logger.warning(
                 "payment failed",
@@ -134,14 +178,15 @@ async def zarinpal_callback(
             "error processing zarinpal callback",
             extra={
                 "trace_id": trace_id,
-                "authority": Authority,
+                "authority": _redact(Authority),
                 "error_type": type(exc).__name__,
             },
             exc_info=True,
         )
         await _record_callback_metric(outcome="error")
 
-        redirect_url = (
-            f"{miniapp_url}?payment=error&message=Processing error&trace_id={trace_id}"
+        redirect_url = _miniapp_redirect(
+            miniapp_url,
+            {"payment": "error", "message": "Processing error", "trace_id": trace_id},
         )
         return RedirectResponse(url=redirect_url, status_code=303)

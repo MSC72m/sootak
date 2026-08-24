@@ -246,6 +246,12 @@ class _Journey:
         return {"Authorization": f"Bearer {token}"}
 
     async def credit(self, user_id: int, internal_user_id: str, amount: int) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from sootak.modules.billing.infrastructure.models import (
+            SubscriptionModel as BillingSubscriptionModel,
+        )
+
         async with self.session_maker() as session:
             await build_billing_service(session).add_credits(
                 user_id=internal_user_id,
@@ -253,6 +259,22 @@ class _Journey:
                 source=CreditSource.TOP_UP,
                 transaction_id=f"seed-{user_id}-{amount}",
             )
+            # Transcription creation enforces the subscription policy; seed an
+            # active subscription so these journeys exercise the happy path.
+            plan = create_basic_plan()
+            plan.id = f"plan_journey_{user_id}"
+            session.add(plan)
+            session.add(
+                BillingSubscriptionModel(
+                    id=f"sub_journey_{user_id}",
+                    user_id=internal_user_id,
+                    plan_id=plan.id,
+                    status="active",
+                    started_at=datetime.now(UTC),
+                    expires_at=datetime.now(UTC) + timedelta(days=30),
+                )
+            )
+            await session.commit()
 
     async def seed_plan(self, suffix: str) -> str:
         plan = create_basic_plan()

@@ -212,9 +212,9 @@ async def _fetch_transactions(
 
 @pytest.fixture(autouse=True)
 def _reset_notification_cooldowns():
-    notification_worker._notification_cooldowns.clear()
+    notification_worker._inprocess_cooldowns.clear()
     yield
-    notification_worker._notification_cooldowns.clear()
+    notification_worker._inprocess_cooldowns.clear()
 
 
 def _patch_session(monkeypatch: pytest.MonkeyPatch, session_maker) -> None:

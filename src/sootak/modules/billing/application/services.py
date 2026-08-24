@@ -364,6 +364,49 @@ class BillingService:
             "available_credits": balance.available_credits,
         }
 
+    async def release_stale_reservations(
+        self, *, older_than_hours: float = 24.0, limit: int = 500
+    ) -> dict[str, Any]:
+        """Release HELD reservations that outlived their job (stale-hold sweeper).
+
+        A reservation leaks when the job that would settle/release it dies
+        permanently — prepare/chunk retry exhaustion, a worker crash
+        mid-flight, or a cancel that skipped the release path. Leaked holds
+        lock the user's credits in ``reserved_credits`` forever.
+
+        The hold age must comfortably exceed the longest legitimate job runtime
+        (including queue retries) so an in-flight reservation is never released
+        here: releasing a live hold would let a later settle() silently no-op
+        and undercharge. Default 24h vs a worst-case job of minutes.
+        """
+        cutoff = self._clock.now() - timedelta(hours=max(0.0, older_than_hours))
+        stale = await self._repository.get_stale_held_reservations(
+            cutoff=cutoff
+        )
+        released = 0
+        released_credits = 0
+        for resv in stale[:limit]:
+            try:
+                await self.release(reservation_id=resv.id)
+            except ValueError:
+                # Reservation vanished concurrently; the next sweep re-checks.
+                continue
+            released += 1
+            released_credits += resv.amount_reserved
+
+        if released:
+            logger.warning(
+                "released stale held reservations: count=%s credits=%s older_than_hours=%s",
+                released,
+                released_credits,
+                older_than_hours,
+            )
+        return {
+            "examined": len(stale),
+            "released": released,
+            "released_credits": released_credits,
+        }
+
     async def get_transaction_history(
         self,
         user_id: str,
@@ -398,41 +441,6 @@ class BillingService:
         """Get user's usage history (placeholder - will be implemented with usage events)."""
         # This will be implemented when we create the usage event worker
         return []
-
-    async def process_usage_event(self, event: dict[str, Any]) -> None:
-        """Process a usage event and deduct credits."""
-        from sootak.modules.billing.domain.entities import InsufficientCreditsError
-
-        user_id = event["user_id"]
-        event_type = event["event_type"]
-        credits_to_deduct = event["credits_deducted"]
-        reference_id = event.get("transcription_id") or event.get("feature_id")
-
-        # Determine reason
-        if event_type == "transcription":
-            reason = DeductionReason.TRANSCRIPTION
-        else:
-            reason = DeductionReason.AI_FEATURE
-
-        # Generate idempotency key
-        idempotency_key = f"usage:{event['id']}"
-
-        # Deduct credits
-        try:
-            await self.deduct_credits(
-                user_id=user_id,
-                amount=credits_to_deduct,
-                reason=reason,
-                idempotency_key=idempotency_key,
-                reference_id=reference_id,
-                metadata=event.get("metadata"),
-            )
-        except InsufficientCreditsError as exc:
-            logger.error(f"Insufficient credits for usage event: {exc}")
-            raise
-        except Exception as exc:
-            logger.error(f"Failed to process usage event: {exc}")
-            raise
 
     async def check_low_balance(self, user_id: str) -> dict[str, Any] | None:
         """
@@ -528,6 +536,9 @@ class BillingService:
 
     async def calculate_transcription_cost(self, duration_seconds: float) -> int:
         """Calculate cost for transcription based on duration."""
+        if duration_seconds <= 0:
+            # Garbage/unknown duration must never be charged the minimum.
+            return 0
         cost_per_minute = self._settings.billing_transcription_cost_per_minute
         duration_minutes = duration_seconds / 60.0
         return max(1, int(duration_minutes * cost_per_minute))
@@ -538,5 +549,6 @@ class BillingService:
             "summary": self._settings.billing_ai_summary_cost,
             "translation": self._settings.billing_ai_translation_cost,
             "tasks": self._settings.billing_ai_tasks_cost,
+            "chapters": self._settings.billing_ai_chapters_cost,
         }
         return costs.get(feature_type, 0)

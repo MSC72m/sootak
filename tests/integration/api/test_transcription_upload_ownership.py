@@ -239,10 +239,41 @@ async def _seed_credit_balance(
     user_id: str,
     credits: int = 100000,
 ) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sootak.modules.billing.infrastructure.models import (
+        PlanModel,
+        SubscriptionModel as BillingSubscriptionModel,
+    )
+
     async with session_maker() as session:
         session.add(
             CreditBalanceModel(
                 user_id=user_id, total_credits=credits, reserved_credits=0
+            )
+        )
+        # Transcription creation enforces the subscription policy (active or
+        # grace subscription required); seed one so these ownership-focused
+        # tests exercise the happy path.
+        plan = PlanModel(
+            id=f"plan-owner-{user_id}",
+            name="owner-test",
+            name_fa="owner-test",
+            tier="basic",
+            credits=credits,
+            price_toman=1_000_000,
+            validity_period_days=30,
+            features={"ai_features": False},
+        )
+        session.add(plan)
+        session.add(
+            BillingSubscriptionModel(
+                id=f"sub-owner-{user_id}",
+                user_id=user_id,
+                plan_id=plan.id,
+                status="active",
+                started_at=datetime.now(UTC),
+                expires_at=datetime.now(UTC) + timedelta(days=30),
             )
         )
         await session.commit()

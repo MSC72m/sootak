@@ -48,6 +48,20 @@ class TranscriptionBillingPort(Protocol):
         """
         ...
 
+    async def check_entitlement(
+        self,
+        *,
+        user_id: str,
+        estimated_duration_sec: float,
+    ) -> None:
+        """Policy pre-check before reserving: subscription/welcome-trial gate.
+
+        Raises a billing-domain error when the user may not start a
+        transcription (no active/grace subscription and no spendable welcome
+        credit covering the estimate).
+        """
+        ...
+
     async def settle(
         self,
         *,
