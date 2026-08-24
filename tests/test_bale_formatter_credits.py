@@ -134,9 +134,9 @@ class TestCreditDeductionDisplay:
         formatter = BaleStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
-        # Should match format: "اعتبار مصرف شده: X (~Y دقیقه)"
-        assert "اعتبار مصرف شده:" in text
-        assert "~" in text
+        # Expected format: «اعتبار مصرف شده (تخمینی): X واحد (حدود Y دقیقه)».
+        assert "اعتبار مصرف شده (تخمینی):" in text
+        assert "(حدود" in text
         assert "دقیقه)" in text
 
     def test_no_credits_for_zero_chunks(self):

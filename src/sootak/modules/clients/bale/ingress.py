@@ -8,7 +8,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
+from aiogram.types import BotCommand, CallbackQuery, Message, PreCheckoutQuery
 import httpx
 
 from sootak.common.config import get_settings
@@ -301,8 +301,6 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         chat_id = str(message.chat.id)
         if message.text == reply_keyboard()[2][0]:
             await command_service.help(chat_id=chat_id)
-        elif message.text == reply_keyboard()[2][1]:
-            await command_service.settings(chat_id=chat_id)
 
     @dp.message(Command("new"))
     async def on_new(message: Message) -> None:
@@ -360,11 +358,22 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         chat_id = str(message.chat.id)
         await command_service.privacy(chat_id=chat_id)
 
+    @dp.message(F.text)
+    async def on_unhandled_text(message: Message) -> None:
+        """Fallback for plain text / unknown commands.
+
+        Previously any non-command text («سلام», a pasted note, an unknown
+        /typo) was silently ignored — the single biggest drop-off point for
+        chat-first users.
+        """
+        chat_id = str(message.chat.id)
+        await command_service.on_unrecognized_text(chat_id=chat_id, text=message.text or "")
+
     @dp.callback_query(F.data == AdapterCommandType.REFRESH.value)
     async def on_refresh(callback: CallbackQuery) -> None:
         if callback.message is None:
             return
-        await _safe_callback_answer(callback, "در حال بروزرسانی")
+        await _safe_callback_answer(callback, "در حال به‌روزرسانی")
         chat_id = str(callback.message.chat.id)
         await command_service.status(
             chat_id=chat_id,
@@ -375,7 +384,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
     async def on_refresh_for_task(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
             return
-        await _safe_callback_answer(callback, "در حال بروزرسانی")
+        await _safe_callback_answer(callback, "در حال به‌روزرسانی")
         chat_id = str(callback.message.chat.id)
         transcription_id = callback.data.split(":", 1)[1]
         await command_service.status(
@@ -580,7 +589,17 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
         if callback.message is None:
             return
         await _safe_callback_answer(callback, "لغو شد")
-        # Translation language picker dismissed, no further action needed
+        # Acknowledge on the thread so the picker doesn't linger as a live-looking
+        # dead-end (tapping its buttons afterwards would silently no-op).
+        try:
+            await command_service._adapter.delivery.edit_message(
+                chat_id=str(callback.message.chat.id),
+                message_id=callback.message.message_id,
+                text="لغو شد ❌",
+                markup=None,
+            )
+        except Exception:
+            pass
 
     @dp.callback_query(F.data.startswith("ai_confirm:"))
     async def on_ai_confirm(callback: CallbackQuery) -> None:
@@ -668,7 +687,7 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
             "details": "جزئیات",
             "home": "خانه",
             "history_root": "تاریخچه",
-            "history_item": "در حال بررسی",
+            "history_item": "در حال باز کردن",
         }
         label = labels.get(nav_type, "در حال انتقال")
         await _safe_callback_answer(callback, label)
@@ -828,6 +847,42 @@ def _dispatcher(command_service: BaleCommandService) -> Dispatcher:
     return dp
 
 
+# Persian command menu shown in the client's command picker. Without this the
+# commands are undiscoverable except through /help.
+_BOT_COMMANDS: list[BotCommand] = [
+    BotCommand(command="start", description="شروع و معرفی سوتک"),
+    BotCommand(command="balance", description="موجودی اعتبار"),
+    BotCommand(command="plans", description="خرید پلن و شارژ کیف پول"),
+    BotCommand(command="history", description="آرشیو رونویسی‌ها"),
+    BotCommand(command="status", description="وضعیت آخرین درخواست"),
+    BotCommand(command="cancel", description="لغو درخواست در حال پردازش"),
+    BotCommand(command="app", description="باز کردن اپلیکیشن سوتک"),
+    BotCommand(command="privacy", description="حریم خصوصی"),
+    BotCommand(command="help", description="راهنما"),
+]
+
+
+async def _register_bot_commands(bot: Bot) -> None:
+    """Best-effort command-menu registration (never blocks polling startup).
+
+    Bale's Bot API does not implement ``setMyCommands`` yet ("Coming soon"),
+    so this typically no-ops with a TelegramServerError; commands stay
+    discoverable through /help and the reply keyboard.
+    """
+    try:
+        await bot.set_my_commands(_BOT_COMMANDS)
+    except TelegramBadRequest as exc:
+        logger.info(
+            "bale api rejected set_my_commands; relying on /help for discovery",
+            extra={"detail": str(exc)[:200]},
+        )
+    except Exception as exc:
+        logger.warning(
+            "could not register bot command menu",
+            extra={"error_type": type(exc).__name__},
+        )
+
+
 async def run_ingress() -> None:
     logging.basicConfig(level=logging.INFO)
     # httpx INFO logs include full request URLs. Bale uploads use presigned S3
@@ -845,6 +900,7 @@ async def run_ingress() -> None:
             dp = _dispatcher(command_service)
             logger.info("starting bale long-polling ingress")
             try:
+                await _register_bot_commands(bot)
                 await dp.start_polling(
                     bot,
                     polling_timeout=settings.bale_ingress_poll_timeout_sec,

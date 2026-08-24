@@ -80,27 +80,26 @@ async def handle_plans_command(
         features = plan.features or {}
         ai_enabled = features.get("ai_features_enabled", False)
 
-        # Build plan section
+        # Build plan section (blank-line separators render cleanly in RTL;
+        # ASCII «====» rules break the visual flow mid-message).
         plan_section = (
-            f"\n{'='*30}\n"
-            f"🏷 {plan_name}\n"
+            f"\n🏷 پلن {plan_name}\n"
             f"💰 قیمت: {price_formatted}\n"
             f"🪙 اعتبار: {credits:,} واحد\n"
-            f"⏱ معادل: {equivalent_minutes:.0f} دقیقه رونویسی\n"
+            f"⏱ معادل: حدود {equivalent_minutes:.0f} دقیقه رونویسی\n"
         )
 
-        if ai_enabled:
-            plan_section += "✨ ویژگی‌های هوش مصنوعی: فعال\n"
-        else:
-            plan_section += "✨ ویژگی‌های هوش مصنوعی: غیرفعال\n"
+        plan_section += (
+            "✨ ویژگی‌های هوش مصنوعی: فعال ✅\n" if ai_enabled
+            else "✨ ویژگی‌های هوش مصنوعی: ندارد\n"
+        )
         if current_tier_rank is not None and _tier_rank(plan.tier.value) < current_tier_rank:
-            plan_section += "⛔ این پلن پایین‌تر از پلن فعلی شماست و قابل خرید نیست.\n"
+            plan_section += "ℹ️ پایین‌تر از پلن فعلی شماست و نیازی به خریدش نیست.\n"
 
         message_parts.append(plan_section)
 
     message_parts.append(
-        f"\n{'='*30}\n"
-        "برای خرید، از دکمه‌های زیر استفاده کنید یا به داشبورد بروید."
+        "\nبرای خرید، از دکمه‌های زیر استفاده کنید:"
     )
 
     message = "".join(message_parts)

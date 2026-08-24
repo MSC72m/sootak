@@ -14,11 +14,13 @@ class BaseStatusFormatter:
     title_text: ClassVar[str] = "درخواست رونویسی"
     status_prefix: ClassVar[str] = "وضعیت"
     progress_prefix: ClassVar[str] = "پیشرفت"
-    chunks_prefix: ClassVar[str] = "چانک ها"
-    failed_chunks_prefix: ClassVar[str] = "خطا"
-    updated_prefix: ClassVar[str] = "بروزرسانی"
-    refresh_label: ClassVar[str] = "بروزرسانی وضعیت"
-    cancel_label: ClassVar[str] = "لغو درخواست"
+    # User-facing copy: "chunk" is engineering jargon; Persian users see
+    # sections/parts of their audio instead.
+    chunks_prefix: ClassVar[str] = "بخش‌های پردازش‌شده"
+    failed_chunks_prefix: ClassVar[str] = "ناموفق"
+    updated_prefix: ClassVar[str] = "آخرین به‌روزرسانی"
+    refresh_label: ClassVar[str] = "🔄 به‌روزرسانی وضعیت"
+    cancel_label: ClassVar[str] = "✖️ لغو درخواست"
 
     @classmethod
     def stage_label(cls, stage: RequestStage) -> str:

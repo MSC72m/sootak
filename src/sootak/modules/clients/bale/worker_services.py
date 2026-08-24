@@ -85,6 +85,20 @@ _STREAM_PLACEHOLDERS = {
     "متن در حال آماده‌سازی است...",
     "هنوز متنی برای نمایش ثبت نشده است.",
 }
+
+# Single support contact surfaced by every money-critical / error message.
+SUPPORT_CONTACT = "@sootak_support"
+
+
+class IngestUserNotifiedError(RuntimeError):
+    """Ingest aborted after the user was already shown an actionable message.
+
+    Prevents the generic media-ingest failure path from piling contradictory
+    «بارگذاری فایل ناموفق شد» messages on top of a billing/policy rejection
+    that has nothing to do with the upload itself.
+    """
+
+
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
 
@@ -332,7 +346,11 @@ class BaleDeliveryWorkerService:
             elif stage in _RUNNING_STAGES:
                 stream_text = "هنوز متنی برای نمایش ثبت نشده است."
             elif stage == RequestStage.FAILED:
-                stream_text = "پردازش این فایل ناموفق شد."
+                stream_text = (
+                    "😔 پردازش این فایل ناموفق بود.\n"
+                    "نگران نباش؛ اعتبار مصرفی برمی‌گرده. "
+                    f"فایل رو دوباره بفرست یا به پشتیبانی پیام بده: {SUPPORT_CONTACT}"
+                )
             elif stage == RequestStage.CANCELED:
                 stream_text = "این درخواست لغو شد."
             else:
@@ -750,52 +768,48 @@ class BaleCommandService:
             )
 
     async def help(self, *, chat_id: str) -> None:
+        settings = get_settings()
+        miniapp_line = ""
+        if settings.bale_miniapp_url:
+            miniapp_line = "/app - باز کردن اپلیکیشن\n"
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
             text=(
-                "🤖 راهنمای سو‌تک\n\n"
-                "با دکمه‌های پایین صفحه می‌تونی از همه امکانات استفاده کنی:\n\n"
+                "🤖 راهنمای سوتک\n\n"
+                "🎙 کافیه یه ویس یا فایل صوتی بفرستی تا متنش رو تحویل بگیری.\n\n"
+                "با دکمه‌های پایین صفحه هم می‌تونی از همه امکانات استفاده کنی:\n\n"
                 "🎙 شروع رونویسی — یه فایل صوتی بفرست تا برات متن کنم\n"
                 "📂 آرشیو من — رونویسی‌های قبلی و وضعیتشون رو ببین\n"
                 "🧠 هوش مصنوعی — خلاصه، ترجمه و استخراج وظایف\n"
-                "💳 کیف پول — موجودی و خرید اعتبار\n"
-                "❓ راهنما — همین راهنما\n"
-                "⚙️ تنظیمات — تنظیمات حساب\n\n"
-                "💡 نکته: می‌تونی مستقیم هم دستور بزنی:\n"
-                "/new - درخواست جدید\n"
-                "/status - وضعیت فعال\n"
-                "/cancel - لغو درخواست\n"
-                "/history - تاریخچه\n"
-                "/balance - موجودی\n"
-                "/plans - خرید اعتبار\n"
-                "/app - داشبورد مدیریتی"
+                "💳 کیف پول — موجودی، شارژ و خرید پلن\n"
+                "❓ راهنما — همین راهنما\n\n"
+                "💡 دستورهای میان‌بر:\n"
+                "/balance - موجودی اعتبار\n"
+                "/plans - خرید پلن و شارژ\n"
+                "/history - آرشیو رونویسی‌ها\n"
+                "/status - وضعیت آخرین درخواست\n"
+                "/cancel - لغو درخواست در حال پردازش\n"
+                f"{miniapp_line}"
+                "\n📞 سوالی داشتی؟ به پشتیبانی پیام بده:"
+                f" {SUPPORT_CONTACT}"
             ),
             markup=None,
         )
 
     async def history(self, *, chat_id: str) -> None:
-        summaries = await self._recent_task_summaries(chat_id=chat_id, limit=3)
-        if not summaries:
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text=(
-                    "هنوز تاریخچه‌ای پیدا نشد.\n"
-                    "یک فایل صوتی بفرستید تا درخواست رونویسی ثبت شود."
-                ),
-                markup=None,
+        # Same interactive experience regardless of entry point (button vs
+        # command) — previously the command sent a dead-end plain-text list.
+        items = [
+            HistoryItemSummary(
+                transcription_id=item["transcription_id"],
+                stage_label=item["stage_label"],
+                progress=item["progress"],
+                snippet=item["snippet"],
             )
-            return
-
-        lines = ["آخرین درخواست‌های رونویسی:"]
-        for idx, summary in enumerate(summaries, start=1):
-            lines.append(
-                f"{idx}) {summary['stage_label']} • {summary['progress']} • {summary['snippet']}"
-            )
-        await self._adapter.delivery.send_message(
-            chat_id=chat_id,
-            text="\n".join(lines),
-            markup=None,
-        )
+            for item in await self._recent_task_summaries(chat_id=chat_id, limit=5)
+        ]
+        page = BaleNavFormatter().render_history_root(items=items)
+        await self._nav_service.show_page(chat_id=chat_id, page=page)
 
     async def _resolve_active_transcription_id(self, *, chat_id: str) -> str | None:
         active_transcription_id = await self._adapter.state_store.get_active_transcription_id(
@@ -888,16 +902,30 @@ class BaleCommandService:
         return [item for item in summaries if item["stage"] in running_values][:limit]
 
     async def settings(self, *, chat_id: str) -> None:
+        # /settings stays functional for users who type it, but it is no longer
+        # advertised on the main keyboard (an advertised dead-end erodes trust).
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text="تنظیمات پیشرفته در نسخه بعدی فعال می‌شود.",
+            text=(
+                "⚙️ تنظیمات\n\n"
+                "فعلاً همین امکانات در دسترسه:\n"
+                "• زبان پیش‌فرض رونویسی خودکار تشخیص داده می‌شه.\n"
+                "• اعلان‌های اعتبار به‌صورت خودکار ارسال می‌شن.\n\n"
+                f"پیشنهادی برای نسخه‌های بعدی؟ بهمون بگو: {SUPPORT_CONTACT}"
+            ),
             markup=None,
         )
 
     async def privacy(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text="داده‌ها طبق سیاست نگهداری سرویس مدیریت می‌شوند.",
+            text=(
+                "🔒 حریم خصوصی\n\n"
+                "• فایل‌های صوتی فقط برای رونویسی پردازش می‌شن و متنشون فقط به خودت تحویل داده می‌شه.\n"
+                "• فایل خام بعد از ۷ روز و خروجی‌ها بعد از ۳۰ روز به‌صورت خودکار حذف می‌شن.\n"
+                "• محتوای پیام‌هات برای تبلیغات یا فروش به هیچ شخص ثالثی استفاده نمی‌شه.\n\n"
+                f"سوالی دارید؟ {SUPPORT_CONTACT}"
+            ),
             markup=None,
         )
 
@@ -1037,8 +1065,18 @@ class BaleCommandService:
             except SubscriptionRequiredError:
                 await self._adapter.delivery.send_message(chat_id=chat_id, text="برای خرید اعتبار ابتدا باید پلن فعال یا در دوره مهلت داشته باشید. لطفاً از /plans پلن تهیه یا تمدید کنید.", markup=None)
                 return
-            rows = [[DeliveryMarkupButton(label=f"{credits:,} اعتبار", action=f"topup:{credits}")] for credits in sorted(options)]
-            await self._adapter.delivery.send_message(chat_id=chat_id, text="🪙 بسته اعتبار موردنظر را انتخاب کنید:", markup=DeliveryMarkup(rows=rows))
+            # Price shown directly on the button — previously it appeared only
+            # after selection, forcing a tap just to learn the cost.
+            rows = [
+                [
+                    DeliveryMarkupButton(
+                        label=f"{credits:,} اعتبار — {options[credits]:,} تومان",
+                        action=f"topup:{credits}",
+                    )
+                ]
+                for credits in sorted(options)
+            ]
+            await self._adapter.delivery.send_message(chat_id=chat_id, text="🪙 بسته اعتبار موردنظر رو انتخاب کن:", markup=DeliveryMarkup(rows=rows))
 
     async def choose_topup_payment_method(self, *, chat_id: str, credits: int) -> None:
         options = get_settings().billing_top_up_options
@@ -1108,7 +1146,7 @@ class BaleCommandService:
                 return
 
             if result.get("reused"):
-                await self._adapter.delivery.send_message(chat_id=chat_id, text="یک پرداخت در انتظار برای این پلن دارید. لطفاً همان پرداخت را از سر بگیرید.\nشناسه تراکنش: " + result["transaction_id"], markup=None)
+                await self._adapter.delivery.send_message(chat_id=chat_id, text="⚠️ یه پرداخت نیمه‌تمام برای این پلن داری.\n\nپرداخت قبلی رو کامل کن یا چند دقیقه صبر کن تا خودکار لغو بشه و دوباره تلاش کن.")
                 return
             payment_url = result.get("payment_url")
             if not payment_url:
@@ -1197,9 +1235,13 @@ class BaleCommandService:
                     snippet=item["snippet"],
                 ) for item in items
             ])
+        elif nav_type == "billing":
+            await self._nav_service.show_billing_page(chat_id=chat_id)
         elif nav_type == "home":
+            # Show the real menu only — previously this ALSO re-sent the full
+            # welcome greeting, producing a duplicate message and a fake
+            # single-button "menu".
             await self._nav_service.show_home_page(chat_id=chat_id)
-            await self.start(chat_id=chat_id)
 
     async def handle_nav_history_item(self, *, chat_id: str, transcription_id: str) -> None:
         summaries = await self._recent_task_summaries(chat_id=chat_id, limit=5)
@@ -1223,12 +1265,13 @@ class BaleCommandService:
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
             text=(
-                "🧠 ابزارهای هوشمند سو‌تک\n\n"
+                "🧠 ابزارهای هوشمند سوتک\n\n"
                 "بعد از رونویسی یه فایل صوتی، می‌تونی از این ابزارها استفاده کنی:\n\n"
                 "📝 خلاصه هوشمند — متن رو برات خلاصه می‌کنم\n"
                 "🌍 ترجمه — به هر زبونی که بخوای ترجمه می‌کنم\n"
                 "🎯 استخراج وظایف — کارها و وظایف رو از متن استخراج می‌کنم\n\n"
-                "اول یک فایل صوتی بفرست تا رونویسی کنم، بعد ابزارها رو انتخاب کن."
+                "اول یه ویس یا فایل صوتی بفرست تا رونویسی کنم؛ بعدش روی کارت نتیجه، "
+                "دکمه‌ی «🔮 ابزارهای هوشمند» در دسترسه."
             ),
             markup=None,
         )
@@ -1236,7 +1279,30 @@ class BaleCommandService:
     async def new(self, *, chat_id: str) -> None:
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text="فایل صوتی را بفرستید تا درخواست رونویسی جدید ایجاد شود.",
+            text="🎙 باشه! یه ویس یا فایل صوتی بفرست تا رونویسیش کنم.",
+            markup=None,
+        )
+
+    async def on_unrecognized_text(self, *, chat_id: str, text: str) -> None:
+        """Fallback for plain text / unknown commands — never stay silent."""
+        stripped = (text or "").strip()
+        if stripped.startswith("/"):
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"🤔 دستور «{stripped.split()[0]}» رو نمی‌شناسم.\n"
+                    "برای دیدن همه‌ی امکانات /help رو بزن."
+                ),
+                markup=None,
+            )
+            return
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=(
+                "🤔 متوجه نشدم!\n"
+                "من روی فایل‌های صوتی کار می‌کنم 🎙 — یه ویس بفرست تا متنش رو برات بنویسم.\n"
+                "برای دیدن امکانات هم /help یا دکمه‌های پایین صفحه در خدمته."
+            ),
             markup=None,
         )
 
@@ -1508,7 +1574,9 @@ class BaleCommandService:
             rows=[
                 [
                     DeliveryMarkupButton(label="🔄 درخواست دوباره", action=redo_action),
-                    DeliveryMarkupButton(label="🔙 بازگشت به متن", action=f"status:{transcription_id}"),
+                    # The target really is the status/details card — label it
+                    # accordingly (it used to promise the text and show metadata).
+                    DeliveryMarkupButton(label="🔙 بازگشت به جزئیات", action=f"status:{transcription_id}"),
                 ],
             ]
         )
@@ -1607,6 +1675,12 @@ class BaleCommandService:
             confirmation_id=confirmation_id,
         )
         if not data:
+            # Expired ✅ tap: explicit feedback instead of a silent dead button.
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="⌛ این درخواست منقضی شده. از کارت نتیجه دوباره اقدام کن.",
+                markup=None,
+            )
             return
 
         await self._adapter.state_store.delete_pending_confirmation(
@@ -1674,10 +1748,26 @@ class BaleCommandService:
         chat_id: str,
         confirmation_id: str,
     ) -> None:
+        existed = await self._adapter.state_store.get_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
         await self._adapter.state_store.delete_pending_confirmation(
             platform="bale",
             chat_id=chat_id,
             confirmation_id=confirmation_id,
+        )
+        # Acknowledge on the thread so the ✅/❌ buttons don't linger as
+        # seemingly-live dead taps.
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=(
+                "لغو شد ❌"
+                if existed
+                else "⌛ این درخواست منقضی شده. از کارت نتیجه دوباره اقدام کن."
+            ),
+            markup=None,
         )
 
     async def check_ai_result(
@@ -1984,136 +2074,46 @@ class BaleCommandService:
         assert result is not None  # on_error="raise" guarantees non-None
         estimated_cost, current_balance, remaining_balance = result
 
-        # Send confirmation message with cost breakdown
+        if remaining_balance < 0:
+            insufficient_minutes = duration_sec / 60.0 if duration_sec > 0 else 1.0
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"😔 اعتبار کافی نداری!\n\n"
+                    f"⏱ مدت فایل: حدود {insufficient_minutes:.1f} دقیقه\n"
+                    f"💰 هزینه لازم: {estimated_cost:,} واحد (موجودی فعلی: {current_balance:,})\n\n"
+                    "برای شارژ، /plans یا دکمه‌ی «💳 کیف پول» رو بزن."
+                ),
+                markup=None,
+            )
+            raise IngestUserNotifiedError("Insufficient credits for transcription")
+
         estimated_minutes = duration_sec / 60.0 if duration_sec > 0 else 1.0
 
-        confirmation_text = (
-            f"📊 برآورد هزینه رونویسی\n\n"
-            f"⏱ مدت زمان: {estimated_minutes:.1f} دقیقه\n"
-            f"💰 هزینه تخمینی: {estimated_cost:,} واحد اعتبار\n\n"
-            f"💳 موجودی فعلی: {current_balance:,} واحد\n"
-            f"📉 موجودی پس از پردازش: {remaining_balance:,} واحد\n\n"
-        )
-
-        if remaining_balance < 0:
-            confirmation_text += "⚠️ اعتبار کافی ندارید!\n"
-            confirmation_text += "لطفاً ابتدا اعتبار خریداری کنید: /balance"
-
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text=confirmation_text,
-                markup=None,
-            )
-            raise RuntimeError("Insufficient credits for transcription")
-
-        confirmation_text += "آیا می‌خواهید ادامه دهید؟"
-
-        # Generate confirmation ID
-        confirmation_id = new_id("cnf")
-
-        # Store pending confirmation in state store
-        await self._adapter.state_store.set_pending_confirmation(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-            data={
-                "file_id": file_id,
-                "filename": filename,
-                "audio_bytes_size": len(audio_bytes),
-                "duration_sec": duration_sec,
-                "estimated_cost": estimated_cost,
-            },
-        )
-
-        # Store audio bytes temporarily (will be retrieved on proceed)
-        await self._adapter.state_store.set_pending_audio_bytes(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-            audio_bytes=audio_bytes,
-        )
-
-        # Send confirmation message with inline buttons
-        markup = DeliveryMarkup(
-            rows=[
-                [
-                    DeliveryMarkupButton(
-                        label="✅ ادامه",
-                        action=f"confirm_proceed:{confirmation_id}",
-                    ),
-                    DeliveryMarkupButton(
-                        label="❌ لغو",
-                        action=f"confirm_cancel:{confirmation_id}",
-                    ),
-                ],
-            ]
-        )
-
+        # Honor the welcome promise («کافیه یه ویس بفرستی»): when the estimate
+        # is affordable we start immediately with a single concise info message
+        # instead of parking every voice behind a confirmation prompt.
         await self._adapter.delivery.send_message(
             chat_id=chat_id,
-            text=confirmation_text,
-            markup=markup,
+            text=(
+                f"🎙 دریافت شد!\n"
+                f"⏱ حدود {estimated_minutes:.1f} دقیقه | 💰 هزینه: حدود {estimated_cost:,} اعتبار "
+                f"(موجودی پس از پردازش: {max(0, remaining_balance):,})"
+            ),
+            markup=None,
         )
 
-        # Set timeout for auto-cancel (configurable, default 5 minutes)
-        timeout_sec = getattr(self._settings, 'bale_confirmation_timeout_sec', 300)
-        await self._adapter.state_store.set_confirmation_timeout(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-            timeout_sec=timeout_sec,
+        return await self._start_transcription_from_bytes(
+            chat_id=chat_id, filename=filename, audio_bytes=audio_bytes
         )
 
-        # Return confirmation_id as a pending transcription ID
-        return f"pending:{confirmation_id}"
+    async def _start_transcription_from_bytes(
+        self, *, chat_id: str, filename: str, audio_bytes: bytes
+    ) -> str:
+        """Upload ``audio_bytes`` and create the transcription job.
 
-    async def handle_confirmation_proceed(
-        self,
-        *,
-        chat_id: str,
-        confirmation_id: str,
-    ) -> str | None:
-        """Handle user proceeding with transcription after cost confirmation."""
-        # Retrieve pending confirmation data
-        confirmation_data = await self._adapter.state_store.get_pending_confirmation(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-        )
-
-        if not confirmation_data:
-            return None
-
-        # Retrieve audio bytes
-        audio_bytes = await self._adapter.state_store.get_pending_audio_bytes(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-        )
-
-        if not audio_bytes:
-            await self._adapter.delivery.send_message(
-                chat_id=chat_id,
-                text="❌ خطا در بازیابی فایل صوتی. لطفاً دوباره ارسال کنید.",
-                markup=None,
-            )
-            raise RuntimeError("Audio bytes not found")
-
-        # Clean up confirmation state
-        await self._adapter.state_store.delete_pending_confirmation(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-        )
-        await self._adapter.state_store.delete_pending_audio_bytes(
-            platform="bale",
-            chat_id=chat_id,
-            confirmation_id=confirmation_id,
-        )
-
-        # Proceed with transcription
-        filename = confirmation_data.get("filename", "audio.ogg")
-
+        Shared by the direct voice flow and the legacy cost-confirmation path.
+        """
         pending_id = await self._adapter.state_store.get_active_transcription_id(
             platform="bale",
             chat_id=chat_id,
@@ -2152,6 +2152,60 @@ class BaleCommandService:
         )
 
         return transcription_id
+
+    async def handle_confirmation_proceed(
+        self,
+        *,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> str | None:
+        """Handle a legacy ✅ ادامه tap on an old cost-confirmation message.
+
+        New voices start automatically (see :meth:`ingest_voice`); this path
+        only serves buttons still on screen. An expired/unknown confirmation
+        now gets explicit feedback instead of a silent no-op.
+        """
+        confirmation_data = await self._adapter.state_store.get_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        if not confirmation_data:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="⌛ این درخواست منقضی شده. فایل صوتی رو دوباره بفرست.",
+                markup=None,
+            )
+            return None
+
+        audio_bytes = await self._adapter.state_store.get_pending_audio_bytes(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        if not audio_bytes:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id,
+                text="❌ خطا در بازیابی فایل صوتی. لطفاً دوباره ارسال کنید.",
+                markup=None,
+            )
+            raise RuntimeError("Audio bytes not found")
+
+        await self._adapter.state_store.delete_pending_confirmation(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+        await self._adapter.state_store.delete_pending_audio_bytes(
+            platform="bale",
+            chat_id=chat_id,
+            confirmation_id=confirmation_id,
+        )
+
+        filename = str(confirmation_data.get("filename") or "audio.ogg")
+        return await self._start_transcription_from_bytes(
+            chat_id=chat_id, filename=filename, audio_bytes=audio_bytes
+        )
 
     async def handle_confirmation_cancel(
         self,
@@ -2391,6 +2445,14 @@ class BaleCommandService:
                 logger.info(f"Payment completed: {safe_result}")
 
                 if result.get("status") == "already_completed":
+                    # A duplicate successful_payment (re-tap on a paid invoice)
+                    # previously vanished silently — the user had no idea
+                    # whether they'd been charged twice.
+                    await self._adapter.delivery.send_message(
+                        chat_id=chat_id,
+                        text="✅ این پرداخت قبلاً ثبت شده و اعتبارش اضافه شده. نگران چیزی نباش!",
+                        markup=None,
+                    )
                     return
                 completion = result.get("completion") or {}
                 kind = completion.get("kind")
@@ -2399,13 +2461,24 @@ class BaleCommandService:
                 action = {"activated": "فعال شد", "renewed": "تمدید شد", "upgraded": "ارتقا یافت"}.get(completion_action, "فعال شد")
                 subject = "شارژ اعتبار" if kind == "top_up" else f"پلن {_plan_name_persian(tier or '')} {action}"
                 expiry = completion.get("expires_at")
-                expiry_text = f"\n📅 انقضا: {expiry}" if expiry else ""
+                expiry_text = ""
+                if expiry:
+                    try:
+                        from datetime import datetime as _dt
+
+                        parsed = (
+                            _dt.fromisoformat(expiry) if isinstance(expiry, str) else expiry
+                        )
+                        expiry_text = f"\n📅 اعتبار پلن تا: {parsed.strftime('%Y/%m/%d')}"
+                    except (TypeError, ValueError):
+                        expiry_text = f"\n📅 اعتبار پلن تا: {expiry}"
                 await self._adapter.delivery.send_message(
                     chat_id=chat_id,
-                    text=(f"✅ سپاس از پرداخت شما؛ {subject}.\n"
+                    text=(f"🎉 پرداخت با موفقیت انجام شد؛ {subject}.\n"
                           f"🪙 اعتبار افزوده: {completion.get('credits_added', 0):,} واحد\n"
                           f"💰 موجودی قابل استفاده: {completion.get('new_available_balance', 0):,} واحد"
-                          f"{expiry_text}\n🧾 شناسه تراکنش: {result['transaction_id']}"),
+                          f"{expiry_text}\n\n"
+                          f"مشکلی پیش اومد؟ {SUPPORT_CONTACT}"),
                     markup=None,
                 )
             except Exception as exc:
@@ -2438,12 +2511,20 @@ class BaleMediaIngestWorkerService:
     ) -> str:
         notified_user = False
         try:
+            # Media-first users skip /start entirely; without this their free
+            # trial is stolen and the very first voice hits a paywall.
+            await self._command_service._grant_welcome_credits_if_needed(chat_id=chat_id)
             return await self._command_service.ingest_voice(
                 chat_id=chat_id,
                 file_id=file_id,
                 filename=filename,
                 file_size_bytes=file_size_bytes,
             )
+        except IngestUserNotifiedError:
+            # The user already received a precise, actionable message (e.g.
+            # insufficient credits). Re-raising would only double-log; the
+            # generic "upload failed" UI below would be misleading.
+            return ""
         except Exception as exc:
             logger.exception(
                 "bale media ingest failed",

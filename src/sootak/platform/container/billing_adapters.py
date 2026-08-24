@@ -272,17 +272,23 @@ def build_entitlement_service(
 
 
 @lru_cache(maxsize=1)
-def _shared_zarinpal_adapter() -> "PaymentGatewayPort":
-    """Process-wide Zarinpal gateway instance.
+def _shared_zarinpal_http_client() -> Any:
+    """Process-wide HTTP client for the Zarinpal gateway adapter.
 
-    The adapter owns an ``httpx.AsyncClient`` connection pool. Constructing a
-    fresh adapter per request (the previous behavior) leaked a pool per
-    callback/initiate/reconcile call. The adapter is stateless apart from its
-    settings snapshot, so sharing one per process is safe.
+    The adapter constructs a private ``httpx.AsyncClient`` pool; building a
+    fresh ADAPTER per request leaked one pool per call. Only the transport is
+    shared — the adapter itself is rebuilt per request so it always reads
+    current settings (merchant id, sandbox flag).
     """
+    import httpx
+
+    return httpx.AsyncClient(timeout=30.0)
+
+
+def _shared_zarinpal_adapter() -> "PaymentGatewayPort":
     from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapter
 
-    return ZarinpalAdapter()
+    return ZarinpalAdapter(http_client=_shared_zarinpal_http_client())
 
 
 def build_payment_service(

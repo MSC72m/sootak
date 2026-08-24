@@ -486,16 +486,21 @@ async def test_completed_topup_confirms_once_with_balance_and_receipt(
     payment = _FakeSuccessfulPayment(txn.id, amount)
     await service.handle_successful_payment(chat_id, payment)
     confirmation = delivery.last["text"]
-    assert "سپاس از پرداخت" in confirmation
+    assert "پرداخت با موفقیت انجام شد" in confirmation
     assert "شارژ اعتبار" in confirmation
     assert f"{credits:,}" in confirmation
-    assert txn.id in confirmation
+    # Ops detail (raw transaction id) must not be dumped on users.
+    assert txn.id not in confirmation
     message_count = len(delivery.sent)
     async with session_maker() as session:
         balance = await build_billing_service(session).get_credit_balance(user_id)
         assert balance["available_credits"] == credits
     await service.handle_successful_payment(chat_id, payment)
-    assert len(delivery.sent) == message_count
+    # The duplicate tap now gets an explicit "already registered" confirmation
+    # instead of silence (previously the user couldn't tell if they'd been
+    # charged twice).
+    assert len(delivery.sent) == message_count + 1
+    assert "قبلاً ثبت شده" in delivery.last["text"]
 
 
 async def test_lower_tier_purchase_is_rejected_without_transaction(

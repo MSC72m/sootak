@@ -51,9 +51,9 @@ class TestCreditDeductionEdgeCases:
         assert len(lines) == 6
 
         # Credits should be after chunks and before updated
-        assert "چانک ها" in lines[3]
+        assert "بخش‌های پردازش‌شده" in lines[3]
         assert "اعتبار مصرف شده" in lines[4]
-        assert "بروزرسانی" in lines[5]
+        assert "به‌روزرسانی" in lines[5]
 
     def test_credits_not_shown_for_failed_with_zero_chunks(self):
         """Test that no credits shown for failed job with no completed chunks."""
@@ -180,8 +180,8 @@ class TestCreditDeductionEdgeCases:
 
         # Should have refresh and cancel buttons
         assert len(markup.rows) == 2
-        assert markup.rows[0][0].label == "بروزرسانی وضعیت"
-        assert markup.rows[1][0].label == "لغو درخواست"
+        assert markup.rows[0][0].label == "🔄 به‌روزرسانی وضعیت"
+        assert markup.rows[1][0].label == "✖️ لغو درخواست"
 
     def test_credits_format_with_decimal_minutes(self):
         """Test that decimal minutes are formatted correctly."""
@@ -200,7 +200,7 @@ class TestCreditDeductionEdgeCases:
         text, _ = formatter.render_status_card(view=view)
 
         # Should show 1.5 minutes with one decimal place
-        assert "~1.5 دقیقه" in text
+        assert "(حدود 1.5 دقیقه)" in text
 
     def test_credits_shown_for_all_processing_stages(self):
         """Test that credits are shown for all processing-related stages."""

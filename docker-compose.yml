@@ -41,6 +41,26 @@ services:
       timeout: 5s
       retries: 10
 
+  # Local S3-compatible object storage for dev/test. Production points S3_*
+  # at a hosted provider; when those vars are unset the app defaults to this
+  # service (http://minio:9000 / minioadmin).
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:latest}
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   app:
     build:
       context: .
@@ -59,6 +79,8 @@ services:
       rabbitmq:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     environment:
       APP_ENV: dev
@@ -132,6 +154,8 @@ services:
       rabbitmq:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
       app:
         condition: service_started
@@ -286,3 +310,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  minio-data:

@@ -108,5 +108,9 @@ class BaleNavService:
         page = self._formatter.render_home_page()
         return await self.show_page(chat_id=chat_id, page=page)
 
+    async def show_billing_page(self, *, chat_id: str) -> str:
+        page = self._formatter.render_billing_page()
+        return await self.show_page(chat_id=chat_id, page=page)
+
     async def clear_nav(self, *, chat_id: str) -> None:
         await self._state_store.clear_nav_state(platform=self._platform, chat_id=chat_id)

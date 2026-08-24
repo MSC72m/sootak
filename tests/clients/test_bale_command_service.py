@@ -319,16 +319,13 @@ async def test_media_ingest_worker_runs_download_upload_create_flow(monkeypatch:
         )
 
         worker_service = BaleMediaIngestWorkerService(adapter=adapter)
+        # Auto-proceed flow: the ingest worker starts the job directly (the
+        # balance covers the estimate) instead of parking it on a confirmation.
         transcription_id = await worker_service.handle(
             chat_id="555111",
             file_id="voice-file-1",
             filename="voice.ogg",
             file_size_bytes=123,
-        )
-        confirmation_id = transcription_id.removeprefix("pending:")
-        transcription_id = await worker_service._command_service.handle_confirmation_proceed(
-            chat_id="555111",
-            confirmation_id=confirmation_id,
         )
 
         active_id = await state_store.get_active_transcription_id(platform="bale", chat_id="555111")
@@ -394,15 +391,14 @@ async def test_ingest_voice_migrates_pending_delivery_state(monkeypatch: pytest.
 
     monkeypatch.setattr("sootak.modules.clients.bale.worker_services._check_balance", _fake_check_balance)
 
-    pending_confirmation_id = await service.ingest_voice(
+    # The voice flow now auto-proceeds (no cost-confirmation prompt) when the
+    # balance covers the estimate; delivery state must still migrate to the
+    # real transcription id.
+    transcription_id = await service.ingest_voice(
         chat_id="555111",
         file_id="voice-file-1",
         filename="voice.ogg",
         file_size_bytes=123,
-    )
-    transcription_id = await service.handle_confirmation_proceed(
-        chat_id="555111",
-        confirmation_id=pending_confirmation_id.removeprefix("pending:"),
     )
 
     assert transcription_id == "trn_1"

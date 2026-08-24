@@ -46,7 +46,7 @@ async def test_plans_pro_subscription_blocks_basic_and_labels_renewal_upgrade(mo
 
     await plans.handle_plans_command(chat_id="1", user_id="u", delivery=delivery, session=object())
 
-    assert "قابل خرید نیست" in delivery.message["text"]
+    assert "پایین\u200cتر از پلن فعلی شماست" in delivery.message["text"]
     buttons = [button for row in delivery.message["markup"].rows for button in row]
     assert "purchase_plan:basic" not in [button.action for button in buttons]
     assert {(button.label, button.action) for button in buttons} >= {("تمدید حرفه‌ای", "purchase_plan:pro"), ("ارتقا به سازمانی", "purchase_plan:ent")}

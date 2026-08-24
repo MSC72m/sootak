@@ -25,7 +25,7 @@ _STAGE_LABELS: dict[RequestStage, str] = {
 _REPLY_KEYBOARD: list[list[str]] = [
     ["🎙 شروع رونویسی", "📂 آرشیو من"],
     ["🧠 هوش مصنوعی", "💳 کیف پول"],
-    ["❓ راهنما", "⚙️ تنظیمات"],
+    ["❓ راهنما"],
 ]
 
 
@@ -34,9 +34,10 @@ def reply_keyboard() -> list[list[str]]:
 
 
 _WELCOME_TEXT = (
-    "سلام! به سو‌تک خوش اومدی 🎉\n\n"
-    "کافیه یه فایل صوتی یا ویس بفرستی تا متنش رو تحویل بگیری.\n"
-    "بعدش می‌تونی خلاصه کنی، ترجمه کنی یا وظایفش رو استخراج کنی!"
+    "سلام! به سوتک خوش اومدی 🎉\n\n"
+    "🎙 کافیه یه ویس یا فایل صوتی بفرستی تا متنش رو تحویل بگیری.\n\n"
+    "🎁 حساب جدید؟ اعتبار هدیه گرفتی — اولین رونویسی‌هات رایگانه!\n"
+    "بعدش می‌تونی متن رو خلاصه کنی، ترجمه کنی یا وظایفش رو استخراج کنی."
 )
 
 
@@ -63,7 +64,10 @@ class BaleStatusFormatter(BaseStatusFormatter):
                 stage=view.stage,
             )
             if credits_used > 0:
-                lines.append(f"{self.credits_used_prefix}: {credits_used} (~{minutes_used:.1f} دقیقه)")
+                lines.append(
+                    f"{self.credits_used_prefix} (تخمینی): {credits_used} واحد "
+                    f"(حدود {minutes_used:.1f} دقیقه)"
+                )
 
         lines.append(f"{self.updated_prefix}: {self.format_updated_at_human(view.updated_at_iso)}")
 
@@ -193,10 +197,14 @@ class BaleNavFormatter:
         return NavPageRender(text=text, markup=markup, page_type=NavPageType.DETAILS)
 
     def render_home_page(self) -> NavPageRender:
-        text = "🏠 منوی اصلی\nاز دکمه‌های پایین صفحه استفاده کن."
+        text = (
+            "🏠 منوی اصلی\n"
+            "یه ویس بفرست تا رونویسیش کنم، یا از گزینه‌های زیر استفاده کن:"
+        )
         markup = DeliveryMarkup(
             rows=[
                 [DeliveryMarkupButton(label="📂 آرشیو من", action="nav:history_root")],
+                [DeliveryMarkupButton(label="💳 کیف پول", action="nav:billing")],
             ]
         )
         return NavPageRender(text=text, markup=markup, page_type=NavPageType.HOME)
@@ -221,7 +229,14 @@ class BaleNavFormatter:
         lines = ["📂 آرشیو رونویسی‌ها", "روی هر کدوم بزن تا جزئیاتش رو ببینی:"]
         rows: list[list[DeliveryMarkupButton]] = []
         for item in items:
-            label = f"{item.stage_label} • {item.progress}"
+            # Buttons are unreadable beyond ~30 chars; show state + a short
+            # content hint instead of five identical «تکمیل شد • 100%» rows.
+            snippet = (item.snippet or "").strip()
+            if snippet and not snippet.startswith("هنوز"):
+                short = snippet[:24].strip()
+                label = f"{item.stage_label} • {short}…"
+            else:
+                label = item.stage_label
             rows.append(
                 [DeliveryMarkupButton(label=label, action=f"nav:history_item:{item.transcription_id}")]
             )
