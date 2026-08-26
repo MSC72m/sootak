@@ -138,16 +138,21 @@ class S3Storage:
 
     async def download_to_tempfile(self, *, key: str) -> str:
         suffix = AsyncPath(key).suffix or ".bin"
-        async with self._client_cm() as client:
-            response = await client.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
-            body = await response["Body"].read()
         temp_dir = AsyncPath(self._settings.download_temp_dir)
         await temp_dir.mkdir(parents=True, exist_ok=True)
         tmp_name = str(
             temp_dir / f"sootak-download-{datetime.now(tz=UTC).strftime('%Y%m%d%H%M%S%f')}{suffix}"
         )
-        async with aiofiles.open(tmp_name, "wb") as tmp:
-            await tmp.write(body)
+        # Stream to disk: buffering whole objects (a long-audio raw upload can
+        # be ~100MB) spiked worker RAM per concurrent task and OOMed under load.
+        async with self._client_cm() as client:
+            response = await client.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
+            try:
+                async with aiofiles.open(tmp_name, "wb") as tmp:
+                    async for chunk in response["Body"].iter_chunks(chunk_size=512 * 1024):
+                        await tmp.write(chunk)
+            finally:
+                response["Body"].close()
         return tmp_name
 
     async def upload_file(self, *, key: str, path: str, metadata: dict[str, str]) -> str:

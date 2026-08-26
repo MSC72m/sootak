@@ -129,4 +129,14 @@ class TranscriptCleanupService:
         # the caller falls back to raw rather than silently dropping text.
         if not content:
             raise ValueError("cleanup model returned empty content")
+        # Content-loss guard: cleanup must polish, not paraphrase-away. A model
+        # that returns far less (or nonsense bloat) than the input ships a
+        # silently corrupted transcript — reject that section and let the
+        # caller fall back to the raw text.
+        raw_len = max(1, len(user_body.strip()))
+        ratio = len(content) / raw_len
+        if ratio < 0.7 or ratio > 1.4:
+            raise ValueError(
+                f"cleanup output length drifted from input (ratio={ratio:.2f})"
+            )
         return content

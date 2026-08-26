@@ -115,16 +115,28 @@ class EntitlementService:
         active_or_grace = subscription is not None and (
             subscription.is_active() or subscription.is_in_grace_period()
         )
-        if not active_or_grace and (
-            subscription is not None
-            or not await self._has_spendable_welcome_credits(
+        if not active_or_grace:
+            welcome_can_cover = await self._has_spendable_welcome_credits(
                 user_id, required_credits, available_credits
             )
-        ):
-            # A user without any subscription may spend only currently unexpired
-            # welcome credits, and only for transcription. Cap bucket credits by
-            # available balance so credits already reserved cannot be reused.
-            raise SubscriptionRequiredError("An active or grace subscription is required")
+            if not welcome_can_cover and await self._balance_is_welcome_only(
+                user_id, available_credits
+            ):
+                # Pure-trial user whose free credit simply doesn't cover this
+                # file: that's an INSUFFICIENT CREDITS problem (402), not a
+                # paywall problem — previously every long-audio trial hit a
+                # misleading «اشتراک لازم است» dead-end.
+                raise InsufficientCreditsError(
+                    f"اعتبار کافی نیست. نیاز: {required_credits} اعتبار (~{duration_minutes:.1f} دقیقه)",
+                    details={
+                        "required_credits": required_credits,
+                        "available_credits": available_credits,
+                        "minutes_required": round(duration_minutes, 2),
+                    },
+                )
+            if not active_or_grace and not welcome_can_cover:
+                raise SubscriptionRequiredError("An active or grace subscription is required")
+            # Welcome covers it -> allowed to proceed below.
 
         # Check sufficient credits
         if available_credits < required_credits:
@@ -321,14 +333,7 @@ class EntitlementService:
         ``available_credits`` accounts for active reservations; the source
         buckets establish that this no-subscription spend is welcome-only.
         """
-        welcome_credits = await self._session.scalar(
-            select(func.coalesce(func.sum(CreditExpirationModel.credits), 0)).where(
-                CreditExpirationModel.user_id == user_id,
-                CreditExpirationModel.source == "welcome",
-                CreditExpirationModel.is_expired.is_(False),
-                CreditExpirationModel.expires_at > self._clock.now(),
-            )
-        )
+        welcome_credits = await self._sum_live_welcome_credits(user_id)
         # A trial is valid only while the entire spendable balance is welcome
         # credit. This keeps the later atomic reservation/settlement source-
         # agnostic without ever allowing a mixed paid+welcome balance to spend
@@ -336,6 +341,25 @@ class EntitlementService:
         return (
             int(welcome_credits or 0) == available_credits
             and available_credits >= required_credits
+        )
+
+    async def _balance_is_welcome_only(self, user_id: str, available_credits: int) -> bool:
+        """Whether the whole spendable balance is unexpired welcome credit."""
+        if available_credits <= 0:
+            return True
+        return int(await self._sum_live_welcome_credits(user_id)) == available_credits
+
+    async def _sum_live_welcome_credits(self, user_id: str) -> int:
+        return int(
+            await self._session.scalar(
+                select(func.coalesce(func.sum(CreditExpirationModel.credits), 0)).where(
+                    CreditExpirationModel.user_id == user_id,
+                    CreditExpirationModel.source == "welcome",
+                    CreditExpirationModel.is_expired.is_(False),
+                    CreditExpirationModel.expires_at > self._clock.now(),
+                )
+            )
+            or 0
         )
 
     async def _get_user_plan(self, user_id: str):

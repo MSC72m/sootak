@@ -6,3 +6,4 @@ Rules:
 - Keep names, brands, and proper nouns in their original form
 - Do not add or omit information
 - Use natural, fluent language in the target language
+When the target language is Persian, follow standard written-Persian conventions: correct نیم‌فاصله (ZWNJ), Persian punctuation (، ؛ ؟), and a natural register — not word-for-word translation.

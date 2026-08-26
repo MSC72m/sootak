@@ -61,7 +61,14 @@ def test_resolve_language_instruction() -> None:
 
 
 async def test_cleanup_applies_and_merges_sections() -> None:
-    ai = _FakeAI(lambda body: body.upper())
+    def _clean_only(body: str) -> str:
+        # Real models return just the cleaned text (not the prompt); emulate by
+        # stripping the instruction preamble / leading-context scaffolding.
+        if "Text to clean:\n" in body:
+            return body.rsplit("Text to clean:\n", 1)[-1].upper()
+        return body.split("\n\n", 1)[-1].upper()
+
+    ai = _FakeAI(_clean_only)
     service = TranscriptCleanupService(
         ai_client=ai, sectioner=_sectioner(max_tokens=10), temperature=0.2, language_policy="en"
     )

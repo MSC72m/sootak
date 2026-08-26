@@ -65,14 +65,42 @@ class TranscriptionService:
         self._billing = billing or NoopTranscriptionBilling()
         self._settings = get_settings()
 
-    def _estimate_duration_sec(self, *, expected_size_bytes: int) -> float:
+    def _estimate_duration_sec(self, *, expected_size_bytes: int, content_type: str = "") -> float:
         """Estimate audio duration (seconds) from the uploaded file size.
 
         Used to size the pre-paid reservation at creation time, before the audio
         is decoded/chunked (Req 8.1). The real cost is settled from actual chunk
         durations on completion (Req 8.2).
+
+        Byte-rate is content-aware: assuming the compressed-audio default for a
+        PCM WAV over-reserved 8x (16kHz mono WAV is 32 KB/s), wrongly pushing
+        trial users past their welcome-credit budget.
         """
-        bytes_per_sec = max(1, int(self._settings.billing_estimated_audio_bytes_per_sec))
+        settings_bytes_per_sec = self._settings.billing_estimated_audio_bytes_per_sec
+        normalized_type = (content_type or "").split(";")[0].strip().lower()
+        bytes_per_sec_by_type: dict[str, int] = {
+            # Uncompressed PCM variants.
+            "audio/wav": 32_000,
+            "audio/x-wav": 32_000,
+            "audio/wave": 32_000,
+            "audio/vnd.wave": 32_000,
+            "audio/flac": 16_000,
+            "audio/x-flac": 16_000,
+            # Common lossy formats (bitrate varies; rough medians).
+            "audio/mpeg": 16_000,
+            "audio/mp3": 16_000,
+            "audio/aac": 12_800,
+            "audio/mp4": 12_800,
+            "audio/m4a": 12_800,
+            "audio/ogg": 4_000,
+            "application/ogg": 4_000,
+            "audio/opus": 4_000,
+            "audio/webm": 4_000,
+            "audio/webm;codecs=opus": 4_000,
+        }
+        bytes_per_sec = bytes_per_sec_by_type.get(
+            normalized_type, max(1, int(settings_bytes_per_sec))
+        )
         return max(1.0, float(max(0, int(expected_size_bytes))) / bytes_per_sec)
 
     async def create_transcription(
@@ -136,7 +164,8 @@ class TranscriptionService:
         # job is queued. If the balance is insufficient the job is rejected and
         # the just-created row is canceled so no unpaid work is ever dispatched.
         estimated_duration_sec = self._estimate_duration_sec(
-            expected_size_bytes=upload_context.expected_size_bytes
+            expected_size_bytes=upload_context.expected_size_bytes,
+            content_type=getattr(upload_context, "content_type", "") or "",
         )
         try:
             # Subscription/welcome-trial policy gate (previously defined but
@@ -385,6 +414,7 @@ class TranscriptionService:
             object_key=session.object_key,
             transcription_id=transcription_id,
             expected_size_bytes=session.expected_size_bytes,
+            content_type=getattr(session, "content_type", "") or "",
         )
 
     def _create_response(
@@ -453,3 +483,4 @@ class UploadedSessionContext:
     object_key: str
     transcription_id: str | None
     expected_size_bytes: int = 0
+    content_type: str = ""

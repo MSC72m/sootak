@@ -208,28 +208,54 @@ class AsrCallLimiter(BaseLimiter):
         self._token_balance = 0.0
         self._initialized = False
         self._metrics_store = get_metrics_store()
+        # Concurrency cap: the upstream gateway DEGRADES super-linearly under
+        # parallel load (measured: 4 concurrent calls each 2.8-5x slower than
+        # sequential, net throughput WORSE). Serializing ASR calls keeps
+        # per-call latency near the sequential baseline and makes total wall
+        # time predictable under multi-user load.
+        max_concurrent = max(1, int(self._settings.asr_max_concurrent_requests))
+        self._concurrency = asyncio.Semaphore(max_concurrent)
+        # Slots currently held (successfully acquired, not yet released). Used
+        # to make release() idempotent-safe across MANY concurrent callers that
+        # share this single limiter instance — a boolean flag here would leak a
+        # semaphore slot on every overlapping pair of calls and eventually
+        # deadlock every worker.
+        self._held_slots = 0
 
     async def acquire(self, **kwargs) -> None:
-        if not self._settings.asr_rate_limit_enabled:
-            return
-        file_path = str(kwargs.get("file_path", ""))
-        started = time.monotonic()
-        estimated_tokens = await self._estimate_tokens(file_path=file_path)
-        await self._acquire_budget(estimated_tokens=estimated_tokens)
-        waited_ms = max(0.0, (time.monotonic() - started) * 1000.0)
-        await self._metrics_store.record(
-            metric_name="asr_limiter_wait_ms",
-            value=waited_ms,
-            tags={"provider": self._provider},
-        )
-        await self._metrics_store.record(
-            metric_name="asr_estimated_tokens",
-            value=float(estimated_tokens),
-            tags={"provider": self._provider},
-        )
+        # Concurrency slot FIRST (budget must not tick while queueing).
+        await self._concurrency.acquire()
+        self._held_slots += 1
+        try:
+            if not self._settings.asr_rate_limit_enabled:
+                return
+            file_path = str(kwargs.get("file_path", ""))
+            started = time.monotonic()
+            estimated_tokens = await self._estimate_tokens(file_path=file_path)
+            await self._acquire_budget(estimated_tokens=estimated_tokens)
+            waited_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+            await self._metrics_store.record(
+                metric_name="asr_limiter_wait_ms",
+                value=waited_ms,
+                tags={"provider": self._provider},
+            )
+            await self._metrics_store.record(
+                metric_name="asr_estimated_tokens",
+                value=float(estimated_tokens),
+                tags={"provider": self._provider},
+            )
+        except BaseException:
+            self._release_slot()
+            raise
+
+    def _release_slot(self) -> None:
+        if self._held_slots > 0:
+            self._held_slots -= 1
+            self._concurrency.release()
 
     async def release(self, **kwargs) -> None:
         del kwargs
+        self._release_slot()
 
     async def _acquire_budget(self, *, estimated_tokens: int) -> None:
         while True:

@@ -1605,7 +1605,21 @@ class BaleCommandService:
         feature_type: str,
         target_language: str | None = None,
     ) -> bool:
-        deadline = asyncio.get_running_loop().time() + max(1.0, self._settings.bale_ai_result_poll_timeout_sec)
+        # Adaptive deadline: a long transcript's summary needs many serial LLM
+        # section calls; a fixed 45s expired long before the work finished and
+        # left the user manually re-polling despite the "خودکار می‌فرستم" promise.
+        transcript_chars = 0
+        try:
+            t = await self._adapter.backend_api.get_transcription_status(
+                transcription_id=transcription_id, chat_id=chat_id
+            )
+            _ = t
+            transcript_chars = len(getattr(t, "partial_preview", None) or "")
+        except Exception:
+            pass
+        base_timeout = max(1.0, self._settings.bale_ai_result_poll_timeout_sec)
+        adaptive_timeout = min(600.0, base_timeout + transcript_chars / 50.0)
+        deadline = asyncio.get_running_loop().time() + adaptive_timeout
         interval = max(0.5, self._settings.bale_ai_result_poll_interval_sec)
         feature_label = self._ai_feature_result_label(feature_type=feature_type, target_language=target_language)
         progress_msg_id = await self._adapter.delivery.send_message(
@@ -1615,14 +1629,14 @@ class BaleCommandService:
         )
         dot_count = 0
         while True:
-            delivered = await self.check_ai_result(
+            outcome = await self.check_ai_result(
                 chat_id=chat_id,
                 transcription_id=transcription_id,
                 feature_type=feature_type,
                 target_language=target_language,
                 send_pending=False,
             )
-            if delivered:
+            if outcome == "delivered":
                 try:
                     await self._adapter.delivery.edit_message(
                         chat_id=chat_id,
@@ -1632,6 +1646,18 @@ class BaleCommandService:
                 except Exception:
                     pass
                 return True
+            if outcome == "failed":
+                # A backend/model failure must not be celebrated as success.
+                try:
+                    await self._adapter.delivery.edit_message(
+                        chat_id=chat_id,
+                        message_id=progress_msg_id,
+                        text=f"❌ {feature_label} با خطا مواجه شد.",
+                        markup=None,
+                    )
+                except Exception:
+                    pass
+                return False
             if asyncio.get_running_loop().time() >= deadline:
                 check_action = self._ai_result_check_action(
                     transcription_id=transcription_id,
@@ -1644,7 +1670,7 @@ class BaleCommandService:
                         chat_id=chat_id,
                         message_id=progress_msg_id,
                         text=(
-                            f"{feature_label} هنوز آماده نشده است.\n"
+                            f"{feature_label} هنوز آماده نشده است (برای متن‌های طولانی بیشتر طول می‌کشد).\n"
                             "اگر خواستید، با دکمه زیر دوباره بررسی می‌کنم."
                         ),
                         markup=markup,
@@ -1778,7 +1804,13 @@ class BaleCommandService:
         feature_type: str,
         target_language: str | None = None,
         send_pending: bool = True,
-    ) -> bool:
+    ) -> str:
+        """Return "delivered" | "pending" | "failed" (three-state).
+
+        A bool collapsed backend errors and unknown feature types into
+        ``True`` (= delivered), so the poll loop celebrated failures with a
+        green checkmark.
+        """
         handlers = {
             "summary": (
                 "get_summary_text",
@@ -1802,7 +1834,7 @@ class BaleCommandService:
         entry = handlers.get(feature_type)
         if not entry:
             await self._adapter.delivery.send_message(chat_id=chat_id, text="نوع درخواست نامعتبر است.", markup=None)
-            return True
+            return "failed"
 
         method_name, extra_kwargs, label_done, label_pending = entry
         try:
@@ -1813,7 +1845,7 @@ class BaleCommandService:
             await self._adapter.delivery.send_message(
                 chat_id=chat_id, text="خطا در بررسی نتیجه. لطفاً دوباره تلاش کنید.", markup=None,
             )
-            return True
+            return "failed"
 
         if feature_type == "tasks":
             tasks_status, tasks, tasks_text, error_code, error_message = result
@@ -1824,7 +1856,7 @@ class BaleCommandService:
                     text=f"{label_done}:\n\n{rendered or 'موردی پیدا نشد.'}",
                     markup=self._result_receipt_markup(transcription_id=transcription_id, feature_type=feature_type),
                 )
-                return True
+                return "delivered"
             if tasks_status == "failed":
                 retry_action = self._ai_result_check_action(
                     transcription_id=transcription_id,
@@ -1840,9 +1872,13 @@ class BaleCommandService:
                     ),
                     markup=DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی دوباره", action=retry_action)]]),
                 )
-                return True
+                return "failed"
         else:
             status, text, error_code, error_message = result
+            if status == "completed" and not (text or "").strip():
+                # A finished run with empty output is a failure the user must
+                # hear about — it used to look eternally "not ready yet".
+                status, error_code, error_message = "failed", "empty_output", None
             if status == "completed" and text:
                 await self._adapter.delivery.send_message(
                     chat_id=chat_id,
@@ -1865,10 +1901,10 @@ class BaleCommandService:
                     ),
                     markup=DeliveryMarkup(rows=[[DeliveryMarkupButton(label="بررسی دوباره", action=retry_action)]]),
                 )
-                return True
+                return "failed"
 
         if not send_pending:
-            return False
+            return "pending"
 
         check_action = self._ai_result_check_action(
             transcription_id=transcription_id,
@@ -1881,7 +1917,7 @@ class BaleCommandService:
         await self._adapter.delivery.send_message(
             chat_id=chat_id, text=label_pending, markup=markup,
         )
-        return False
+        return "pending"
 
     async def handle_translation_language_selected(
         self,

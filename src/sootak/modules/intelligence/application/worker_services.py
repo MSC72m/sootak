@@ -116,6 +116,27 @@ class IntelligenceRunWorkerService:
                 error_code="invalid_model_output",
                 error_message=str(exc) or exc.__class__.__name__,
             )
+        except Exception as exc:
+            # Catch-all: an unexpected bug (DB hiccup, KeyError, ...) previously
+            # left the run stuck in PROCESSING forever with the user's credits
+            # HELD — no retry path, no sweeper.
+            logger.exception("intelligence run crashed: run_id=%s", run.id)
+            if reserved:
+                try:
+                    await self._billing_service.release(reservation_id)
+                except Exception:
+                    logger.exception(
+                        "failed to release reservation after crash: %s", reservation_id
+                    )
+            try:
+                await self._intelligence_repository.mark_failed(
+                    run_id=run.id,
+                    error_code="internal_error",
+                    error_message=str(exc) or exc.__class__.__name__,
+                )
+            except Exception:
+                logger.exception("failed to mark crashed run failed: %s", run.id)
+            raise
 
     async def _generate(
         self,
@@ -151,7 +172,15 @@ class IntelligenceRunWorkerService:
         async def _translation() -> tuple[str, dict[str, object]]:
             if self._translation_generator is None:
                 raise ValueError("translation generator not configured")
-            output = await self._translation_generator.generate(transcript=transcript, target_language=payload.mode)
+            # Pass the human language name, not the bare code: «Translate into
+            # tr» is ambiguous garbage-in for the model.
+            from sootak.modules.intelligence import TRANSLATION_LANGUAGES
+
+            output = await self._translation_generator.generate(
+                transcript=transcript,
+                target_language=payload.mode,
+                target_language_name=TRANSLATION_LANGUAGES.get(payload.mode, payload.mode),
+            )
             return output.text.strip(), {}
 
         async def _chapters() -> tuple[str, dict[str, object]]:

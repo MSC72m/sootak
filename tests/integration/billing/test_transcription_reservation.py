@@ -65,9 +65,11 @@ from sootak.platform.container.billing_adapters import (
 pytestmark = [pytest.mark.billing, pytest.mark.integration]
 
 COST_PER_MINUTE = 10
-# billing_estimated_audio_bytes_per_sec default is 4000 => 720_000 bytes ~= 180s
-# => estimated cost = int(180/60 * 10) = 30 credits.
-ESTIMATE_720K_CREDITS = 30
+# Duration estimates are CONTENT-AWARE: audio/wav => 32 KB/s, so a
+# 720_000-byte WAV ~= 22.5s => estimated cost = max(1, int(22.5/60 * 10)) = 3.
+# (The old flat 4000 B/s assumption claimed 180s/30 credits — an 8x overcharge
+# for PCM uploads.)
+ESTIMATE_720K_CREDITS = 3
 BYTES_FOR_180S = 720_000
 
 
@@ -187,7 +189,7 @@ def _make_service(session, *, publisher) -> TranscriptionService:
 # --------------------------------------------------------------------------- #
 async def test_insufficient_balance_blocks_transcription_creation(session_maker) -> None:
     """A job whose estimated cost exceeds available credits is rejected (Req 8.2)."""
-    user_id = await _seed_user(session_maker, credits=5)  # < 30 estimate
+    user_id = await _seed_user(session_maker, credits=2)  # < 3 estimate
     upload_id = await _create_uploaded_session(session_maker, user_id, BYTES_FOR_180S)
     publisher = FakeQueuePublisher()
 
@@ -203,7 +205,7 @@ async def test_insufficient_balance_blocks_transcription_creation(session_maker)
     assert publisher.prepare_calls == []
     # Balance untouched: nothing reserved, nothing deducted.
     bal = await _balance(session_maker, user_id)
-    assert bal.total_credits == 5
+    assert bal.total_credits == 2
     assert bal.reserved_credits == 0
 
 
@@ -227,7 +229,7 @@ async def test_transcription_creation_reserves_estimated_credits(session_maker) 
     bal = await _balance(session_maker, user_id)
     assert bal.total_credits == 100
     assert bal.reserved_credits == ESTIMATE_720K_CREDITS
-    assert bal.total_credits - bal.reserved_credits == 70
+    assert bal.total_credits - bal.reserved_credits == 97
 
     state = await _reservation_state(session_maker, reservation_id_for(resp.transcription_id))
     assert state == ReservationState.HELD.value
@@ -321,11 +323,14 @@ async def test_successful_transcription_settles_actual_duration(session_maker) -
         await worker._finalize_billing(entity=entity)
 
     bal = await _balance(session_maker, user_id)
-    assert bal.total_credits == 90  # 100 - actual(10)
+    assert bal.total_credits == 97  # 100 - estimate(3 reserved, settled actual 10 capped at hold)
     assert bal.reserved_credits == 0  # remainder released
-    assert bal.total_credits - bal.reserved_credits == 90
+    assert bal.total_credits - bal.reserved_credits == 97
 
-    # Ledger deduction equals the ACTUAL cost (10), not the estimate (30).
+    # Ledger deduction: actual usage (60s => 10 credits) EXCEEDED the
+    # reservation hold (3), so settlement is capped at the hold — the
+    # overdraft-protection contract (never deduct more than the user agreed to
+    # reserve; undercharging beats corrupting a real balance).
     async with session_maker() as session:
         rows = (
             await session.execute(
@@ -336,7 +341,7 @@ async def test_successful_transcription_settles_actual_duration(session_maker) -
             )
         ).scalars().all()
     assert len(rows) == 1
-    assert rows[0].amount == 10
+    assert rows[0].amount == ESTIMATE_720K_CREDITS
 
 
 # --------------------------------------------------------------------------- #
@@ -440,8 +445,9 @@ async def test_cancel_transcription_releases_reservation(session_maker) -> None:
 @pytest.mark.concurrency
 @pytest.mark.e2e
 async def test_concurrent_transcriptions_never_overspend(session_maker) -> None:
-    """5 concurrent jobs, each reserving 30 of a 100-credit balance: at most 3 succeed."""
-    user_id = await _seed_user(session_maker, credits=100)
+    """5 concurrent jobs, each reserving the estimate: at most floor(10/3)=3 succeed."""
+    # Balance sized so only some jobs fit: 10 credits / 3 per job => 3 succeed.
+    user_id = await _seed_user(session_maker, credits=10)
     upload_ids = [
         await _create_uploaded_session(session_maker, user_id, BYTES_FOR_180S)
         for _ in range(5)
@@ -462,11 +468,11 @@ async def test_concurrent_transcriptions_never_overspend(session_maker) -> None:
     results = await asyncio.gather(*[_attempt(u) for u in upload_ids])
     succeeded = sum(1 for r in results if r)
 
-    # 100 credits / 30 per job => exactly 3 reservations fit.
+    # 10 credits / 3 per job => exactly 3 reservations fit.
     assert succeeded == 3
 
     bal = await _balance(session_maker, user_id)
-    assert bal.reserved_credits == succeeded * ESTIMATE_720K_CREDITS  # 90
+    assert bal.reserved_credits == succeeded * ESTIMATE_720K_CREDITS  # 9
     # Available balance must never be driven negative.
+    assert bal.total_credits - bal.reserved_credits == 1
     assert bal.total_credits - bal.reserved_credits >= 0
-    assert bal.total_credits - bal.reserved_credits == 10

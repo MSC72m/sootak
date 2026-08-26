@@ -149,12 +149,39 @@ class OpenAIChatClient(AIClient):
 
 
 def _strict(s: dict[str, Any]) -> None:
+    """Make a JSON schema compliant with OpenAI structured-outputs strict mode.
+
+    Strict mode requires EVERY property to be listed in ``required``, and
+    fields that are genuinely optional must be declared nullable
+    (``anyOf: [T, null]``). Pydantic omits defaulted fields from ``required``
+    (e.g. ``TaskItem(owner: str | None = None)``), so such schemas were
+    rejected with HTTP 400 on every call.
+    """
     s["additionalProperties"] = False
-    for p in s.get("properties", {}).values():
+
+    properties = s.get("properties")
+    if isinstance(properties, dict) and properties:
+        originally_required = set(s.get("required") or [])
+        s["required"] = list(properties.keys())
+        for name, prop in properties.items():
+            if not isinstance(prop, dict):
+                continue
+            if name not in originally_required and "$ref" not in prop:
+                # Optional in the source model -> must accept null.
+                s["properties"][name] = {
+                    "anyOf": [prop if "anyOf" not in prop else {"type": prop.get("type", "string")}, {"type": "null"}],
+                }
+    for p in (s.get("properties") or {}).values():
         if isinstance(p, dict):
             if p.get("type") == "object":
-                p["additionalProperties"] = False
+                p.setdefault("additionalProperties", False)
             _strict(p)
+        elif isinstance(p, dict) or "anyOf" in p:
+            for sub in p.get("anyOf", []):
+                if isinstance(sub, dict):
+                    if sub.get("type") == "object":
+                        sub.setdefault("additionalProperties", False)
+                    _strict(sub)
     if isinstance(s.get("items"), dict):
         _strict(s["items"])
     for k in ("anyOf", "oneOf", "allOf"):
@@ -179,5 +206,12 @@ def build_ai_client(*, model: str | None = None) -> OpenAIChatClient:
     s = get_settings()
     return OpenAIChatClient(
         model=model or s.ai_model,
-        client=AsyncOpenAI(api_key=s.ai_api_key, base_url=s.ai_api_base_url, max_retries=s.ai_max_retries),
+        # ``timeout`` was previously unwired (dead config): a hung AI call held
+        # a queue worker for the SDK default of 10 minutes, x3 SDK retries.
+        client=AsyncOpenAI(
+            api_key=s.ai_api_key,
+            base_url=s.ai_api_base_url,
+            timeout=s.ai_timeout_sec,
+            max_retries=s.ai_max_retries,
+        ),
     )

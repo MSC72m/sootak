@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     worker_chunk_orphan_recovery_age_sec: float = 180.0
     worker_internal_message_recovery_age_sec: float = 180.0
 
+    # Max in-flight upstream ASR requests per process. The gateway degrades
+    # super-linearly under parallel load (measured 2.8-5x slower per call at
+    # 4-way concurrency, with WORSE total throughput), so a small cap keeps
+    # latency near the sequential baseline and predictable under load.
+    asr_max_concurrent_requests: int = 2
+
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7
     task_retry_cleanup_max: int = 3
@@ -65,15 +71,23 @@ class Settings(BaseSettings):
     s3_presign_expire_sec: int = 3600
     s3_bootstrap_bucket_on_startup: bool = False
 
-    chunk_min_sec: float = 10.0
-    chunk_target_sec: float = 15.0
-    chunk_max_sec: float = 40.0
+    # Chunk sizing balances gateway round-trips against partial-result
+    # freshness. ~30s target halves the call count vs 15s while keeping
+    # first-partial delivery responsive; 60s cap bounds per-call loss when a
+    # single request fails and must be retried.
+    chunk_min_sec: float = 12.0
+    chunk_target_sec: float = 30.0
+    chunk_max_sec: float = 60.0
     chunk_search_radius_sec: float = 7.0
 
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
     asr_model: str = "scribe_v2"
-    asr_timeout_sec: int = 120
+    # Generous enough for a max-size chunk under degraded-gateway latency
+    # (observed up to ~95s for 40s audio at 4-way concurrency); a timeout here
+    # triggers the retry path which AMPLIFIES load exactly when the gateway is
+    # already struggling, so err on the patient side.
+    asr_timeout_sec: int = 240
     asr_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp"] = "openai_whisper"
     asr_fallback_on_error: bool = False
     asr_rate_limit_enabled: bool = True
@@ -85,6 +99,10 @@ class Settings(BaseSettings):
     asr_estimated_tokens_per_mb: int = 25000
     asr_min_tokens_per_request: int = 200
     asr_global_rate_limit_enabled: bool = True
+    # Bounded in-worker retries for transient ASR transport failures (503 /
+    # timeout / connection), with jittered exponential backoff. Keeps a
+    # struggling gateway from being hammered by immediate taskiq republishes.
+    asr_transport_retry_attempts: int = 3
     asr_low_text_retry_enabled: bool = True
     asr_low_text_retry_attempts: int = 2
     asr_low_text_min_chunk_sec: float = 8.0

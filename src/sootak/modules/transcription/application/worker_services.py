@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import json
 import logging
+import random
 import time
 from typing import Any
 
@@ -689,6 +690,66 @@ class TranscribeChunkWorkerService:
         triggers = [trigger for trigger, _replacement in parse_snippets(self._settings.asr_snippets_json)]
         return (*configured, *triggers)
 
+    async def _call_asr_with_transport_backoff(
+        self,
+        *,
+        file_path: str,
+        language_hint: str | None,
+        dictionary_terms: tuple[str, ...],
+    ):
+        """Single ASR call with bounded, jittered exponential backoff.
+
+        Transient transport failures (gateway 503/timeout/connection) retry
+        HERE instead of relying on taskiq's immediate republish, which was
+        observed live to multiply requests 8x onto an already-struggling
+        gateway and turn an outage into a dead-letter storm.
+        """
+        transport_retry_max = max(1, self._settings.asr_transport_retry_attempts)
+        transport_attempt = 0
+        while True:
+            try:
+                if self._asr_call_limiter is None:
+                    return await self._asr_adapter.transcribe_file(
+                        file_path=file_path,
+                        language_hint=language_hint,
+                        dictionary_terms=dictionary_terms,
+                    )
+                async with self._asr_call_limiter.permit(file_path=file_path):
+                    return await self._asr_adapter.transcribe_file(
+                        file_path=file_path,
+                        language_hint=language_hint,
+                        dictionary_terms=dictionary_terms,
+                    )
+            except (TimeoutError, OSError) as exc:
+                transport_attempt += 1
+                if transport_attempt >= transport_retry_max:
+                    if isinstance(exc, TimeoutError):
+                        raise RetryableWorkerError(
+                            cause=FailureCause.ASR_TIMEOUT,
+                            detail=str(exc) or "asr request timed out",
+                        ) from exc
+                    raise RetryableWorkerError(
+                        cause=FailureCause.ASR_TRANSIENT,
+                        detail=str(exc) or "asr transport error",
+                    ) from exc
+                backoff_sec = min(45.0, (2 ** (transport_attempt - 1)) * 3.0)
+                backoff_sec += random.uniform(0.0, backoff_sec * 0.5)
+                logger.warning(
+                    "asr transport error; backing off before retry",
+                    extra={
+                        "file_path": file_path,
+                        "transport_attempt": transport_attempt,
+                        "backoff_sec": round(backoff_sec, 2),
+                        "error_type": type(exc).__name__,
+                    },
+                )
+                await metrics_store.record(
+                    metric_name="asr_transport_retry",
+                    value=1.0,
+                    tags={"attempt": str(transport_attempt)},
+                )
+                await asyncio.sleep(backoff_sec)
+
     async def _transcribe_with_quality_guard(
         self,
         *,
@@ -722,30 +783,11 @@ class TranscribeChunkWorkerService:
         attempts = max(1, self._settings.asr_low_text_retry_attempts + 1)
         dictionary_terms = self._dictionary_terms()
         for attempt in range(1, attempts + 1):
-            try:
-                if self._asr_call_limiter is None:
-                    asr_result = await self._asr_adapter.transcribe_file(
-                        file_path=file_path,
-                        language_hint=language_hint,
-                        dictionary_terms=dictionary_terms,
-                    )
-                else:
-                    async with self._asr_call_limiter.permit(file_path=file_path):
-                        asr_result = await self._asr_adapter.transcribe_file(
-                            file_path=file_path,
-                            language_hint=language_hint,
-                            dictionary_terms=dictionary_terms,
-                        )
-            except TimeoutError as exc:
-                raise RetryableWorkerError(
-                    cause=FailureCause.ASR_TIMEOUT,
-                    detail=str(exc) or "asr request timed out",
-                ) from exc
-            except OSError as exc:
-                raise RetryableWorkerError(
-                    cause=FailureCause.ASR_TRANSIENT,
-                    detail=str(exc) or "asr transport error",
-                ) from exc
+            asr_result = await self._call_asr_with_transport_backoff(
+                file_path=file_path,
+                language_hint=language_hint,
+                dictionary_terms=dictionary_terms,
+            )
             normalized = normalize_transcript(asr_result.text)
             asr_metadata: dict[str, object] = {
                 "provider": asr_result.provider,
@@ -834,7 +876,14 @@ class TranscribeChunkWorkerService:
                         "postprocessing": {"dictionary_echo": False},
                     },
                 )
-            if attempt < attempts:
+            # A NON-empty short result gets a single extra attempt — each retry
+            # costs a full gateway round-trip (tens of seconds), and burning the
+            # full budget on marginal text amplifies load for near-zero gain.
+            # Fully empty results still use every attempt (likely real silence/
+            # noise misread).
+            effective_attempt = attempt if normalized else 0
+            max_useful = attempts if not normalized else 2
+            if effective_attempt + 1 < max_useful:
                 await asyncio.sleep(0.35 * attempt)
                 continue
             raise TerminalWorkerError(

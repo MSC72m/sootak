@@ -252,7 +252,11 @@ async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
     )
 
 
-@broker.task(task_name=MessageType.INTELLIGENCE_RUN_V1)
+@broker.task(
+    task_name=MessageType.INTELLIGENCE_RUN_V1,
+    retry_on_error=True,
+    max_retries=settings.task_retry_chunk_max,
+)
 async def intelligence_run_task(message: dict[str, Any]) -> None:
     envelope = MessageEnvelope.model_validate(message)
     payload = IntelligenceRunPayload.model_validate(envelope.payload)

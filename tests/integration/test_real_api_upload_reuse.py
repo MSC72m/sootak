@@ -244,7 +244,8 @@ async def test_reused_upload_yields_same_transcription_and_reserves_once(ctx: _C
                 == reservation_id_for(transcription_id_1)
             )
         )
-    assert bal.reserved_credits == 30
+    # Content-aware estimate: the declared size is a WAV => ~22.5s => 3 credits.
+    assert bal.reserved_credits == 3
     assert reservation_count == 1
 
 

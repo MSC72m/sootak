@@ -42,11 +42,15 @@ class FeatureGenerator:
         prompts: PromptManager | None = None,
         sectioner: TranscriptSectioner | None = None,
         result_merger: ResultMerger | None = None,
+        temperature: float = 0.2,
     ) -> None:
         self._ai_client = ai_client
         self._prompts = prompts or PromptManager()
         self._sectioner = sectioner
         self._result_merger = result_merger
+        # Deterministic outputs: provider-default temperature (~1.0) invited
+        # hallucinated tasks and run-to-run unstable summaries.
+        self._temperature = temperature
 
     @staticmethod
     def _repair_json(content: str) -> str | None:
@@ -116,6 +120,7 @@ class FeatureGenerator:
                 ChatMessage(role="user", content=user),
             ),
             response_format=response_model,
+            temperature=self._temperature,
         )
         if turn.content is None:
             raise ValueError(f"model returned no content for prompt_key={prompt_key}")
@@ -229,6 +234,7 @@ class TasksGenerator:
             prompts=prompts,
             sectioner=sectioner,
             result_merger=_merge_tasks,
+            temperature=0.0,
         )
 
     async def generate(self, *, transcript: str) -> TasksModelOutput:
@@ -264,12 +270,18 @@ class TranslationGenerator:
             result_merger=self._merge_results,
         )
 
-    async def generate(self, *, transcript: str, target_language: str) -> TranslationModelOutput:
+    async def generate(
+        self, *, transcript: str, target_language: str, target_language_name: str | None = None
+    ) -> TranslationModelOutput:
         result = await self._gen.generate(
             prompt_key="translate",
             response_model=TranslationModelOutput,
             transcript=transcript,
+            # NOTE: ``FeatureGenerator.generate`` takes template vars as
+            # var-keyword args — passing them wrapped in a dict would
+            # double-nest them and break prompt rendering.
             target_language=target_language,
+            target_language_name=target_language_name or target_language,
         )
         if not isinstance(result, TranslationModelOutput):
             raise ValueError(f"unexpected model output type: {type(result).__name__}")
@@ -304,6 +316,7 @@ class ChaptersGenerator:
             prompts=prompts,
             sectioner=sectioner,
             result_merger=_merge_chapters,
+            temperature=0.0,
         )
 
     async def generate(self, *, transcript: str) -> ChaptersModelOutput:
