@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Protocol
 
 from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
+from sootak.platform.storage.contracts import UploadPartETag
 
 
 @dataclass(slots=True)
@@ -15,12 +16,6 @@ class InitiateUploadInput:
     single_speaker_mode: bool
     idempotency_key: str | None
     user_id: str | None
-
-
-@dataclass(slots=True)
-class UploadPartETag:
-    part_number: int
-    etag: str
 
 
 @dataclass(slots=True)

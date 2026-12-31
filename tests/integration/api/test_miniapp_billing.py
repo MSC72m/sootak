@@ -31,16 +31,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sootak.app.api.dependencies import get_current_auth_payload, get_db_session
 from sootak.app.api.main import app
 import sootak.app.api.routers.miniapp_billing as miniapp_billing
-from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+)
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.domain.ports import PaymentInitiationResult
 from sootak.modules.billing.infrastructure.models import SubscriptionModel, TransactionModel
 from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_payment_service,
-)
 from tests.factories.billing_factories import (
     create_basic_plan,
     create_completed_transaction,

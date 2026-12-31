@@ -27,20 +27,28 @@ def _format_labels(labels: dict[str, str]) -> str:
     return "{" + parts + "}"
 
 
-class _Counter:
+class _LabeledValue:
+    """Shared labeled-series storage for scalar families (counter/gauge)."""
+
+    _metric_type = ""
+
     def __init__(self, name: str, help: str) -> None:
         self.name = name
         self.help = help
         self._values: dict[tuple[tuple[str, str], ...], float] = {}
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _key(labels: dict[str, str]) -> tuple[tuple[str, str], ...]:
+        return tuple(sorted(labels.items()))
+
     def inc(self, amount: float = 1.0, **labels: str) -> None:
-        key = tuple(sorted(labels.items()))
         with self._lock:
+            key = self._key(labels)
             self._values[key] = self._values.get(key, 0.0) + amount
 
     def render_lines(self) -> list[str]:
-        lines = [f"# HELP {self.name} {self.help}", f"# TYPE {self.name} counter"]
+        lines = [f"# HELP {self.name} {self.help}", f"# TYPE {self.name} {self._metric_type}"]
         with self._lock:
             items = sorted(self._values.items())
         for key, value in items:
@@ -48,30 +56,16 @@ class _Counter:
         return lines
 
 
-class _Gauge:
-    def __init__(self, name: str, help: str) -> None:
-        self.name = name
-        self.help = help
-        self._values: dict[tuple[tuple[str, str], ...], float] = {}
-        self._lock = threading.Lock()
+class _Counter(_LabeledValue):
+    _metric_type = "counter"
+
+
+class _Gauge(_LabeledValue):
+    _metric_type = "gauge"
 
     def set(self, value: float, **labels: str) -> None:
-        key = tuple(sorted(labels.items()))
         with self._lock:
-            self._values[key] = float(value)
-
-    def inc(self, amount: float = 1.0, **labels: str) -> None:
-        key = tuple(sorted(labels.items()))
-        with self._lock:
-            self._values[key] = self._values.get(key, 0.0) + amount
-
-    def render_lines(self) -> list[str]:
-        lines = [f"# HELP {self.name} {self.help}", f"# TYPE {self.name} gauge"]
-        with self._lock:
-            items = sorted(self._values.items())
-        for key, value in items:
-            lines.append(f"{self.name}{_format_labels(dict(key))} {value:g}")
-        return lines
+            self._values[self._key(labels)] = float(value)
 
 
 class _Histogram:
@@ -117,35 +111,24 @@ class PrometheusRegistry:
         self._lock = threading.Lock()
         self._families: list[_Counter | _Gauge | _Histogram] = []
 
-    def counter(self, name: str, help: str) -> _Counter:
+    def _family(self, name: str, kind: type, make) -> object:
         with self._lock:
             for fam in self._families:
                 if fam.name == name:
-                    assert isinstance(fam, _Counter)
+                    assert isinstance(fam, kind)
                     return fam
-            fam = _Counter(name, help)
+            fam = make()
             self._families.append(fam)
             return fam
+
+    def counter(self, name: str, help: str) -> _Counter:
+        return self._family(name, _Counter, lambda: _Counter(name, help))  # type: ignore[return-value]
 
     def gauge(self, name: str, help: str) -> _Gauge:
-        with self._lock:
-            for fam in self._families:
-                if fam.name == name:
-                    assert isinstance(fam, _Gauge)
-                    return fam
-            fam = _Gauge(name, help)
-            self._families.append(fam)
-            return fam
+        return self._family(name, _Gauge, lambda: _Gauge(name, help))  # type: ignore[return-value]
 
     def histogram(self, name: str, help: str, buckets: Iterable[float]) -> _Histogram:
-        with self._lock:
-            for fam in self._families:
-                if fam.name == name:
-                    assert isinstance(fam, _Histogram)
-                    return fam
-            fam = _Histogram(name, help, buckets)
-            self._families.append(fam)
-            return fam
+        return self._family(name, _Histogram, lambda: _Histogram(name, help, buckets))  # type: ignore[return-value]
 
     def render(self, extra_lines: Iterable[str] = ()) -> str:
         lines: list[str] = []

@@ -11,7 +11,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from sootak.common.config import get_settings
 from sootak.common.errors import InternalError, ValidationError
-from sootak.modules.transcription.application.upload_contracts import UploadPartETag
+from sootak.platform.storage.contracts import UploadPartETag
 
 
 class S3Storage:
@@ -37,6 +37,20 @@ class S3Storage:
                 config=self._client_config,
             ),
         )
+
+    async def ensure_bucket_exists(self) -> None:
+        """Create the configured bucket when missing (startup bootstrap)."""
+        try:
+            async with self._client_cm() as client:
+                try:
+                    await client.head_bucket(Bucket=self._settings.s3_bucket_name)
+                except ClientError as exc:
+                    code = str(exc.response.get("Error", {}).get("Code", ""))
+                    if code not in {"404", "NoSuchBucket", "NotFound"}:
+                        raise
+                    await client.create_bucket(Bucket=self._settings.s3_bucket_name)
+        except ClientError as exc:
+            raise InternalError("failed to ensure storage bucket exists") from exc
 
     def build_raw_audio_key(self, *, upload_id: str, filename: str | None) -> str:
         timestamp = datetime.now(tz=UTC)
@@ -155,16 +169,24 @@ class S3Storage:
                 response["Body"].close()
         return tmp_name
 
+    async def _put_bytes(
+        self, client: Any, *, key: str, body: bytes, metadata: dict[str, str], content_type: str | None = None
+    ) -> None:
+        kwargs: dict[str, Any] = {
+            "Bucket": self._settings.s3_bucket_name,
+            "Key": key,
+            "Body": body,
+            "Metadata": metadata,
+        }
+        if content_type is not None:
+            kwargs["ContentType"] = content_type
+        await client.put_object(**kwargs)
+
     async def upload_file(self, *, key: str, path: str, metadata: dict[str, str]) -> str:
         async with aiofiles.open(path, "rb") as file_obj:
             data = await file_obj.read()
         async with self._client_cm() as client:
-            await client.put_object(
-                Bucket=self._settings.s3_bucket_name,
-                Key=key,
-                Body=data,
-                Metadata=metadata,
-            )
+            await self._put_bytes(client, key=key, body=data, metadata=metadata)
         return key
 
     async def upload_files(
@@ -185,12 +207,7 @@ class S3Storage:
                 async with semaphore:
                     async with aiofiles.open(path, "rb") as file_obj:
                         data = await file_obj.read()
-                    await client.put_object(
-                        Bucket=self._settings.s3_bucket_name,
-                        Key=key,
-                        Body=data,
-                        Metadata=metadata,
-                    )
+                    await self._put_bytes(client, key=key, body=data, metadata=metadata)
                     return key
 
             tasks = [asyncio.create_task(_upload_one(item)) for item in pending]
@@ -199,11 +216,7 @@ class S3Storage:
     async def upload_json(self, *, key: str, payload: dict[str, object], metadata: dict[str, str]) -> str:
         data = json.dumps(payload, ensure_ascii=True).encode("utf-8")
         async with self._client_cm() as client:
-            await client.put_object(
-                Bucket=self._settings.s3_bucket_name,
-                Key=key,
-                Body=data,
-                Metadata=metadata,
-                ContentType="application/json",
+            await self._put_bytes(
+                client, key=key, body=data, metadata=metadata, content_type="application/json"
             )
         return key

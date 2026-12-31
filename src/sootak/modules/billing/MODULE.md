@@ -58,7 +58,7 @@ from sootak.modules.billing import (
 ## Ports and how to wire them
 
 All external dependencies are injected as ports (`domain/ports.py`). Concrete adapters live in the
-**host composition root** (for this app: `sootak.platform.container.billing_adapters`), never inside
+**host composition root** (for this app: `sootak.app.bootstrap.billing_adapters`), never inside
 billing. Every port has a backward-compatible default so existing call sites that pass only a
 `session` keep working.
 

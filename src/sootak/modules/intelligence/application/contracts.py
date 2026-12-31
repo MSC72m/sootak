@@ -1,5 +1,6 @@
-from typing import Protocol
+from typing import Any, Protocol
 
+from sootak.modules.billing.domain.enums import AIFeatureType, DeductionReason
 from sootak.modules.intelligence.domain.entities import IntelligenceOutput, IntelligenceRun
 from sootak.modules.intelligence.domain.enums import IntelligenceOutputType, IntelligenceRunSource
 from sootak.modules.transcription.domain.entities import Transcription
@@ -63,3 +64,38 @@ class IntelligenceQueuePublisher(Protocol):
         mode: str,
         trace_id: str,
     ) -> None: ...
+
+
+class IntelligenceBillingPort(Protocol):
+    """Billing operations the intelligence worker needs (consumer-owned port).
+
+    Mirrors the subset of billing's application service used for AI features;
+    the concrete BillingService satisfies it structurally.
+    """
+
+    async def reserve(
+        self,
+        user_id: str,
+        reservation_id: str,
+        amount: int,
+        reference_id: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def release(self, reservation_id: str) -> dict[str, Any]: ...
+
+    async def settle(
+        self,
+        reservation_id: str,
+        actual_amount: int,
+        reason: DeductionReason = DeductionReason.TRANSCRIPTION,
+        *,
+        cost_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+
+class IntelligenceEntitlementPort(Protocol):
+    """Entitlement check the intelligence services need (consumer-owned port)."""
+
+    async def check_ai_feature_entitlement(
+        self, *, user_id: str, feature_type: AIFeatureType
+    ) -> dict[str, Any]: ...

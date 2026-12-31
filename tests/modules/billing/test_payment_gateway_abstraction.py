@@ -131,12 +131,12 @@ class TestBugCondition:
         On FIXED code: This test will PASS because PaymentService accepts abstract interface
         """
         # Import lazily
-        from sootak.modules.billing.application.payment_service import PaymentService
-        from sootak.platform.container.billing_adapters import (
+        from sootak.app.bootstrap.billing_adapters import (
             billing_clock,
             billing_config,
             billing_id_generator,
         )
+        from sootak.modules.billing.application.payment_service import PaymentService
 
         # Try to create a mock adapter that implements the protocol
         # without inheriting from concrete adapter classes

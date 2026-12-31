@@ -1,15 +1,15 @@
+from sootak.app.bootstrap.providers import get_bale_backend_api_client
 from sootak.common.config import get_settings
 from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
 from sootak.modules.clients.bale.delivery import BaleDelivery
-from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.base.adapter import BasePlatformAdapterService
 from sootak.modules.clients.base.contracts import (
     AdapterDeliveryPort,
     AdapterFormatterPort,
     AdapterStateStorePort,
 )
+from sootak.modules.clients.base.formatter import PlatformStatusFormatter
 from sootak.modules.clients.base.state_store import RedisAdapterStateStore
-from sootak.platform.container.providers import get_bale_backend_api_client
 
 
 class BaleAdapterService(BasePlatformAdapterService):
@@ -27,13 +27,7 @@ class BaleAdapterService(BasePlatformAdapterService):
             state_store=state_store
             or RedisAdapterStateStore(namespace="adapter_state", ttl_sec=86400),
             delivery=delivery or BaleDelivery(),
-            formatter=formatter or BaleStatusFormatter(),
+            formatter=formatter or PlatformStatusFormatter(),
             backend_api=backend_api or get_bale_backend_api_client(),
             min_edit_interval_sec=max(0.2, settings.bale_status_min_edit_interval_sec),
         )
-
-    def _build_formatter(self) -> AdapterFormatterPort:
-        return self._formatter_impl
-
-    def _build_delivery(self) -> AdapterDeliveryPort:
-        return self._delivery_impl

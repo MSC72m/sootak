@@ -34,24 +34,7 @@ import pytest_asyncio
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from sootak.common.config import get_settings
-from sootak.common.ids import new_id
-from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.entities import Plan
-from sootak.modules.billing.domain.enums import CreditSource, DeductionReason, PlanTier
-from sootak.modules.billing.domain.ports import PaymentCallbackResult, PaymentInitiationResult
-from sootak.modules.billing.domain.value_objects import Price
-from sootak.modules.billing.infrastructure.models import SubscriptionModel, TransactionModel
-from sootak.modules.billing.infrastructure.repositories import PlanRepository
-from sootak.modules.billing.workers import notification_worker
-from sootak.modules.billing.workers.notification_worker import handle_notification_message
-from sootak.modules.clients.bale import worker_services
-from sootak.modules.clients.bale.delivery import BaleDelivery
-from sootak.modules.clients.bale.ingress import _dispatcher
-from sootak.modules.clients.bale.service import BaleAdapterService
-from sootak.modules.clients.bale.worker_services import BaleCommandService
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     BaleNotifierAdapter,
     QueueEventPublisher,
     billing_config,
@@ -60,6 +43,20 @@ from sootak.platform.container.billing_adapters import (
     build_payment_service,
     build_plan_repository,
 )
+from sootak.common.config import get_settings
+from sootak.common.ids import new_id
+from sootak.modules.billing.domain.entities import Plan
+from sootak.modules.billing.domain.enums import CreditSource, DeductionReason, PlanTier
+from sootak.modules.billing.domain.ports import PaymentCallbackResult, PaymentInitiationResult
+from sootak.modules.billing.domain.value_objects import Price
+from sootak.modules.billing.infrastructure.models import SubscriptionModel, TransactionModel
+from sootak.modules.billing.workers import notification_worker
+from sootak.modules.billing.workers.notification_worker import handle_notification_message
+from sootak.modules.clients.bale import worker_services
+from sootak.modules.clients.bale.delivery import BaleDelivery
+from sootak.modules.clients.bale.ingress import _dispatcher
+from sootak.modules.clients.bale.service import BaleAdapterService
+from sootak.modules.clients.bale.worker_services import BaleCommandService
 
 
 if TYPE_CHECKING:

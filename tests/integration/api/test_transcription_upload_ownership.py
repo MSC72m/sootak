@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from sootak.app.api.dependencies import get_bale_auth_adapter, get_db_session
 from sootak.app.api.main import app
+from sootak.app.bootstrap.providers import get_publisher, get_storage
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.billing.infrastructure.models import CreditBalanceModel
 from sootak.modules.transcription.domain.enums import (
@@ -42,7 +43,6 @@ from sootak.modules.transcription.infrastructure.models import (
     TranscriptionModel,
     UploadSessionModel,
 )
-from sootak.platform.container.providers import get_publisher, get_storage
 from tests.factories.auth_factories import create_valid_bale_init_data
 
 

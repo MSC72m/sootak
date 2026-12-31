@@ -8,7 +8,7 @@ import httpx
 
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
-from sootak.modules.clients.base.contracts import AdapterBackendApiPort, AdapterStateStorePort
+from sootak.modules.clients.base.contracts import AdapterBackendApiPort, TranscriptionPointerPort
 from sootak.platform.metrics.store import get_metrics_store
 
 
@@ -22,7 +22,7 @@ class BaseAdapterIngestService:
         *,
         platform: str,
         backend_api: AdapterBackendApiPort,
-        state_store: AdapterStateStorePort,
+        state_store: TranscriptionPointerPort,
         publish_orchestrate: Callable[..., Awaitable[None]],
     ) -> None:
         self._platform = platform

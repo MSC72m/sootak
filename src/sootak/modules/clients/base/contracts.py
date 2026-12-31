@@ -164,7 +164,7 @@ class AdapterDeliveryPort(Protocol):
     ) -> None: ...
 
 
-class AdapterStateStorePort(Protocol):
+class StatusCardStatePort(Protocol):
     async def get_status_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None: ...
 
     async def set_status_message_id(
@@ -198,6 +198,8 @@ class AdapterStateStorePort(Protocol):
         timestamp_sec: float,
     ) -> None: ...
 
+
+class TranscriptionPointerPort(Protocol):
     async def get_active_transcription_id(self, *, platform: str, chat_id: str) -> str | None: ...
 
     async def set_active_transcription_id(
@@ -230,6 +232,8 @@ class AdapterStateStorePort(Protocol):
         chat_id: str,
     ) -> None: ...
 
+
+class StreamStatePort(Protocol):
     async def get_stream_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None: ...
 
     async def set_stream_message_id(
@@ -337,6 +341,8 @@ class AdapterStateStorePort(Protocol):
         text: str,
     ) -> None: ...
 
+
+class CompletionStatePort(Protocol):
     async def is_completion_result_sent(
         self,
         *,
@@ -362,6 +368,8 @@ class AdapterStateStorePort(Protocol):
         ttl_sec: int = 86400,
     ) -> bool: ...
 
+
+class UpdateLedgerPort(Protocol):
     async def mark_processed_update(
         self,
         *,
@@ -370,6 +378,8 @@ class AdapterStateStorePort(Protocol):
         ttl_sec: int = 86400,
     ) -> bool: ...
 
+
+class NavStatePort(Protocol):
     async def get_nav_message_id(self, *, platform: str, chat_id: str) -> str | None: ...
 
     async def set_nav_message_id(self, *, platform: str, chat_id: str, message_id: str) -> None: ...
@@ -380,6 +390,8 @@ class AdapterStateStorePort(Protocol):
 
     async def clear_nav_state(self, *, platform: str, chat_id: str) -> None: ...
 
+
+class ConfirmationStatePort(Protocol):
     async def set_pending_confirmation(
         self,
         *,
@@ -440,24 +452,43 @@ class AdapterStateStorePort(Protocol):
     ) -> None: ...
 
 
-class AdapterInitiateUploadPort(Protocol):
+class AdapterStateStorePort(
+    StatusCardStatePort,
+    TranscriptionPointerPort,
+    StreamStatePort,
+    CompletionStatePort,
+    UpdateLedgerPort,
+    NavStatePort,
+    ConfirmationStatePort,
+    Protocol,
+):
+    """Full adapter-state surface: the composite implementers provide.
+
+    Consumers should depend on the narrowest sub-port they actually use
+    (status-card, stream, nav, pointer, completion, ledger, confirmation);
+    this composite exists for composition roots and the state-store
+    implementation itself.
+    """
+
+
+class InitiateUploadView(Protocol):
     upload_id: str
     total_parts: int
 
 
-class AdapterSignedPartPort(Protocol):
+class SignedPartView(Protocol):
     part_number: int
     url: str
 
 
-class AdapterCreateTranscriptionPort(Protocol):
+class CreatedTranscriptionView(Protocol):
     transcription_id: str
 
 
 class AdapterBackendApiPort(Protocol):
-    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> AdapterInitiateUploadPort: ...
+    async def initiate_upload(self, *, filename: str, size_bytes: int, user_id: str) -> InitiateUploadView: ...
 
-    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[AdapterSignedPartPort]: ...
+    async def sign_upload_parts(self, *, upload_id: str, total_parts: int) -> list[SignedPartView]: ...
 
     async def report_upload_progress(self, *, upload_id: str, uploaded_parts: int) -> None: ...
 
@@ -468,7 +499,7 @@ class AdapterBackendApiPort(Protocol):
         completed_parts: list[dict[str, object]],
     ) -> None: ...
 
-    async def create_transcription(self, *, upload_id: str) -> AdapterCreateTranscriptionPort: ...
+    async def create_transcription(self, *, upload_id: str) -> CreatedTranscriptionView: ...
 
     async def get_transcription_status(self, *, transcription_id: str) -> RequestStatusView: ...
 

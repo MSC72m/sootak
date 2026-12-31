@@ -23,7 +23,7 @@ from sootak.app.api.schemas_admin import (
     UsageCostRecordResponse,
 )
 from sootak.common.config import get_settings
-from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
+from sootak.platform.asr.limits import AsrLimitConfigProvider
 from sootak.platform.db.session import AsyncSession
 from sootak.platform.metrics.store import DbMetricsStore
 
@@ -129,8 +129,8 @@ async def list_usage_cost(
     limit: int = 100,
     offset: int = 0,
 ) -> UsageCostListResponse:
+    from sootak.app.bootstrap.billing_adapters import billing_id_generator
     from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
-    from sootak.platform.container.billing_adapters import billing_id_generator
 
     repo = UsageCostRepository(session, id_generator=billing_id_generator())
     if user_id:
@@ -151,8 +151,8 @@ async def aggregate_usage_cost(
 ) -> CostAggregationListResponse:
     from datetime import datetime
 
+    from sootak.app.bootstrap.billing_adapters import billing_id_generator
     from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
-    from sootak.platform.container.billing_adapters import billing_id_generator
 
     start = datetime.fromisoformat(start_date) if start_date else None
     end = datetime.fromisoformat(end_date) if end_date else None

@@ -2,8 +2,8 @@
 
 from datetime import UTC, datetime
 
-from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
+from sootak.modules.clients.base.formatter import PlatformStatusFormatter
 
 
 class TestCreditDeductionDisplay:
@@ -22,7 +22,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         assert "اعتبار مصرف شده" not in text
@@ -40,7 +40,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         assert "اعتبار مصرف شده" not in text
@@ -58,7 +58,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show credits used
@@ -79,7 +79,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show credits used
@@ -89,7 +89,7 @@ class TestCreditDeductionDisplay:
 
     def test_credit_calculation_accuracy(self):
         """Test that credit calculation is reasonably accurate."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # Test with 5 chunks done (estimated 150 seconds = 2.5 minutes)
         # At 10 credits per minute, should be 25 credits
@@ -104,7 +104,7 @@ class TestCreditDeductionDisplay:
 
     def test_credit_calculation_on_completion(self):
         """Test that completion uses total chunks for calculation."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # On completion, should use chunk_total
         credits, minutes = formatter._calculate_credits_used(
@@ -131,7 +131,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Expected format: «اعتبار مصرف شده (تخمینی): X واحد (حدود Y دقیقه)».
@@ -141,7 +141,7 @@ class TestCreditDeductionDisplay:
 
     def test_no_credits_for_zero_chunks(self):
         """Test that no credits are shown when no chunks are processed."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         credits, minutes = formatter._calculate_credits_used(
             chunk_done=0,
@@ -154,7 +154,7 @@ class TestCreditDeductionDisplay:
 
     def test_credits_update_as_chunks_complete(self):
         """Test that credits increase as more chunks complete."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # 1 chunk done
         credits_1, _ = formatter._calculate_credits_used(
@@ -193,7 +193,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show credits used
@@ -212,7 +212,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show credits for completed chunks
@@ -231,7 +231,7 @@ class TestCreditDeductionDisplay:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show credits for completed chunks

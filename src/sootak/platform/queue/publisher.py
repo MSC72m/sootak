@@ -20,12 +20,30 @@ from sootak.platform.queue.contracts import (
     build_intelligence_run_message,
     build_prepare_message,
 )
-from sootak.platform.storage.chunk_config import default_chunk_config
 
 
 class QueuePublisher:
     def __init__(self) -> None:
         self._settings = get_settings()
+
+    def _default_chunk_config(self) -> dict[str, float]:
+        settings = self._settings
+        return {
+            "min_sec": settings.chunk_min_sec,
+            "target_sec": settings.chunk_target_sec,
+            "max_sec": settings.chunk_max_sec,
+            "search_radius_sec": settings.chunk_search_radius_sec,
+        }
+
+    async def _publish(self, task_name: str, queue_name: str, message: Any) -> None:
+        """Enqueue one message (model_dump for envelopes, raw dict otherwise)."""
+        payload = message.model_dump(mode="json") if hasattr(message, "model_dump") else message
+        kicker: Any = AsyncKicker(
+            task_name=task_name,
+            broker=broker,
+            labels={"queue_name": queue_name},
+        )
+        await kicker.kiq(payload)
 
     async def publish_prepare(
         self,
@@ -44,14 +62,13 @@ class QueuePublisher:
             audio_object_key=audio_object_key,
             language_hint=language_hint,
             trace_id=trace_id,
-            chunk_config=default_chunk_config(),
+            chunk_config=self._default_chunk_config(),
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.TRANSCRIPTION_PREPARE_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_prepare},
+        await self._publish(
+            MessageType.TRANSCRIPTION_PREPARE_V1,
+            self._settings.queue_name_prepare,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_chunk(
         self,
@@ -81,12 +98,11 @@ class QueuePublisher:
             language_hint=language_hint,
             trace_id=trace_id,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.TRANSCRIPTION_CHUNK_V2,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_chunk},
+        await self._publish(
+            MessageType.TRANSCRIPTION_CHUNK_V2,
+            self._settings.queue_name_chunk,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_adapter_bale_orchestrate(
         self,
@@ -102,12 +118,11 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.ADAPTER_BALE_ORCHESTRATE_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_bale_orchestrate},
+        await self._publish(
+            MessageType.ADAPTER_BALE_ORCHESTRATE_V1,
+            self._settings.queue_name_adapter_bale_orchestrate,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_adapter_bale_delivery(
         self,
@@ -137,12 +152,11 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.ADAPTER_BALE_DELIVERY_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_bale_delivery},
+        await self._publish(
+            MessageType.ADAPTER_BALE_DELIVERY_V1,
+            self._settings.queue_name_adapter_bale_delivery,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_adapter_bale_media_ingest(
         self,
@@ -160,12 +174,11 @@ class QueuePublisher:
             file_size_bytes=file_size_bytes,
             trace_id=trace_id,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_bale_media_ingest},
+        await self._publish(
+            MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
+            self._settings.queue_name_adapter_bale_media_ingest,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_adapter_telegram_orchestrate(
         self,
@@ -181,12 +194,11 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_telegram_orchestrate},
+        await self._publish(
+            MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1,
+            self._settings.queue_name_adapter_telegram_orchestrate,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_adapter_telegram_delivery(
         self,
@@ -216,12 +228,11 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.ADAPTER_TELEGRAM_DELIVERY_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_telegram_delivery},
+        await self._publish(
+            MessageType.ADAPTER_TELEGRAM_DELIVERY_V1,
+            self._settings.queue_name_adapter_telegram_delivery,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_adapter_telegram_media_ingest(
         self,
@@ -239,12 +250,11 @@ class QueuePublisher:
             file_size_bytes=file_size_bytes,
             trace_id=trace_id,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_adapter_telegram_media_ingest},
+        await self._publish(
+            MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1,
+            self._settings.queue_name_adapter_telegram_media_ingest,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_intelligence_run(
         self,
@@ -264,12 +274,11 @@ class QueuePublisher:
             mode=mode,
             trace_id=trace_id,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.INTELLIGENCE_RUN_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_intelligence_run},
+        await self._publish(
+            MessageType.INTELLIGENCE_RUN_V1,
+            self._settings.queue_name_intelligence_run,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))
 
     async def publish_billing_notification(self, notification: dict[str, Any]) -> None:
         """Enqueue a billing notification for the notification worker to deliver.
@@ -278,12 +287,11 @@ class QueuePublisher:
         ``"expiration_warning"``) plus the fields the corresponding handler
         expects (``user_id``, ``current_balance``, ``minutes_remaining``, ...).
         """
-        kicker: Any = AsyncKicker(
-            task_name="billing.notification.v1",
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_billing_notifications},
+        await self._publish(
+            "billing.notification.v1",
+            self._settings.queue_name_billing_notifications,
+            notification,
         )
-        await kicker.kiq(notification)
 
     async def publish_cleanup(
         self,
@@ -297,9 +305,8 @@ class QueuePublisher:
             language_hint=language_hint,
             trace_id=trace_id,
         )
-        kicker: Any = AsyncKicker(
-            task_name=MessageType.TRANSCRIPTION_CLEANUP_V1,
-            broker=broker,
-            labels={"queue_name": self._settings.queue_name_cleanup},
+        await self._publish(
+            MessageType.TRANSCRIPTION_CLEANUP_V1,
+            self._settings.queue_name_cleanup,
+            message,
         )
-        await kicker.kiq(message.model_dump(mode="json"))

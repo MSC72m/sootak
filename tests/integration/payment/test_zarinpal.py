@@ -10,6 +10,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_payment_service,
+    build_transaction_repository,
+)
 from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.enums import (
     PaymentMethod,
@@ -20,14 +24,7 @@ from sootak.modules.billing.infrastructure.models import (
     TransactionModel,
 )
 from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapter
-from sootak.modules.billing.infrastructure.repositories import (
-    TransactionRepository,
-)
 from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_payment_service,
-    build_transaction_repository,
-)
 
 
 @pytest.fixture

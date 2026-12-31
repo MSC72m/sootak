@@ -15,11 +15,11 @@ import uuid
 
 import pytest
 
-from sootak.modules.billing.domain.enums import CreditSource
-from sootak.modules.billing.infrastructure.models import CreditExpirationModel
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_billing_repository,
 )
+from sootak.modules.billing.domain.enums import CreditSource
+from sootak.modules.billing.infrastructure.models import CreditExpirationModel
 from tests.billing.regressions.conftest import read_source, seed_user
 
 

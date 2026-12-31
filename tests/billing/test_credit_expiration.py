@@ -27,6 +27,9 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_repository,
+)
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.enums import CreditSource
 from sootak.modules.billing.infrastructure.models import (
@@ -34,11 +37,7 @@ from sootak.modules.billing.infrastructure.models import (
     CreditExpirationModel,
     CreditLedgerModel,
 )
-from sootak.modules.billing.infrastructure.repositories import BillingRepository
 from sootak.modules.billing.workers.scheduled_jobs import expire_credits_job
-from sootak.platform.container.billing_adapters import (
-    build_billing_repository,
-)
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration]

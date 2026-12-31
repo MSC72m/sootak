@@ -1,12 +1,14 @@
 """Scheduled jobs for billing maintenance tasks."""
 
-from datetime import timedelta
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.bootstrap.providers import get_publisher
 from sootak.common.clock import ClockPort, SystemClock
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
@@ -27,7 +29,7 @@ from sootak.platform.db.session import get_async_session
 logger = logging.getLogger(__name__)
 
 
-def _now() -> Any:
+def _now() -> datetime:
     """Timezone-aware UTC now (matches the ``timestamptz`` columns).
 
     Naive ``datetime.utcnow()`` here silently shifted expiry/grace windows by
@@ -38,8 +40,6 @@ def _now() -> Any:
 
 async def _publish_notification(notification: dict[str, Any]) -> None:
     """Enqueue a user-facing notification via the queue publisher."""
-    from sootak.platform.container.providers import get_publisher
-
     await get_publisher().publish_billing_notification(notification)
 
 
@@ -397,7 +397,7 @@ async def reconcile_pending_payments_job(
     try:
         # Built at the composition root so the job runs against the real,
         # fully-wired Zarinpal gateway in production.
-        from sootak.platform.container.billing_adapters import (
+        from sootak.app.bootstrap.billing_adapters import (
             build_billing_service,
             build_payment_service,
         )
@@ -422,37 +422,34 @@ async def reconcile_pending_payments_job(
 
 # Job entry points for Taskiq scheduler
 
+
+async def _run_with_session(job: Callable[..., Awaitable[dict[str, Any]]], **kwargs: Any) -> dict[str, Any]:
+    """Open a session and run one cron job callable ``job(session, **kwargs)``."""
+    async for session in get_async_session():
+        return await job(session, **kwargs)
+    return {}
+
+
 async def run_expire_credits_job(clock: ClockPort) -> dict[str, Any]:
     """Entry point for credit expiration job."""
-    async for session in get_async_session():
-        return await expire_credits_job(session, clock=clock)
-    return {}
+    return await _run_with_session(expire_credits_job, clock=clock)
 
 
 async def run_expire_subscriptions_job() -> dict[str, Any]:
     """Entry point for subscription expiration job."""
-    async for session in get_async_session():
-        return await expire_subscriptions_job(session)
-    return {}
+    return await _run_with_session(expire_subscriptions_job)
 
 
 async def run_send_expiration_warnings_job() -> dict[str, Any]:
     """Entry point for expiration warnings job."""
-    async for session in get_async_session():
-        return await send_expiration_warnings_job(session)
-    return {}
+    return await _run_with_session(send_expiration_warnings_job)
 
 
 async def run_cleanup_expired_tokens_job() -> dict[str, Any]:
     """Entry point for token cleanup job."""
-    async for session in get_async_session():
-        return await cleanup_expired_tokens_job(session)
-    return {}
+    return await _run_with_session(cleanup_expired_tokens_job)
 
 
 async def run_reconcile_pending_payments_job() -> dict[str, Any]:
     """Entry point for the hanging-payment reconciliation job."""
-    async for session in get_async_session():
-        return await reconcile_pending_payments_job(session)
-    return {}
-
+    return await _run_with_session(reconcile_pending_payments_job)

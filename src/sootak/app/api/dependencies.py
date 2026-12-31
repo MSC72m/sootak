@@ -6,6 +6,15 @@ from fastapi import Depends, HTTPException, Header, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_entitlement_service,
+)
+from sootak.app.bootstrap.providers import (
+    get_asr_limit_provider as get_cached_asr_limit_provider,
+    get_publisher,
+    get_storage,
+)
 from sootak.common.config import Settings, get_settings
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
@@ -17,7 +26,7 @@ from sootak.modules.intelligence.application.services import (
     TranslationService,
 )
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
-from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.modules.transcription.infrastructure.billing_adapter import (
     NoopTranscriptionBilling,
@@ -26,16 +35,7 @@ from sootak.modules.transcription.infrastructure.billing_adapter import (
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
-from sootak.platform.asr.call_limiter import AsrLimitConfigProvider
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_entitlement_service,
-)
-from sootak.platform.container.providers import (
-    get_asr_limit_provider as get_cached_asr_limit_provider,
-    get_publisher,
-    get_storage,
-)
+from sootak.platform.asr.limits import AsrLimitConfigProvider
 from sootak.platform.db.session import get_db_session
 from sootak.platform.metrics.store import DbMetricsStore, get_metrics_store
 
@@ -83,8 +83,8 @@ def get_transcription_service(
     settings = get_settings()
     billing: TranscriptionBillingAdapter | NoopTranscriptionBilling
     if settings.billing_enabled:
-        from sootak.platform.container.billing_adapters import build_entitlement_service
-        from sootak.platform.container.providers import get_billing_event_publisher
+        from sootak.app.bootstrap.billing_adapters import build_entitlement_service
+        from sootak.app.bootstrap.providers import get_billing_event_publisher
 
         billing = TranscriptionBillingAdapter(
             build_billing_service(session, event_publisher=get_billing_event_publisher()),

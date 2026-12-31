@@ -16,12 +16,12 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_repository,
+)
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import CreditSource
 from sootak.modules.billing.infrastructure.models import CreditBalanceModel, CreditLedgerModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_repository,
-)
 from tests.billing.regressions.conftest import read_source, seed_user
 
 

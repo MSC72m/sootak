@@ -1,9 +1,7 @@
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from sootak.common.ids import new_id
 from sootak.modules.transcription.domain.enums import SourceChannel
 
 
@@ -146,32 +144,4 @@ class TranscriptionEvent:
                 "source": source,
                 "reason": reason,
             },
-        )
-
-
-@dataclass(slots=True, frozen=True)
-class QueueMessageEnvelope:
-    message_id: str
-    message_type: str
-    occurred_at: datetime
-    trace_id: str
-    idempotency_key: str
-    payload: dict[str, Any]
-
-    @classmethod
-    def new(
-        cls,
-        *,
-        message_type: str,
-        trace_id: str,
-        idempotency_key: str,
-        payload: dict[str, Any],
-    ) -> "QueueMessageEnvelope":
-        return cls(
-            message_id=new_id("msg"),
-            message_type=message_type,
-            occurred_at=datetime.now(tz=UTC),
-            trace_id=trace_id,
-            idempotency_key=idempotency_key,
-            payload=payload,
         )

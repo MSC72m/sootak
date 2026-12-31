@@ -30,11 +30,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from sootak.app.bootstrap.billing_adapters import build_payment_service
 from sootak.modules.billing.infrastructure.payment_adapters import (
     BALE_INVOICE_CURRENCY,
     BaleWalletAdapter,
 )
-from sootak.platform.container.billing_adapters import build_payment_service
 from tests.billing.regressions.conftest import seed_user
 from tests.factories.billing_factories import create_basic_plan, create_pro_plan
 

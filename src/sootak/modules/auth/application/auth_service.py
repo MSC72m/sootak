@@ -129,7 +129,7 @@ class AuthService:
 
         # Get or create user
         user_id = await self._get_or_create_user(
-            provider_user_id, user_data, session, provider_name=resolved_provider
+            provider_user_id, session, provider_name=resolved_provider
         )
 
         # Generate JWT token
@@ -289,7 +289,6 @@ class AuthService:
     async def _get_or_create_user(
         self,
         provider_user_id: str,
-        user_data: dict[str, Any],
         session: AsyncSession,
         *,
         provider_name: str | None = None,
@@ -300,7 +299,6 @@ class AuthService:
 
         Args:
             provider_user_id: Provider's user ID
-            user_data: User data from provider
             session: Database session
 
         Returns:

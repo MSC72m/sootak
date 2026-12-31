@@ -23,7 +23,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 # Importing the models registers every billing table on ``BillingBase.metadata``.
-from sootak.modules.billing.infrastructure import models as _billing_models
+from sootak.modules.billing.infrastructure import models as _billing_models  # noqa: F401
 from sootak.modules.billing.infrastructure.base import BillingBase
 
 

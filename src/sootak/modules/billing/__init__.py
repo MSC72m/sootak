@@ -18,12 +18,13 @@ event publisher, notifier, identity, payment gateway) through **injected ports**
 3. Construct :class:`BillingService` / :class:`PaymentService` /
    :class:`EntitlementService` with your adapters — every dependency is injected
    explicitly (there are no implicit default-adapter fallbacks). In this repo the
-   wiring lives in :mod:`sootak.platform.container.billing_adapters`.
+   wiring lives in :mod:`sootak.app.bootstrap.billing_adapters`.
 
 See ``docs/billing/reuse-guide.md`` and ``src/sootak/modules/billing/MODULE.md``.
 """
 
 # --- Application services (primary entrypoints) ---
+from sootak.modules.billing.application.credit_service import BillingService
 from sootak.modules.billing.application.entitlement_service import (
     EntitlementError,
     EntitlementService,
@@ -31,7 +32,6 @@ from sootak.modules.billing.application.entitlement_service import (
     RateLimitExceededError,
 )
 from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
 
 # --- Domain entities / value objects exposed to callers ---
 from sootak.modules.billing.domain.entities import (

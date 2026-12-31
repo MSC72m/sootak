@@ -31,8 +31,14 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from sootak.app.bootstrap.billing_adapters import (
+    BaleNotifierAdapter,
+    QueueEventPublisher,
+    billing_config,
+    billing_identity,
+    build_billing_service,
+)
 from sootak.common.ids import new_id
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.domain.events import (
     CreditAdded,
@@ -41,13 +47,6 @@ from sootak.modules.billing.domain.events import (
 )
 from sootak.modules.billing.workers import notification_worker
 from sootak.modules.billing.workers.notification_worker import handle_notification_message
-from sootak.platform.container.billing_adapters import (
-    BaleNotifierAdapter,
-    QueueEventPublisher,
-    billing_config,
-    billing_identity,
-    build_billing_service,
-)
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration]

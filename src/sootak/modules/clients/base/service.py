@@ -5,8 +5,8 @@ from sootak.modules.clients.base.contracts import (
     AdapterDeliveryPermanentError,
     AdapterDeliveryPort,
     AdapterFormatterPort,
-    AdapterStateStorePort,
     RequestStatusView,
+    StatusCardStatePort,
 )
 from sootak.platform.metrics.store import get_metrics_store
 
@@ -21,7 +21,7 @@ class AdapterStatusCardService:
         platform: str,
         formatter: AdapterFormatterPort,
         delivery: AdapterDeliveryPort,
-        state_store: AdapterStateStorePort,
+        state_store: StatusCardStatePort,
         min_edit_interval_sec: float = 2.5,
     ) -> None:
         self._platform = platform

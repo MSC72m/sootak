@@ -7,7 +7,7 @@ from sootak.common.config import get_settings
 
 
 if TYPE_CHECKING:
-    from sootak.modules.clients.base.contracts import AdapterDeliveryPort, AdapterStateStorePort
+    from sootak.modules.clients.base.contracts import AdapterDeliveryPort, TranscriptionPointerPort
 
 
 logger = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ async def handle_app_command(
     chat_id: str,
     user_id: str,
     delivery: "AdapterDeliveryPort",
-    state_store: "AdapterStateStorePort",
+    state_store: "TranscriptionPointerPort",
     view: str | None = None,
     transcription_id: str | None = None,
 ) -> None:

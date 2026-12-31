@@ -1,3 +1,10 @@
+"""Transcription API contract schemas (owned by the transcription module).
+
+Moved from ``sootak.app.api.schemas`` so the application layer no longer
+depends on the transport layer; ``app.api.schemas`` re-exports these names
+for existing transport/test imports.
+"""
+
 from datetime import datetime
 from typing import Literal
 

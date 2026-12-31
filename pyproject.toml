@@ -97,16 +97,14 @@ ignore = [
     # Exception handlers - customize as needed
     "A001",   # Variable shadowing builtin (credits is a domain term)
     "A002",   # Argument shadowing builtin (credits is a domain term)
-    "ARG001", # Unused lambda argument (sometimes acceptable)
-    "ARG002", # Unused method argument (use @override or docstring)
     "ARG005", # Unused lambda argument in tests
     "ASYNC240", # os.path in async function (acceptable for temp file cleanup)
     "B008",   # FastAPI Depends/Body in defaults are expected here
     "B017",   # pytest.raises(Exception) is acceptable in tests
     "B904",   # raise from None is acceptable in HTTP exception handlers
-    "C901",   # Keep complexity control out of the blocking CI gate for now
+    # C901 (complexity) and ARG001/ARG002 (unused args) are enforced globally;
+    # legacy violations are enumerated per-file below as a shrinking ratchet.
     "E402",   # Module level import not at top (acceptable in conftest)
-    "F401",   # Unused import (acceptable in try/except import checks)
     "N803",   # Argument name should be lowercase (Zarinpal API uses PascalCase)
     "N806",   # Variable in function should be lowercase (test fixtures)
     "PERF401",# Prefer readability over micro-optimizations in utility code
@@ -146,6 +144,19 @@ ban-relative-imports = "all"
 # src/sootak/platform/ tree; its name shadowing the stdlib `platform` module is
 # deliberate and harmless (test-only package, never imported as `platform`).
 "tests/platform/__init__.py" = ["A005"]
+# C901 note: every src/ function passes max-complexity=10 (the 16 legacy
+# violations were decomposed). Only tests/scripts keep a C901 exemption below.
+"src/sootak/app/api/routers/miniapp_billing.py" = ["ARG001"]
+"src/sootak/modules/billing/application/payment_service.py" = ["ARG002"]
+# Ratchet: unused arguments that are interface-mandated (Protocol signatures
+# whose parameter names are part of the kwargs call contract). Renaming them
+# would break keyword callers; fix by removing the parameter from the Port
+# instead. Never grow this list.
+"src/sootak/modules/transcription/infrastructure/billing_adapter.py" = ["ARG002"]
+"src/sootak/platform/queue/observability.py" = ["ARG002"]
+"tests/**" = ["ARG001", "ARG002", "C901"]
+"tests/modules/billing/test_payment_gateway_abstraction.py" = ["F401"]
+"scripts/video_transcribe.py" = ["C901"]
 
 [tool.ruff.lint.flake8-type-checking]
 strict = true
@@ -319,6 +330,22 @@ forbidden_modules = [
     "sootak.modules.clients",
     "sootak.modules.transcription",
     "sootak.modules.intelligence",
+]
+allow_indirect_imports = "true"
+
+[[tool.importlinter.contracts]]
+name = "feature modules must not import transport layer (app.api)"
+type = "forbidden"
+source_modules = [
+    "sootak.modules.billing",
+    "sootak.modules.auth",
+    "sootak.modules.clients",
+    "sootak.modules.transcription",
+    "sootak.modules.intelligence",
+    "sootak.modules.audio_chunking",
+]
+forbidden_modules = [
+    "sootak.app.api",
 ]
 allow_indirect_imports = "true"
 

@@ -17,13 +17,9 @@ __all__ = [
     "_STAGE_LABELS",
     "_WELCOME_TEXT",
     "BaleNavFormatter",
-    "BaleStatusFormatter",
+    "PlatformStatusFormatter",
     "reply_keyboard",
 ]
-
-
-class BaleStatusFormatter(PlatformStatusFormatter):
-    pass
 
 
 class BaleNavFormatter(PlatformNavFormatter):

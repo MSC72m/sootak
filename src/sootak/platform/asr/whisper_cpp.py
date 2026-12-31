@@ -9,9 +9,9 @@ import httpx
 
 from sootak.common.config import get_settings
 from sootak.common.errors import ValidationError
-from sootak.platform.asr.contracts import AsrSegment, AsrTranscriptionResult, AsrWord
+from sootak.platform.asr.contracts import AsrTranscriptionResult, base_language_code
 from sootak.platform.asr.dictionary import build_dictionary_prompt
-from sootak.platform.asr.language import base_language_code
+from sootak.platform.asr.segments import segments_from_dicts
 
 
 class WhisperCppAsrAdapter:
@@ -71,47 +71,7 @@ class WhisperCppAsrAdapter:
             model=self.model,
             latency_ms=max(0.0, (time.monotonic() - started) * 1000.0),
             dictionary_prompt=dictionary_prompt,
-            segments=_segments_from_payload(payload),
+            segments=segments_from_dicts(payload.get("segments") if isinstance(payload, dict) else None),
         )
 
 
-def _seconds(value: object) -> float | None:
-    if not isinstance(value, str | int | float):
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
-
-
-def _segments_from_payload(payload: object) -> tuple[AsrSegment, ...]:
-    if not isinstance(payload, dict):
-        return ()
-    raw_segments = payload.get("segments")
-    if not isinstance(raw_segments, list):
-        return ()
-    segments: list[AsrSegment] = []
-    for raw_segment in raw_segments:
-        if not isinstance(raw_segment, dict):
-            continue
-        text = str(raw_segment.get("text", "")).strip()
-        start_sec = _seconds(raw_segment.get("start_sec", raw_segment.get("start")))
-        end_sec = _seconds(raw_segment.get("end_sec", raw_segment.get("end")))
-        if start_sec is None or end_sec is None:
-            continue
-        words: list[AsrWord] = []
-        raw_words = raw_segment.get("words")
-        if isinstance(raw_words, list):
-            for raw_word in raw_words:
-                if not isinstance(raw_word, dict):
-                    continue
-                word_text = str(raw_word.get("word", raw_word.get("text", ""))).strip()
-                word_start_sec = _seconds(raw_word.get("start_sec", raw_word.get("start")))
-                word_end_sec = _seconds(raw_word.get("end_sec", raw_word.get("end")))
-                if word_start_sec is None or word_end_sec is None:
-                    continue
-                if word_text and word_end_sec >= word_start_sec:
-                    words.append(AsrWord(word_text, word_start_sec, word_end_sec))
-        if text and end_sec >= start_sec:
-            segments.append(AsrSegment(text, start_sec, end_sec, tuple(words)))
-    return tuple(segments)

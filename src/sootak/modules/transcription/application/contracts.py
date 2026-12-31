@@ -336,8 +336,14 @@ class AudioChunkingPort(Protocol):
         config: Any,
     ) -> tuple[list[Any], list[str], str, str, dict[str, float]]: ...
 
+    def evaluate_speech_gate(self, file_path: str) -> Any:
+        """Run the RMS speech gate on a chunk WAV (sync; call via to_thread)."""
+        ...
 
-class WorkerTranscriptionRepository(Protocol):
+
+class WorkerTranscriptionRepository(TranscriptionRepository, Protocol):
+    """Worker-facing repository: the full transcription repository plus the
+    worker-only claim/chunk lifecycle methods below."""
     async def claim_internal_message(self, *, idempotency_key: str) -> bool: ...
 
     async def reclaim_stale_internal_message(
@@ -360,14 +366,6 @@ class WorkerTranscriptionRepository(Protocol):
         chunks: list[ChunkCreateInput],
     ) -> None: ...
 
-    async def mark_processing(
-        self,
-        *,
-        transcription_id: str,
-        trace_id: str,
-        event_type: TranscriptionEventType,
-        payload: dict[str, object],
-    ) -> Any: ...
 
     async def mark_no_audio(
         self,
@@ -377,16 +375,7 @@ class WorkerTranscriptionRepository(Protocol):
         failure_message: str,
     ) -> None: ...
 
-    async def claim_cleanup_pending(self, *, transcription_id: str) -> bool: ...
 
-    async def update_cleanup(
-        self,
-        *,
-        transcription_id: str,
-        cleaned_text: str | None,
-        status: str,
-        metadata: str | None = None,
-    ) -> None: ...
 
     async def mark_chunk_done(
         self,
@@ -413,25 +402,12 @@ class WorkerTranscriptionRepository(Protocol):
         failure_cause: FailureCause,
     ) -> None: ...
 
-    async def append_event(
-        self,
-        *,
-        event: TranscriptionEvent,
-    ) -> None: ...
 
     async def is_canceled(self, *, transcription_id: str) -> bool: ...
 
-    async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
 
     async def get_transcription_duration_sec(self, *, transcription_id: str) -> float: ...
 
-    async def record_failure_info(
-        self,
-        *,
-        transcription_id: str,
-        failure_cause: FailureCause,
-        failure_message: str,
-    ) -> None: ...
 
     async def are_prior_chunks_finalized(
         self,
@@ -440,10 +416,3 @@ class WorkerTranscriptionRepository(Protocol):
         chunk_index: int,
     ) -> bool: ...
 
-    async def recover_orphaned_chunks(
-        self,
-        *,
-        transcription_id: str,
-        older_than_seconds: float,
-        error_message: str,
-    ) -> int: ...

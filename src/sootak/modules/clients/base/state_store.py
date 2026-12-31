@@ -661,17 +661,15 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         return bool(persisted)
 
     async def find_latest_transcription_id_for_chat(self, *, platform: str, chat_id: str) -> str | None:
-        if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
+        if not self._redis.enabled:
             return None
-        redis_client = self._redis._client
-        assert redis_client is not None
 
         prefix = f"{self._namespace}:{platform}:{chat_id}:"
         pattern = f"{prefix}*:status_message_id"
 
         latest_transcription_id: str | None = None
         latest_edit_ts = -1.0
-        async for key in redis_client.scan_iter(match=pattern):
+        async for key in self._redis.scan_iter(pattern=pattern):
             if not isinstance(key, str):
                 continue
             if not key.startswith(prefix):
@@ -700,17 +698,15 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         chat_id: str,
         limit: int = 5,
     ) -> list[str]:
-        if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
+        if not self._redis.enabled:
             return []
-        redis_client = self._redis._client
-        assert redis_client is not None
 
         safe_limit = max(1, min(limit, 20))
         prefix = f"{self._namespace}:{platform}:{chat_id}:"
         pattern = f"{prefix}*:status_message_id"
         scored: list[tuple[float, str]] = []
 
-        async for key in redis_client.scan_iter(match=pattern):
+        async for key in self._redis.scan_iter(pattern=pattern):
             if not isinstance(key, str) or not key.startswith(prefix):
                 continue
             remainder = key[len(prefix) :]

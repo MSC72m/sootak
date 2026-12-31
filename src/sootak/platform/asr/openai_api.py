@@ -7,9 +7,9 @@ from openai._types import omit
 
 from sootak.common.config import get_settings
 from sootak.common.errors import ValidationError
-from sootak.platform.asr.contracts import AsrSegment, AsrTranscriptionResult, AsrWord
+from sootak.platform.asr.contracts import AsrTranscriptionResult, base_language_code
 from sootak.platform.asr.dictionary import build_dictionary_prompt
-from sootak.platform.asr.language import base_language_code
+from sootak.platform.asr.segments import segments_from_response
 
 
 class OpenAiAsrAdapter:
@@ -56,38 +56,21 @@ class OpenAiAsrAdapter:
             audio_bytes = await file_obj.read()
         started = time.monotonic()
         response: object
+        # One call shape; provider differences are data, not duplicated calls:
+        # whisper carries prompt/format/granularities, scribe carries neither
+        # format nor granularities (unsupported fields are never sent).
+        create_kwargs: dict[str, object] = {
+            "model": self.model,
+            "file": (path.name, audio_bytes, "application/octet-stream"),
+            "language": language if language is not None else omit,
+        }
+        if self.provider == "openai_whisper":
+            create_kwargs["response_format"] = "verbose_json"
+            create_kwargs["timestamp_granularities"] = ["word"]
+        if dictionary_prompt:
+            create_kwargs["prompt"] = dictionary_prompt
         try:
-            if self.provider == "openai_whisper":
-                if dictionary_prompt:
-                    response = await self._client.audio.transcriptions.create(
-                        model=self.model,
-                        file=(path.name, audio_bytes, "application/octet-stream"),
-                        language=language if language is not None else omit,
-                        prompt=dictionary_prompt,
-                        response_format="verbose_json",
-                        timestamp_granularities=["word"],
-                    )
-                else:
-                    response = await self._client.audio.transcriptions.create(
-                        model=self.model,
-                        file=(path.name, audio_bytes, "application/octet-stream"),
-                        language=language if language is not None else omit,
-                        response_format="verbose_json",
-                        timestamp_granularities=["word"],
-                    )
-            elif dictionary_prompt:
-                response = await self._client.audio.transcriptions.create(
-                    model=self.model,
-                    file=(path.name, audio_bytes, "application/octet-stream"),
-                    language=language if language is not None else omit,
-                    prompt=dictionary_prompt,
-                )
-            else:
-                response = await self._client.audio.transcriptions.create(
-                    model=self.model,
-                    file=(path.name, audio_bytes, "application/octet-stream"),
-                    language=language if language is not None else omit,
-                )
+            response = await self._client.audio.transcriptions.create(**create_kwargs)  # type: ignore[call-overload]  # kwargs built dynamically per provider
         except APITimeoutError as exc:
             raise TimeoutError(str(exc) or "asr request timed out") from exc
         except APIConnectionError as exc:
@@ -99,34 +82,7 @@ class OpenAiAsrAdapter:
             model=self.model,
             latency_ms=max(0.0, (time.monotonic() - started) * 1000.0),
             dictionary_prompt=dictionary_prompt,
-            segments=_segments_from_response(response),
+            segments=segments_from_response(response),
         )
 
 
-def _segments_from_response(response: object) -> tuple[AsrSegment, ...]:
-    raw_segments = getattr(response, "segments", None)
-    if not isinstance(raw_segments, list):
-        return ()
-    segments: list[AsrSegment] = []
-    for raw_segment in raw_segments:
-        text = str(getattr(raw_segment, "text", "")).strip()
-        try:
-            start_sec = float(raw_segment.start)
-            end_sec = float(raw_segment.end)
-        except (AttributeError, TypeError, ValueError):
-            continue
-        raw_words = getattr(raw_segment, "words", None)
-        words: list[AsrWord] = []
-        if isinstance(raw_words, list):
-            for raw_word in raw_words:
-                word_text = str(getattr(raw_word, "word", "")).strip()
-                try:
-                    word_start_sec = float(raw_word.start)
-                    word_end_sec = float(raw_word.end)
-                except (AttributeError, TypeError, ValueError):
-                    continue
-                if word_text and word_end_sec >= word_start_sec:
-                    words.append(AsrWord(word_text, word_start_sec, word_end_sec))
-        if text and end_sec >= start_sec:
-            segments.append(AsrSegment(text, start_sec, end_sec, tuple(words)))
-    return tuple(segments)

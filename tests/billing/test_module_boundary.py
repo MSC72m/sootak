@@ -60,7 +60,7 @@ APP_INTERNAL_SEAM = frozenset(
         # Concrete RateLimiterPort adapter (Task 27, BUG-17): a fixed-window
         # limiter on top of the platform Redis primitive. Like payment_adapters
         # it is a replaceable transport-level adapter wired by the host
-        # composition root (platform/container/billing_adapters.py); the billing
+        # composition root (app/bootstrap/billing_adapters.py); the billing
         # application layer only ever sees the injected RateLimiterPort. It is
         # therefore part of the wiring seam, not the reusable core.
         "infrastructure/rate_limiter.py",
@@ -155,3 +155,22 @@ def test_boundary_detector_actually_flags_a_forbidden_import() -> None:
 
     assert feature_hits, "detector failed to flag a forbidden feature-module import"
     assert internal_hits, "detector failed to flag a forbidden app-internal import"
+
+
+_FEATURE_ROOT = _BILLING_ROOT.parent
+
+
+def test_feature_modules_do_not_import_transport_layer() -> None:
+    """No feature module may import the transport layer ``sootak.app.api.*``
+    (transport depends on features, never the reverse). Guards the
+    schemas-move regression. ``sootak.app.bootstrap`` factories are
+    the documented wiring seam feature workers already call; they are not
+    transport and are exempt here."""
+    violations: list[str] = []
+    for path in sorted(_FEATURE_ROOT.rglob("*.py")):
+        if "__pycache__" in path.parts or "node_modules" in path.parts:
+            continue
+        for module in _imported_modules(path.read_text(encoding="utf-8")):
+            if module == "sootak.app.api" or module.startswith("sootak.app.api."):
+                violations.append(f"{path.relative_to(_FEATURE_ROOT)} imports {module}")
+    assert not violations, "feature module imports transport layer:\n" + "\n".join(violations)

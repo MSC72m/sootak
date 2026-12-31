@@ -31,10 +31,13 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_entitlement_service,
+)
 from sootak.common.config import get_settings
 from sootak.common.errors import ForbiddenError
 from sootak.common.ids import new_id
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import ReservationState
 from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
@@ -67,10 +70,6 @@ from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
 from sootak.platform.ai_client import AiAPIError
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_entitlement_service,
-)
 from sootak.platform.queue.contracts import IntelligenceRunPayload, build_intelligence_run_message
 
 
@@ -227,7 +226,6 @@ async def _reservation_state(session_maker, reservation_id: str) -> str:
 
 
 def _service(kind: str, session: AsyncSession):
-    from sootak.modules.billing.application.entitlement_service import EntitlementService
 
     common = {
         "intelligence_repository": SqlAlchemyIntelligenceRepository(session),

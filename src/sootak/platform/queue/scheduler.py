@@ -31,7 +31,7 @@ from sootak.platform.queue.broker import broker
 
 # Importing the worker module registers all broker tasks — including the
 # cron-labelled ``scheduled_*`` tasks — so the scheduler can discover them.
-import sootak.platform.queue.worker
+import sootak.platform.queue.worker  # noqa: F401 - side-effect: registers broker tasks
 
 
 scheduler = TaskiqScheduler(

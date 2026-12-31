@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 from sootak.modules.clients.base.service import AdapterStatusCardService
@@ -16,7 +15,7 @@ if TYPE_CHECKING:
     )
 
 
-class BasePlatformAdapterService(ABC):
+class BasePlatformAdapterService:
     """Composition root for a platform adapter's shared components."""
 
     def __init__(
@@ -29,10 +28,12 @@ class BasePlatformAdapterService(ABC):
         backend_api: PlatformBackendApiClient | None = None,
         min_edit_interval_sec: float = 2.5,
     ) -> None:
+        if delivery is None or formatter is None:
+            raise TypeError("delivery and formatter must be provided explicitly")
         self._platform = platform
         self._state_store = state_store
-        self._delivery_impl = delivery or self._build_delivery()
-        self._formatter_impl = formatter or self._build_formatter()
+        self._delivery_impl = delivery
+        self._formatter_impl = formatter
         self._backend_api = backend_api
         self._status_service = AdapterStatusCardService(
             platform=platform,
@@ -41,12 +42,6 @@ class BasePlatformAdapterService(ABC):
             state_store=state_store,
             min_edit_interval_sec=min_edit_interval_sec,
         )
-
-    @abstractmethod
-    def _build_formatter(self) -> AdapterFormatterPort: ...
-
-    @abstractmethod
-    def _build_delivery(self) -> AdapterDeliveryPort: ...
 
     @property
     def platform(self) -> str:

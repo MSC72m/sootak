@@ -1,15 +1,15 @@
 """Shared navigation service for Telegram-clone adapters."""
 
 import logging
+from typing import TYPE_CHECKING
 
 from sootak.modules.clients.base.contracts import (
     AdapterDeliveryPermanentError,
     AdapterDeliveryPort,
     AdapterNavFormatterPort,
-    AdapterStateStorePort,
     HistoryItemSummary,
     NavPageRender,
-    NavPageType,
+    NavStatePort,
 )
 from sootak.modules.clients.base.formatter import PlatformNavFormatter
 
@@ -29,7 +29,7 @@ class PlatformNavService:
         *,
         platform: str,
         delivery: AdapterDeliveryPort,
-        state_store: AdapterStateStorePort,
+        state_store: NavStatePort,
         formatter: AdapterNavFormatterPort | None = None,
     ) -> None:
         self._platform = platform
@@ -122,3 +122,95 @@ class PlatformNavService:
 
     async def clear_nav(self, *, chat_id: str) -> None:
         await self._state_store.clear_nav_state(platform=self._platform, chat_id=chat_id)
+
+
+if TYPE_CHECKING:
+    from sootak.modules.clients.base.command_helpers import CommandServiceHost
+
+    _HostBase = CommandServiceHost
+else:
+    _HostBase = object  # type: ignore[valid-type, assignment]
+
+
+class NavCommandMixin(_HostBase):
+    """Nav/AI-home command methods extracted from PlatformCommandService."""
+
+    async def handle_nav(
+        self, *, chat_id: str, nav_type: str, transcription_id: str | None = None
+    ) -> None:
+        if nav_type == "root" and transcription_id:
+            await self._nav_service.show_result_root(
+                chat_id=chat_id, transcription_id=transcription_id
+            )
+        elif nav_type == "text" and transcription_id:
+            await self._nav_service.show_text_page(
+                chat_id=chat_id, transcription_id=transcription_id
+            )
+        elif nav_type == "ai" and transcription_id:
+            await self._nav_service.show_ai_page(chat_id=chat_id, transcription_id=transcription_id)
+        elif nav_type == "export" and transcription_id:
+            await self._nav_service.show_export_page(
+                chat_id=chat_id, transcription_id=transcription_id
+            )
+        elif nav_type == "details" and transcription_id:
+            await self._nav_service.show_details_page(
+                chat_id=chat_id, transcription_id=transcription_id
+            )
+        elif nav_type == "history_root":
+            items = await self._recent_task_summaries(chat_id=chat_id, limit=5)
+            await self._nav_service.show_history_root(
+                chat_id=chat_id,
+                items=[
+                    HistoryItemSummary(
+                        transcription_id=item["transcription_id"],
+                        stage_label=item["stage_label"],
+                        progress=item["progress"],
+                        snippet=item["snippet"],
+                    )
+                    for item in items
+                ],
+            )
+        elif nav_type == "billing":
+            await self._nav_service.show_billing_page(chat_id=chat_id)
+        elif nav_type == "home":
+            # Show the real menu only — previously this ALSO re-sent the full
+            # welcome greeting, producing a duplicate message and a fake
+            # single-button "menu".
+            await self._nav_service.show_home_page(chat_id=chat_id)
+
+
+    async def handle_nav_history_item(self, *, chat_id: str, transcription_id: str) -> None:
+        summaries = await self._recent_task_summaries(chat_id=chat_id, limit=5)
+        item = next((s for s in summaries if s["transcription_id"] == transcription_id), None)
+        if not item:
+            await self._adapter.delivery.send_message(
+                chat_id=chat_id, text="درخواست یافت نشد.", markup=None
+            )
+            return
+        summary_item = HistoryItemSummary(
+            transcription_id=item["transcription_id"],
+            stage_label=item["stage_label"],
+            progress=item["progress"],
+            snippet=item["snippet"],
+        )
+        await self._nav_service.show_history_item(
+            chat_id=chat_id,
+            transcription_id=transcription_id,
+            item=summary_item,
+        )
+
+
+    async def send_ai_tools_home(self, *, chat_id: str) -> None:
+        await self._adapter.delivery.send_message(
+            chat_id=chat_id,
+            text=(
+                "🧠 ابزارهای هوشمند سوتک\n\n"
+                "بعد از رونویسی یه فایل صوتی، می‌تونی از این ابزارها استفاده کنی:\n\n"
+                "📝 خلاصه هوشمند — متن رو برات خلاصه می‌کنم\n"
+                "🌍 ترجمه — به هر زبونی که بخوای ترجمه می‌کنم\n"
+                "🎯 استخراج وظایف — کارها و وظایف رو از متن استخراج می‌کنم\n\n"
+                "اول یه ویس یا فایل صوتی بفرست تا رونویسی کنم؛ بعدش روی کارت نتیجه، "
+                "دکمه‌ی «🔮 ابزارهای هوشمند» در دسترسه."
+            ),
+            markup=None,
+        )

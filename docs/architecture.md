@@ -183,17 +183,19 @@ ASR provider access and rate-limit control.
 
 Object storage access for raw audio and chunk artifacts.
 
-## 7.5 `platform/cache` and `platform/redis`
+## 7.5 `platform/redis`
 
-Caching and shared state utilities.
+Redis primitives (`RedisClient`, raise-on-outage semantics) plus the
+ASR Redis store under `platform/asr`.
 
 ## 7.6 `platform/metrics`
 
 Operational metric recording.
 
-## 7.7 `platform/container`
+## 7.7 `app/bootstrap` (composition root)
 
-Shared provider construction and process-level singleton accessors.
+Composition root: shared provider construction and process-level singleton
+accessors wiring modules to platform adapters.
 
 ---
 

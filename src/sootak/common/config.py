@@ -1,27 +1,24 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore",
-    )
-
+class _AppSettingsMixin(BaseModel):
     app_name: str = "sootak"
     app_env: Literal["dev", "test", "prod"] = "dev"
     app_debug: bool = True
     api_v1_prefix: str = "/v1"
 
+
+class _DatabaseSettingsMixin(BaseModel):
     postgres_dsn: str = Field(
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/sootak",
     )
 
+
+class _QueueSettingsMixin(BaseModel):
     rabbitmq_url: str = "amqp://admin:admin@localhost:5672/"
     queue_name_prepare: str = "q.transcription.prepare"
     queue_name_chunk: str = "q.transcription.chunk"
@@ -35,6 +32,8 @@ class Settings(BaseSettings):
     queue_name_maintenance: str = "q.maintenance"
     queue_broker_qos: int = 100
 
+
+class _WorkerSettingsMixin(BaseModel):
     worker_processes: int = 8
     worker_max_async_tasks: int = 50
     worker_max_prefetch: int = 200
@@ -47,17 +46,22 @@ class Settings(BaseSettings):
     worker_chunk_orphan_recovery_enabled: bool = True
     worker_chunk_orphan_recovery_age_sec: float = 180.0
     worker_internal_message_recovery_age_sec: float = 180.0
-
-    # Max in-flight upstream ASR requests per process. The gateway degrades
-    # super-linearly under parallel load (measured 2.8-5x slower per call at
-    # 4-way concurrency, with WORSE total throughput), so a small cap keeps
-    # latency near the sequential baseline and predictable under load.
-    asr_max_concurrent_requests: int = 2
-
     task_retry_prepare_max: int = 5
     task_retry_chunk_max: int = 7
     task_retry_cleanup_max: int = 3
 
+
+class _AsrLimiterSettingsMixin(BaseModel):
+    asr_max_concurrent_requests: int = 2
+    asr_rate_limit_enabled: bool = True
+    asr_rate_limit_refresh_sec: int = 3
+    asr_rate_limit_safety_factor: float = 1.0
+    asr_estimated_tokens_per_mb: int = 25000
+    asr_min_tokens_per_request: int = 200
+    asr_global_rate_limit_enabled: bool = True
+
+
+class _StorageSettingsMixin(BaseModel):
     s3_bucket_name: str = "voice-messages"
     s3_region: str = "us-east-1"
     s3_access_key_id: str = "minioadmin"
@@ -74,71 +78,59 @@ class Settings(BaseSettings):
     s3_presign_expire_sec: int = 3600
     s3_bootstrap_bucket_on_startup: bool = False
 
-    # Chunk sizing balances gateway round-trips against partial-result
-    # freshness. ~30s target halves the call count vs 15s while keeping
-    # first-partial delivery responsive; 60s cap bounds per-call loss when a
-    # single request fails and must be retried.
+
+class _ChunkSettingsMixin(BaseModel):
     chunk_min_sec: float = 12.0
     chunk_target_sec: float = 30.0
     chunk_max_sec: float = 60.0
     chunk_search_radius_sec: float = 7.0
 
+
+class _AsrCoreSettingsMixin(BaseModel):
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
     asr_model: str = "whisper-1"
-    # Generous enough for a max-size chunk under degraded-gateway latency
-    # (observed up to ~95s for 40s audio at 4-way concurrency); a timeout here
-    # triggers the retry path which AMPLIFIES load exactly when the gateway is
-    # already struggling, so err on the patient side.
     asr_timeout_sec: int = 240
     asr_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp"] = "openai_whisper"
-    asr_fallback_on_error: bool = False
-    asr_rate_limit_enabled: bool = True
-    asr_rate_limit_refresh_sec: int = 3
     asr_default_requests_per_minute: int = 500
     asr_default_tokens_per_minute: int = 500000
     asr_default_burst_requests: int = 20
-    asr_rate_limit_safety_factor: float = 1.0
-    asr_estimated_tokens_per_mb: int = 25000
-    asr_min_tokens_per_request: int = 200
-    asr_global_rate_limit_enabled: bool = True
-    # Bounded in-worker retries for transient ASR transport failures (503 /
-    # timeout / connection), with jittered exponential backoff. Keeps a
-    # struggling gateway from being hammered by immediate taskiq republishes.
+    asr_ffprobe_binary: str = "ffprobe"
+
+
+class _AsrFallbackSettingsMixin(BaseModel):
+    asr_fallback_on_error: bool = False
+    asr_secondary_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp", "none"] = (
+        "openai_whisper"
+    )
+    asr_secondary_model: str = "whisper-1"
+    asr_whisper_cpp_enabled: bool = False
+    asr_whisper_cpp_url: str = "http://127.0.0.1:8178"
+    asr_whisper_cpp_model: str = "ggml-large-v3-turbo.bin"
+    asr_whisper_cpp_timeout_sec: float = 300.0
+
+
+class _AsrRetrySettingsMixin(BaseModel):
     asr_transport_retry_attempts: int = 3
     asr_low_text_retry_enabled: bool = True
     asr_low_text_retry_attempts: int = 2
     asr_low_text_min_chunk_sec: float = 8.0
     asr_low_text_min_chars: int = 1
 
-    # --- ASR quality pipeline: media normalization (Mechanism 3) ---------- #
-    # Normalize arbitrary input into a deterministic 16 kHz / mono / pcm_s16le
-    # WAV on disk before analysis, gating, chunking and ASR. Bounded-memory,
-    # seekable output is what makes 12-18h audio safe (root-cause OOM fix).
+
+class _AsrPipelineSettingsMixin(BaseModel):
     asr_normalize_enabled: bool = True
     asr_ffmpeg_binary: str = "ffmpeg"
-    asr_ffprobe_binary: str = "ffprobe"
     asr_normalize_sample_rate: int = 16000
     asr_normalize_channels: int = 1
     asr_ffmpeg_timeout_sec: float = 3600.0
-    # Bounded window size (bytes of PCM) used when streaming a normalized WAV
-    # for duration/RMS analysis so a multi-hour file never loads whole.
     asr_wav_scan_window_bytes: int = 4 * 1024 * 1024
-
-    # --- ASR quality pipeline: RMS speech gate (Mechanism 4) -------------- #
-    # Skip silence/insufficient-speech chunks before hitting the ASR provider
-    # to prevent hallucinations and save cost. Thresholds are on float32
-    # amplitude normalized to [-1, 1] and mirror the OpenWhispr defaults.
     asr_speech_gate_enabled: bool = True
     asr_speech_gate_window_ms: int = 100
     asr_speech_gate_silence_rms: float = 0.002
     asr_speech_gate_window_rms: float = 0.003
     asr_speech_gate_window_peak: float = 0.02
     asr_speech_gate_strong_rms: float = 0.006
-
-    # --- ASR quality pipeline: Silero VAD and forced-boundary ownership ----- #
-    # The only production segmentation backend. The model artifact is provisioned
-    # with the worker image; missing/incompatible models fail preparation loudly.
     asr_silero_vad_model_path: str = "models/silero-vad.onnx"
     asr_silero_vad_threshold: float = 0.50
     asr_silero_vad_exit_threshold: float = 0.35
@@ -146,61 +138,41 @@ class Settings(BaseSettings):
     asr_silero_vad_min_silence_sec: float = 0.25
     asr_silero_vad_speech_pad_sec: float = 0.15
     asr_silero_vad_merge_gap_sec: float = 0.30
-    # Applied only at an unavoidable forced cut; never across a Silero gap.
     asr_forced_split_overlap_sec: float = 0.75
 
-    # --- ASR quality pipeline: provider fallback (Mechanisms 17-19) ------- #
-    # Primary is ``asr_provider`` (above). When fallback is enabled the chain is
-    # [primary, secondary]; "none" disables the secondary leg.
-    asr_secondary_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp", "none"] = (
-        "openai_whisper"
-    )
-    # Model used by the secondary OpenAI-compatible leg (differs from primary
-    # so a model regression on one does not take the whole service down).
-    asr_secondary_model: str = "whisper-1"
-    # Self-hosted whisper.cpp HTTP server (Mechanism 18). Disabled by default.
-    asr_whisper_cpp_enabled: bool = False
-    asr_whisper_cpp_url: str = "http://127.0.0.1:8178"
-    asr_whisper_cpp_model: str = "ggml-large-v3-turbo.bin"
-    asr_whisper_cpp_timeout_sec: float = 300.0
 
-    # --- ASR quality pipeline: LLM cleanup (Mechanisms 10-12) ------------- #
+class _AsrCleanupSettingsMixin(BaseModel):
     asr_cleanup_enabled: bool = True
-    # Empty => reuse the shared ``ai_model`` chat model.
     asr_cleanup_model: str = ""
     asr_cleanup_temperature: float = 0.2
-    # Language policy for cleanup instructions: "auto" derives from the job's
-    # language hint; "fa"/"en" force a specific instruction set.
     asr_cleanup_language_policy: Literal["auto", "fa", "en"] = "auto"
 
-    # --- Optional dictation quality/product mechanisms (7, 8, 14, 16) ---- #
-    # Global defaults are intentionally config-backed until per-user dictionary
-    # storage is introduced. Comma-separated terms preserve preferred spellings.
+
+class _AsrTextGenSettingsMixin(BaseModel):
     asr_dictionary_terms: str = ""
     asr_dictionary_prompt_max_chars: int = 900
-    # JSON object of spoken trigger -> replacement text; expanded only after
-    # cleanup, and its triggers are included in ASR dictionary hints.
     asr_snippets_json: str = "{}"
     asr_agent_enabled: bool = False
     asr_agent_name: str = ""
 
-    # --- Shared token-aware transcript sectioning (platform/text) --------- #
-    # Used by cleanup AND the intelligence features so a 15s clip and an 18h
-    # recording travel the exact same path. Effective context is deliberately
-    # far below the model's nominal max because output quality degrades well
-    # before the hard token limit; tune ``text_section_max_tokens`` for quality.
+
+class _TextSettingsMixin(BaseModel):
     text_token_counter: Literal["tiktoken", "heuristic"] = "tiktoken"
     text_tiktoken_encoding: str = "cl100k_base"
     text_section_max_tokens: int = 12000
     text_section_overlap_tokens: int = 200
     text_heuristic_chars_per_token: float = 4.0
 
+
+class _RedisSettingsMixin(BaseModel):
     redis_enabled: bool = False
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_db: int = 0
     redis_password: str = ""
 
+
+class _BaleSettingsMixin(BaseModel):
     bale_bot_token: str = ""
     bale_api_base_url: str = "https://tapi.bale.ai"
     bale_api_file_base_url: str | None = None
@@ -225,12 +197,10 @@ class Settings(BaseSettings):
     bale_confirmation_timeout_sec: int = 300  # 5 minutes default for cost confirmation
     bale_ai_result_poll_interval_sec: float = 2.0
     bale_ai_result_poll_timeout_sec: float = 45.0
-    # Maximum inbound media size (bytes) accepted at the Bale ingress *before* a
-    # transcription job is enqueued (audit B3). Media larger than this is
-    # rejected with a clear Persian message instead of spending ASR/storage on an
-    # oversized/abusive upload. ``0`` disables the ceiling. Default 100 MiB.
     bale_max_upload_bytes: int = 100 * 1024 * 1024
 
+
+class _TelegramSettingsMixin(BaseModel):
     telegram_bot_token: str = ""
     telegram_api_base_url: str = "https://api.telegram.org"
     telegram_api_file_base_url: str | None = None
@@ -244,105 +214,88 @@ class Settings(BaseSettings):
     telegram_max_upload_bytes: int = 20 * 1024 * 1024
     telegram_internal_secret: str = ""
 
-    # Billing configuration
+
+class _BillingSettingsMixin(BaseModel):
     billing_enabled: bool = True
     billing_welcome_credits: int = 100
     billing_low_balance_threshold: int = 50
     billing_transcription_cost_per_minute: int = 10
-    # Bytes-per-second used to estimate audio duration from an uploaded file's
-    # size at job-creation time, so the pre-paid reservation can be sized before
-    # the audio is decoded/chunked (Req 8.1). Deliberately conservative (small
-    # bytes/sec => larger duration estimate => slightly over-reserve); the real
-    # duration-based cost is settled on completion (Req 8.2). Default ~32 kbps.
     billing_estimated_audio_bytes_per_sec: int = 4000
     billing_ai_summary_cost: int = 20
     billing_ai_translation_cost: int = 30
     billing_ai_tasks_cost: int = 25
-    # Chapters is an AI feature surfaced in the mini-app. Its per-feature cost is
-    # configuration-driven like the other AI features (Task 15 / Req 8.4) so it
-    # is entitlement-gated and billed via reserve→settle→release in the worker.
     billing_ai_chapters_cost: int = 30
     billing_subscription_grace_period_days: int = 3
     billing_subscription_credits_expire_days: int = 30
     billing_topup_credits_expire_days: int = 365
     billing_welcome_credits_expire_days: int = 30
-    # Single source of truth for top-up pricing (credits -> price in Toman).
-    # Both the payment service and the mini-app read from here; there are no
-    # hardcoded top-up price tables anywhere else (see BUG-16).
     billing_top_up_options: dict[int, int] = Field(
         default_factory=lambda: {100: 12000, 500: 55000, 1000: 100000}
     )
-    # Cron expression for the scheduled FIFO credit-expiration job (Task 8).
     billing_expire_credits_cron: str = "*/15 * * * *"
-    # Cron expressions for the remaining scheduled maintenance jobs (Task 22).
-    # These were defined in ``scheduled_jobs`` but never registered with any
-    # scheduler; Task 22 wires them onto the Taskiq scheduler (audit G1).
     billing_expire_subscriptions_cron: str = "*/30 * * * *"
     billing_expiration_warnings_cron: str = "0 9 * * *"
     auth_token_cleanup_cron: str = "0 3 * * *"
-    # Cron for the hanging-payment reconciliation job. Runs every ~5 minutes so a
-    # transaction abandoned by the user or left PENDING by a missed callback is
-    # resolved promptly (paid -> completed+credited once; unpaid -> failed) and
-    # money is never left in limbo.
     billing_reconcile_pending_cron: str = "*/5 * * * *"
 
-    # Payment gateway configuration
+
+class _PaymentSettingsMixin(BaseModel):
     zarinpal_merchant_id: str = ""
     zarinpal_sandbox: bool = True
     zarinpal_callback_url: str = ""
     payment_timeout_sec: int = 900
     payment_circuit_breaker_threshold: int = 5
     payment_circuit_breaker_timeout_sec: int = 60
-    # A transaction still in INITIATED/PENDING beyond this many minutes is
-    # considered stale (user abandoned the checkout or a callback was missed) and
-    # is resolved by the reconciliation job: Zarinpal authorities are re-verified
-    # (paid -> completed+credited exactly once; unpaid -> failed, and Zarinpal
-    # auto-refunds the unverified authority within its window), and Bale-wallet
-    # transactions left pending without a successful payment are marked failed
-    # (they were never charged).
     payment_pending_timeout_min: int = 30
-
-    # FX and payment cost configuration for cost observability
-    # 1 USD = this many Iranian Toman (IRR)
     fx_usd_to_irr: float = 200000.0
-    # Payment gateway fee percentage (e.g., 0.02 for 2%)
     payment_gateway_fee_percent: float = 0.0
 
-    # Auth configuration
+
+class _AuthSettingsMixin(BaseModel):
     jwt_secret: str = "change-me-in-production"
     jwt_expiration_hours: int = 24
     miniapp_init_data_max_age_sec: int = 300
-    # Shared secret required by /v1/internal/admin/* (X-Internal-Admin-Token).
-    # Empty (the default) fails closed: every admin request is rejected.
     internal_admin_secret: str = ""
 
-    # Queue configuration for billing
+
+class _BillingWorkerSettingsMixin(BaseModel):
     queue_name_billing_notifications: str = "q.billing.notifications"
     queue_name_intelligence_run: str = "q.intelligence.run"
     billing_worker_concurrency: int = 10
     billing_worker_retry_max: int = 3
     billing_worker_retry_delay_sec: float = 1.0
 
+
+class _MetricsSettingsMixin(BaseModel):
     metrics_db_enabled: bool = True
-    # Optional bearer for GET /metrics scrapes (X-Prometheus-Token header).
     prometheus_token: str = ""
     metrics_flush_interval_sec: int = 10
     metrics_queue_maxsize: int = 10000
 
-    download_temp_dir: str = "/tmp"
 
+class _RetentionSettingsMixin(BaseModel):
+    download_temp_dir: str = "/tmp"
     retention_raw_audio_days: int = 7
     retention_chunks_days: int = 3
     retention_outputs_days: int = 30
     ffmpeg_binary: str = "ffmpeg"
 
-    # AI client configuration
+
+class _AiSettingsMixin(BaseModel):
     ai_api_key: str = ""
     ai_api_base_url: str = "https://api.openai.com/v1"
     ai_model: str = "gpt-4o-mini"
     ai_timeout_sec: int = 120
     ai_max_retries: int = 3
     ai_max_tool_turns: int = 8
+
+class Settings(_AppSettingsMixin, _DatabaseSettingsMixin, _QueueSettingsMixin, _WorkerSettingsMixin, _AsrLimiterSettingsMixin, _StorageSettingsMixin, _ChunkSettingsMixin, _AsrCoreSettingsMixin, _AsrFallbackSettingsMixin, _AsrRetrySettingsMixin, _AsrPipelineSettingsMixin, _AsrCleanupSettingsMixin, _AsrTextGenSettingsMixin, _TextSettingsMixin, _RedisSettingsMixin, _BaleSettingsMixin, _TelegramSettingsMixin, _BillingSettingsMixin, _PaymentSettingsMixin, _AuthSettingsMixin, _BillingWorkerSettingsMixin, _MetricsSettingsMixin, _RetentionSettingsMixin, _AiSettingsMixin, BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -377,6 +330,51 @@ class ConfigValidationError(RuntimeError):
         )
 
 
+def _missing_problem(value: str, message: str) -> str | None:
+    return message if not value.strip() else None
+
+
+def _jwt_problem(settings: Settings) -> str | None:
+    if not settings.jwt_secret.strip() or settings.jwt_secret == INSECURE_JWT_SECRET:
+        return (
+            "jwt_secret uses the insecure default 'change-me-in-production' "
+            "(or is empty); set a strong JWT_SECRET — sessions are forgeable otherwise."
+        )
+    return None
+
+
+def _admin_secret_problem(settings: Settings) -> str | None:
+    admin_secret = settings.internal_admin_secret.strip()
+    if not admin_secret or len(admin_secret) < 16 or admin_secret.lower() == INSECURE_JWT_SECRET:
+        return (
+            "internal_admin_secret is empty or too short/weak; set a strong "
+            "INTERNAL_ADMIN_SECRET (at least 16 characters) — /v1/internal/admin/* "
+            "fails closed without it and would otherwise be forgeable."
+        )
+    return None
+
+
+def _postgres_problem(settings: Settings) -> str | None:
+    if "postgres:postgres@" in settings.postgres_dsn:
+        return "postgres_dsn uses the default 'postgres:postgres' credentials; set a secure POSTGRES_DSN."
+    return None
+
+
+def _rabbitmq_problem(settings: Settings) -> str | None:
+    if "admin:admin@" in settings.rabbitmq_url:
+        return "rabbitmq_url uses the default 'admin:admin' credentials; set a secure RABBITMQ_URL."
+    return None
+
+
+def _s3_problem(settings: Settings) -> str | None:
+    if settings.s3_access_key_id == INSECURE_S3_CREDENTIAL or settings.s3_secret_access_key == INSECURE_S3_CREDENTIAL:
+        return (
+            "S3/object storage uses the default 'minioadmin' credentials; "
+            "set S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY."
+        )
+    return None
+
+
 def collect_critical_config_problems(settings: Settings) -> list[str]:
     """Return every critical config/secret problem for ``settings`` (env-aware).
 
@@ -386,78 +384,38 @@ def collect_critical_config_problems(settings: Settings) -> list[str]:
     """
     if settings.app_env != "prod":
         return []
-
-    problems: list[str] = []
-
-    if not settings.jwt_secret.strip() or settings.jwt_secret == INSECURE_JWT_SECRET:
-        problems.append(
-            "jwt_secret uses the insecure default 'change-me-in-production' "
-            "(or is empty); set a strong JWT_SECRET — sessions are forgeable otherwise."
-        )
-
-    admin_secret = settings.internal_admin_secret.strip()
-    if (
-        not admin_secret
-        or len(admin_secret) < 16
-        or admin_secret.lower() == INSECURE_JWT_SECRET
-    ):
-        problems.append(
-            "internal_admin_secret is empty or too short/weak; set a strong "
-            "INTERNAL_ADMIN_SECRET (at least 16 characters) — /v1/internal/admin/* "
-            "fails closed without it and would otherwise be forgeable."
-        )
-
-    if not settings.bale_bot_token.strip():
-        problems.append(
+    # NOTE: zarinpal_merchant_id is required for BOTH sandbox and live: the
+    # compose defaults previously shipped an empty merchant id with sandbox
+    # enabled, so a "production" stack silently ran against Zarinpal's sandbox
+    # and every real payment failed without any startup warning.
+    checks = [
+        _jwt_problem(settings),
+        _admin_secret_problem(settings),
+        _missing_problem(
+            settings.bale_bot_token,
             "bale_bot_token is empty; set BALE_BOT_TOKEN "
-            "(the internal bale-token auth degrades to an empty shared secret otherwise)."
-        )
-
-    if not settings.zarinpal_merchant_id.strip():
-        # Required for BOTH sandbox and live: the compose defaults previously
-        # shipped an empty merchant id with sandbox enabled, so a "production"
-        # stack silently ran against Zarinpal's sandbox and every real payment
-        # failed without any startup warning.
-        problems.append(
+            "(the internal bale-token auth degrades to an empty shared secret otherwise).",
+        ),
+        _missing_problem(
+            settings.zarinpal_merchant_id,
             "zarinpal_merchant_id is empty; set ZARINPAL_MERCHANT_ID "
-            "(required for sandbox and live payments)."
-        )
-
-    if not settings.zarinpal_callback_url.strip():
-        problems.append(
+            "(required for sandbox and live payments).",
+        ),
+        _missing_problem(
+            settings.zarinpal_callback_url,
             "zarinpal_callback_url is empty; set ZARINPAL_CALLBACK_URL "
-            "(the gateway cannot return users to the mini-app otherwise)."
-        )
-
-    if not settings.bale_payment_provider_token.strip():
-        problems.append(
+            "(the gateway cannot return users to the mini-app otherwise).",
+        ),
+        _missing_problem(
+            settings.bale_payment_provider_token,
             "bale_payment_provider_token is empty; set BALE_PAYMENT_PROVIDER_TOKEN "
-            "(Bale-wallet invoices/pre-checkout cannot be honored otherwise)."
-        )
-
-    if "postgres:postgres@" in settings.postgres_dsn:
-        problems.append(
-            "postgres_dsn uses the default 'postgres:postgres' credentials; "
-            "set a secure POSTGRES_DSN."
-        )
-
-    if "admin:admin@" in settings.rabbitmq_url:
-        problems.append(
-            "rabbitmq_url uses the default 'admin:admin' credentials; "
-            "set a secure RABBITMQ_URL."
-        )
-
-    if (
-        settings.s3_access_key_id == INSECURE_S3_CREDENTIAL
-        or settings.s3_secret_access_key == INSECURE_S3_CREDENTIAL
-    ):
-        problems.append(
-            "S3/object storage uses the default 'minioadmin' credentials; "
-            "set S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY."
-        )
-
-    return problems
-
+            "(Bale-wallet invoices/pre-checkout cannot be honored otherwise).",
+        ),
+        _postgres_problem(settings),
+        _rabbitmq_problem(settings),
+        _s3_problem(settings),
+    ]
+    return [problem for problem in checks if problem is not None]
 
 def validate_critical_config(settings: Settings | None = None) -> None:
     """Fail fast when critical configuration/secrets are missing or insecure.

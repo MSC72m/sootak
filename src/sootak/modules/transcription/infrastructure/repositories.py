@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.contracts import utcnow
+from sootak.common.contracts import parse_json_object, utcnow
 from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import CachePort
 from sootak.modules.transcription.application.transcript_merge import (
@@ -692,7 +692,7 @@ class SqlAlchemyTranscriptionRepository:
             decision = decisions_by_index.get(chunk.chunk_index)
             if decision is None:
                 continue
-            metadata = _quality_metadata_object(chunk.quality_metadata)
+            metadata = parse_json_object(chunk.quality_metadata)
             metadata["merge"] = {
                 "strategy": decision.strategy,
                 "removed_tokens": decision.removed_tokens,
@@ -1153,13 +1153,3 @@ def _to_entity(row: TranscriptionModel) -> Transcription:
         failure_cause=row.failure_cause,
         failure_message=row.failure_message,
     )
-
-
-def _quality_metadata_object(raw: str | None) -> dict[str, object]:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except (TypeError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}

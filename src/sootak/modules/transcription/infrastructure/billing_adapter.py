@@ -23,7 +23,7 @@ from sootak.modules.billing.domain.enums import DeductionReason
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from sootak.modules.billing.application.services import BillingService
+    from sootak.modules.billing.application.credit_service import BillingService
 
 
 logger = logging.getLogger(__name__)

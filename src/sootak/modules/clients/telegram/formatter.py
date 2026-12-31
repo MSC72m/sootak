@@ -16,14 +16,10 @@ __all__ = [
     "_REPLY_KEYBOARD",
     "_STAGE_LABELS",
     "_WELCOME_TEXT",
+    "PlatformStatusFormatter",
     "TelegramNavFormatter",
-    "TelegramStatusFormatter",
     "reply_keyboard",
 ]
-
-
-class TelegramStatusFormatter(PlatformStatusFormatter):
-    pass
 
 
 class TelegramNavFormatter(PlatformNavFormatter):

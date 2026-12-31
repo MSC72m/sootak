@@ -44,6 +44,11 @@ from sootak.app.api.dependencies import get_bale_auth_adapter, get_db_session
 from sootak.app.api.main import app
 import sootak.app.api.routers.bale_payment as bale_payment
 import sootak.app.api.routers.miniapp_billing as miniapp_billing
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+)
+from sootak.app.bootstrap.providers import get_publisher
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.billing.domain.enums import (
     CreditSource,
@@ -67,12 +72,6 @@ from sootak.modules.transcription.infrastructure.billing_adapter import reservat
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_payment_service,
-    build_plan_repository,
-)
-from sootak.platform.container.providers import get_publisher
 from tests.factories.auth_factories import create_valid_bale_init_data
 from tests.factories.billing_factories import create_basic_plan
 

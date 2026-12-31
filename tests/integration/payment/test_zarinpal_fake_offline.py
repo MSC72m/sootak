@@ -31,7 +31,11 @@ import uuid
 import httpx
 import pytest
 
-from sootak.modules.billing.application.payment_service import PaymentService
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_transaction_repository,
+)
 from sootak.modules.billing.domain.enums import (
     PaymentMethod,
     TransactionStatus,
@@ -39,11 +43,6 @@ from sootak.modules.billing.domain.enums import (
 )
 from sootak.modules.billing.infrastructure.payment_adapters import ZarinpalAdapter
 from sootak.modules.billing.infrastructure.payment_gateway import PaymentGatewayError
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_payment_service,
-    build_transaction_repository,
-)
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.payment]
@@ -241,7 +240,6 @@ class TestZarinpalAdapterOffline:
 async def _seed_pending_top_up(session, *, amount_toman: int, credits: int, authority: str) -> str:
     """Insert a user + PENDING Zarinpal top-up transaction; return (user_id)."""
     from sootak.modules.billing.domain.entities import Transaction
-    from sootak.modules.billing.infrastructure.repositories import TransactionRepository
     from sootak.modules.transcription.infrastructure.models import UserModel
 
     user_id = f"bale:{uuid.uuid4().hex[:12]}"
@@ -279,8 +277,6 @@ class TestZarinpalServiceFlowRealDB:
     async def test_verify_100_credits_once_and_persists_ref_id(
         self, harness_db_session
     ) -> None:
-        from sootak.modules.billing.application.services import BillingService
-        from sootak.modules.billing.infrastructure.repositories import TransactionRepository
 
         authority = "S" + "0" * 35
         user_id = await _seed_pending_top_up(
@@ -321,8 +317,6 @@ class TestZarinpalServiceFlowRealDB:
         assert balance2["total_credits"] == 100
 
     async def test_amount_mismatch_fails_closed_no_credit(self, harness_db_session) -> None:
-        from sootak.modules.billing.application.services import BillingService
-        from sootak.modules.billing.infrastructure.repositories import TransactionRepository
 
         authority = "S" + "1" * 35
         user_id = await _seed_pending_top_up(

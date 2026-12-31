@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from sootak.app.bootstrap.billing_adapters import build_billing_repository
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import CreditSource, ReservationState
@@ -55,7 +56,6 @@ from sootak.modules.billing.infrastructure.models import (
     CreditReservationModel,
 )
 from sootak.modules.billing.workers.scheduled_jobs import expire_credits_job
-from sootak.platform.container.billing_adapters import build_billing_repository
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration, pytest.mark.concurrency]

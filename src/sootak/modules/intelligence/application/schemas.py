@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict
 
 from sootak.modules.intelligence.domain.enums import (
     TRANSLATION_LANGUAGES,
-    ChaptersMode,
     IntelligenceOutputType,
     IntelligenceRunSource,
     IntelligenceRunStatus,

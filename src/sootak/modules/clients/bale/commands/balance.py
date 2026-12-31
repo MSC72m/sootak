@@ -5,12 +5,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_billing_service,
     build_plan_repository,
     build_subscription_repository,
 )
+from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
+from sootak.modules.clients.base.formatter import plan_name_persian
 
 
 if TYPE_CHECKING:
@@ -55,7 +56,7 @@ async def handle_balance_command(
     if current_subscription and subscription is not None:
         plan = await plan_repo.get_plan(subscription.plan_id)
         if plan:
-            plan_name = _get_plan_name_persian(plan.tier.value)
+            plan_name = plan_name_persian(plan.tier.value)
         if subscription.expires_at:
             expiration_text = f"\nتاریخ انقضا: {subscription.expires_at.strftime('%Y/%m/%d')}"
 
@@ -94,11 +95,3 @@ async def handle_balance_command(
     )
 
 
-def _get_plan_name_persian(tier: str) -> str:
-    """Get Persian name for plan tier."""
-    names = {
-        "basic": "پایه",
-        "pro": "حرفه‌ای",
-        "enterprise": "سازمانی",
-    }
-    return names.get(tier, tier)

@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from sootak.common.config import get_settings
-from sootak.modules.clients.base.command_service import (
-    PlatformCommandConfig,
-    PlatformCommandService,
+from sootak.modules.clients.base.command_helpers import PlatformCommandConfig
+from sootak.modules.clients.base.command_service import PlatformCommandService
+from sootak.modules.clients.base.publisher import PlatformQueuePublisher
+from sootak.modules.clients.base.worker_services import (
     PlatformDeliveryWorkerService,
     PlatformMediaIngestWorkerService,
     PlatformOrchestrateWorkerService,
 )
-from sootak.modules.clients.base.publisher import PlatformQueuePublisher
 from sootak.modules.clients.telegram.service import TelegramAdapterService
 from sootak.modules.transcription.domain.failures import FailureCause
 
@@ -45,8 +45,9 @@ def _telegram_config() -> PlatformCommandConfig:
     )
 
 
-class TelegramOrchestrateWorkerService(PlatformOrchestrateWorkerService):
-    pass
+# Platform is detected from the publisher in the base __init__; no Telegram-specific
+# behavior exists to override, so this name is a plain alias.
+TelegramOrchestrateWorkerService = PlatformOrchestrateWorkerService
 
 
 class TelegramDeliveryWorkerService(PlatformDeliveryWorkerService):

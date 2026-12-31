@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from sootak.app.api.schemas import GetTranscriptionResponse
 from sootak.modules.transcription.application.errors import RetryableWorkerError
-from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.application.schemas import GetTranscriptionResponse
+from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.application.worker_services import TranscribeChunkWorkerService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus

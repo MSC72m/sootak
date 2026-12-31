@@ -96,10 +96,9 @@ class ReadinessProbe:
 # Individual dependency checks
 # --------------------------------------------------------------------------- #
 async def check_postgres(engine: AsyncEngine) -> DependencyStatus:
-    from sqlalchemy import text
+    from sootak.app.bootstrap.db import init_database
 
-    async with engine.connect() as connection:
-        await connection.execute(text("SELECT 1"))
+    await init_database(engine)
     return DependencyStatus("postgres", healthy=True)
 
 
@@ -144,8 +143,8 @@ async def check_s3(storage: Any, *, bucket: str) -> DependencyStatus:
 
 def build_default_probe() -> ReadinessProbe:
     """Build the production readiness probe from app settings + composition root."""
+    from sootak.app.bootstrap.providers import get_storage
     from sootak.common.config import get_settings
-    from sootak.platform.container.providers import get_storage
     from sootak.platform.db.session import engine
 
     settings = get_settings()

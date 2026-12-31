@@ -1,7 +1,8 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from math import ceil
 
 from sootak.common.async_runtime import gather_with_fanout_limit
+from sootak.common.clock import ClockPort, SystemClock
 from sootak.common.config import get_settings
 from sootak.common.errors import InternalError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
@@ -30,9 +31,11 @@ class UploadService:
         *,
         repository: TranscriptionRepository,
         storage: UploadStoragePort,
+        clock: ClockPort | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
+        self._clock: ClockPort = clock if clock is not None else SystemClock()
         self._settings = get_settings()
 
     async def _load_upload_session_or_404(self, *, upload_id: str) -> UploadSession:
@@ -59,7 +62,8 @@ class UploadService:
             case _:
                 pass
 
-    async def initiate(self, *, data: InitiateUploadInput) -> InitiateUploadOutput:
+    @staticmethod
+    def _validate_initiate_input(data: InitiateUploadInput) -> None:
         if data.source_channel.value not in ALLOWED_SOURCE_CHANNELS:
             allowed = "|".join(channel.value for channel in SourceChannel)
             raise ValidationError(f"source_channel must be one of {allowed}")
@@ -67,6 +71,30 @@ class UploadService:
             raise ValidationError("size_bytes must be greater than zero")
         if not data.filename:
             raise ValidationError("filename is required")
+
+    def _existing_upload_output(self, upload_id: str, session: UploadSession) -> InitiateUploadOutput:
+        return InitiateUploadOutput(
+            upload_id=upload_id,
+            status=UploadStatus.UPLOADING,
+            progress_percentage=session.progress_percentage,
+            object_key=session.object_key,
+            multipart_upload_id=session.multipart_upload_id,
+            total_parts=session.total_parts,
+            expires_at=self._clock.now() + timedelta(seconds=self._settings.s3_presign_expire_sec),
+            complete_url=f"/v1/uploads/{upload_id}/complete",
+        )
+
+    def _total_parts_for(self, data: InitiateUploadInput) -> int:
+        part_size_bytes = self._settings.s3_upload_multipart_chunksize_mb * 1024 * 1024
+        total_parts = ceil(data.size_bytes / part_size_bytes)
+        if total_parts <= 0:
+            raise ValidationError("could not determine multipart part count")
+        if total_parts > self._settings.s3_max_upload_parts:
+            raise ValidationError("file too large for configured multipart limits")
+        return total_parts
+
+    async def initiate(self, *, data: InitiateUploadInput) -> InitiateUploadOutput:
+        self._validate_initiate_input(data)
 
         upload_id = new_id("upl")
         user_id = data.user_id or new_id("usr")
@@ -81,37 +109,22 @@ class UploadService:
                 session = await self._repository.get_upload_session(upload_id=existing_upload_id)
                 if session is None:
                     raise NotFoundError("upload session not found")
-                return InitiateUploadOutput(
-                    upload_id=existing_upload_id,
-                    status=UploadStatus.UPLOADING,
-                    progress_percentage=session.progress_percentage,
-                    object_key=session.object_key,
-                    multipart_upload_id=session.multipart_upload_id,
-                    total_parts=session.total_parts,
-                    expires_at=datetime.now(tz=UTC)
-                    + timedelta(seconds=self._settings.s3_presign_expire_sec),
-                    complete_url=f"/v1/uploads/{existing_upload_id}/complete",
-                )
+                return self._existing_upload_output(existing_upload_id, session)
 
         object_key = self._storage.build_raw_audio_key(
             upload_id=upload_id,
             filename=data.filename,
         )
-        part_size_bytes = self._settings.s3_upload_multipart_chunksize_mb * 1024 * 1024
-        total_parts = ceil(data.size_bytes / part_size_bytes)
-        if total_parts <= 0:
-            raise ValidationError("could not determine multipart part count")
-        if total_parts > self._settings.s3_max_upload_parts:
-            raise ValidationError("file too large for configured multipart limits")
+        total_parts = self._total_parts_for(data)
 
         metadata = {
             "job-id": upload_id,
             "user-id": user_id,
             "artifact-type": "raw",
-            "created-at": datetime.now(tz=UTC).isoformat(),
+            "created-at": self._clock.now().isoformat(),
         }
 
-        multipart_upload_id = await self._create_multipart_upload(
+        multipart_upload_id = await self._storage.create_multipart_upload(
             key=object_key,
             content_type=data.content_type,
             metadata=metadata,
@@ -146,19 +159,9 @@ class UploadService:
             current = await self._repository.get_upload_session(upload_id=idempotent_upload_id)
             if current is None:
                 raise NotFoundError("upload session not found")
-            return InitiateUploadOutput(
-                upload_id=idempotent_upload_id,
-                status=UploadStatus.UPLOADING,
-                progress_percentage=current.progress_percentage,
-                object_key=current.object_key,
-                multipart_upload_id=current.multipart_upload_id,
-                total_parts=current.total_parts,
-                expires_at=datetime.now(tz=UTC)
-                + timedelta(seconds=self._settings.s3_presign_expire_sec),
-                complete_url=f"/v1/uploads/{idempotent_upload_id}/complete",
-            )
+            return self._existing_upload_output(idempotent_upload_id, current)
 
-        expires_at = datetime.now(tz=UTC) + timedelta(seconds=self._settings.s3_presign_expire_sec)
+        expires_at = self._clock.now() + timedelta(seconds=self._settings.s3_presign_expire_sec)
         return InitiateUploadOutput(
             upload_id=upload_id,
             status=UploadStatus.UPLOADING,
@@ -212,6 +215,32 @@ class UploadService:
 
         return SignUploadPartsOutput(upload_id=upload_id, parts=signed)
 
+    @staticmethod
+    def _validate_complete_parts(data: CompleteUploadInput, total_parts: int) -> None:
+        if not data.parts:
+            raise ValidationError("parts are required")
+        if len(data.parts) > total_parts:
+            raise ValidationError("too many parts")
+        unique_parts = {part.part_number for part in data.parts}
+        if len(unique_parts) != len(data.parts):
+            raise ValidationError("duplicate part_number in parts")
+        if any(part.part_number <= 0 or part.part_number > total_parts for part in data.parts):
+            raise ValidationError("parts contain out-of-range part_number")
+
+    async def _complete_storage_multipart(self, *, data: CompleteUploadInput, session: UploadSession) -> None:
+        try:
+            await self._storage.complete_multipart_upload(
+                key=session.object_key,
+                multipart_upload_id=session.multipart_upload_id,
+                parts=data.parts,
+            )
+        except ValidationError as exc:
+            await self._repository.fail_upload_session(upload_id=data.upload_id, message=str(exc))
+            raise ValidationError("upload completion failed; verify uploaded parts and etags") from exc
+        except InternalError as exc:
+            await self._repository.fail_upload_session(upload_id=data.upload_id, message=str(exc))
+            raise
+
     async def complete(self, *, data: CompleteUploadInput) -> CompleteUploadOutput:
         session = await self._load_upload_session_or_404(upload_id=data.upload_id)
         await self._assert_completable(session=session)
@@ -224,18 +253,9 @@ class UploadService:
                 progress_percentage=100,
             )
 
-        if not data.parts:
-            raise ValidationError("parts are required")
-
         total_parts = session.total_parts
         expected_size = session.expected_size_bytes
-        if len(data.parts) > total_parts:
-            raise ValidationError("too many parts")
-        unique_parts = {part.part_number for part in data.parts}
-        if len(unique_parts) != len(data.parts):
-            raise ValidationError("duplicate part_number in parts")
-        if any(part.part_number <= 0 or part.part_number > total_parts for part in data.parts):
-            raise ValidationError("parts contain out-of-range part_number")
+        self._validate_complete_parts(data, total_parts)
 
         if total_parts > 1:
             uploaded_parts = len(data.parts)
@@ -249,24 +269,7 @@ class UploadService:
         if len(data.parts) != total_parts:
             raise ValidationError("all parts must be provided to complete upload")
 
-        try:
-            await self._storage.complete_multipart_upload(
-                key=session.object_key,
-                multipart_upload_id=session.multipart_upload_id,
-                parts=data.parts,
-            )
-        except ValidationError as exc:
-            await self._repository.fail_upload_session(
-                upload_id=data.upload_id,
-                message=str(exc),
-            )
-            raise ValidationError("upload completion failed; verify uploaded parts and etags") from exc
-        except InternalError as exc:
-            await self._repository.fail_upload_session(
-                upload_id=data.upload_id,
-                message=str(exc),
-            )
-            raise
+        await self._complete_storage_multipart(data=data, session=session)
 
         await self._repository.set_upload_progress_from_parts(
             upload_id=data.upload_id,
@@ -321,19 +324,6 @@ class UploadService:
             upload_id=upload_id,
             status=updated.status,
             progress_percentage=updated.progress_percentage,
-        )
-
-    async def _create_multipart_upload(
-        self,
-        *,
-        key: str,
-        content_type: str,
-        metadata: dict[str, str],
-    ) -> str:
-        return await self._storage.create_multipart_upload(
-            key=key,
-            content_type=content_type,
-            metadata=metadata,
         )
 
     async def _safe_abort_multipart_upload(

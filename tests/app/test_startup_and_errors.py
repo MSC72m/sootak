@@ -7,7 +7,7 @@ import pytest
 from sootak.app.api.error_handlers import register_error_handlers
 from sootak.app.bootstrap.db import init_database
 from sootak.modules.transcription.infrastructure.models import UploadSessionModel
-from sootak.platform.storage.bootstrap import ensure_bucket_exists
+from sootak.platform.storage.s3 import S3Storage
 
 
 class _FakeConnection:
@@ -65,7 +65,7 @@ class _FakeClientContext:
         del exc_type, exc, tb
 
 
-class _FakeStorage:
+class _FakeStorage(S3Storage):
     def __init__(self, *, missing: bool) -> None:
         self._settings = type("Settings", (), {"s3_bucket_name": "sootak-audio"})()
         self.client = _FakeS3Client(missing=missing)
@@ -87,7 +87,7 @@ async def test_init_database_pings_database() -> None:
 async def test_ensure_bucket_exists_creates_missing_bucket() -> None:
     storage = _FakeStorage(missing=True)
 
-    await ensure_bucket_exists(storage=storage)  # type: ignore[arg-type]
+    await storage.ensure_bucket_exists()
 
     assert storage.client.head_calls == ["sootak-audio"]
     assert storage.client.created_buckets == ["sootak-audio"]

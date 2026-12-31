@@ -11,6 +11,7 @@ from sootak.modules.audio_chunking.manifest import build_manifest, write_manifes
 from sootak.modules.audio_chunking.media import NormalizedWav, normalize_media_to_wav
 from sootak.modules.audio_chunking.planner import ChunkRecord, build_chunk_plan
 from sootak.modules.audio_chunking.silero import SileroVadSegmenter
+from sootak.modules.audio_chunking.speech_gate import SpeechGateDecision, evaluate_speech_gate
 
 
 class AudioChunkingService:
@@ -102,3 +103,21 @@ class AudioChunkingService:
                 pass
 
         return plan, chunk_paths, manifest_path, analysis_path, timings_ms
+
+    def evaluate_speech_gate(self, file_path: str) -> SpeechGateDecision | None:
+        """Run the RMS speech gate on a chunk WAV (sync; called via to_thread)."""
+        try:
+            reader = NormalizedWav(file_path)
+            samples = reader.read_range(start_sec=0.0, end_sec=reader.duration_sec)
+            return evaluate_speech_gate(
+                samples,
+                sample_rate=reader.sample_rate,
+                window_ms=self._settings.asr_speech_gate_window_ms,
+                silence_rms=self._settings.asr_speech_gate_silence_rms,
+                window_rms=self._settings.asr_speech_gate_window_rms,
+                window_peak=self._settings.asr_speech_gate_window_peak,
+                strong_rms=self._settings.asr_speech_gate_strong_rms,
+            )
+        except (OSError, ValueError, EOFError):
+            # A gate failure must never block transcription; fall through to ASR.
+            return None

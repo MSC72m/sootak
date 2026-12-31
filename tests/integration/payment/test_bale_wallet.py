@@ -10,8 +10,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_transaction_repository,
+)
 from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import (
     CreditSource,
     PaymentMethod,
@@ -27,15 +31,7 @@ from sootak.modules.billing.infrastructure.payment_adapters import (
     TOMAN_TO_RIAL,
     BaleWalletAdapter,
 )
-from sootak.modules.billing.infrastructure.repositories import (
-    TransactionRepository,
-)
 from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_payment_service,
-    build_transaction_repository,
-)
 
 
 # Select these into the payment-gateway suite (`pytest -m payment`); the

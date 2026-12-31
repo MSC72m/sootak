@@ -12,8 +12,14 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_subscription_repository,
+    build_transaction_repository,
+)
+from sootak.modules.billing.application.credit_service import BillingService
 from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import (
     CreditSource,
     SubscriptionStatus,
@@ -28,17 +34,7 @@ from sootak.modules.billing.infrastructure.payment_adapters import (
     BaleWalletAdapter,
     ZarinpalAdapter,
 )
-from sootak.modules.billing.infrastructure.repositories import (
-    SubscriptionRepository,
-    TransactionRepository,
-)
 from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_payment_service,
-    build_subscription_repository,
-    build_transaction_repository,
-)
 
 
 @pytest.fixture

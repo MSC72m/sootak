@@ -5,11 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_billing_service,
 )
+from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 
 
 class TestBillingServiceAddCredits:

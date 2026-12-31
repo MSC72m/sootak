@@ -3,17 +3,6 @@ from datetime import datetime
 import logging
 from typing import Literal
 
-from sootak.app.api.schemas import (
-    CancelTranscriptionResponse,
-    CreateTranscriptionRequest,
-    CreateTranscriptionResponse,
-    GetTranscriptionResponse,
-    PartialDeltaResponse,
-    PartialResponse,
-    PollUrls,
-    ResultResponse,
-    TranscriptionProgress,
-)
 from sootak.common.config import get_settings
 from sootak.common.contracts import utcnow
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
@@ -32,6 +21,18 @@ from sootak.modules.transcription.application.errors import (
     InsufficientCreditsError,
     SubscriptionRequiredError,
 )
+from sootak.modules.transcription.application.schemas import (
+    CancelTranscriptionResponse,
+    CreateTranscriptionRequest,
+    CreateTranscriptionResponse,
+    GetTranscriptionResponse,
+    PartialDeltaResponse,
+    PartialResponse,
+    PollUrls,
+    ResultResponse,
+    TranscriptionProgress,
+)
+from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import (
     SourceChannel,
     TranscriptionStatus,
@@ -44,6 +45,16 @@ from sootak.modules.transcription.infrastructure.billing_adapter import (
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class UploadedSessionContext:
+    user_id: str
+    source_channel: SourceChannel
+    object_key: str
+    transcription_id: str | None
+    expected_size_bytes: int = 0
+    content_type: str = ""
 
 
 class TranscriptionService:
@@ -103,38 +114,30 @@ class TranscriptionService:
         )
         return max(1.0, float(max(0, int(expected_size_bytes))) / bytes_per_sec)
 
-    async def create_transcription(
+    async def _linked_replay_response(self, linked_transcription_id: str | None) -> CreateTranscriptionResponse | None:
+        """Return the already-created transcription for a linked upload session."""
+        if linked_transcription_id is None:
+            return None
+        entity = await self._repository.get_by_id(linked_transcription_id)
+        if entity is not None and entity.status in {
+            TranscriptionStatus.QUEUED,
+            TranscriptionStatus.PROCESSING,
+            TranscriptionStatus.PARTIAL_AVAILABLE,
+            TranscriptionStatus.COMPLETED,
+            TranscriptionStatus.FAILED,
+        }:
+            return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
+        return None
+
+    async def _post_create_replay_response(
         self,
         *,
-        data: CreateTranscriptionRequest,
-        idempotency_key: str | None,
-    ) -> CreateTranscriptionResponse:
-        upload_id = data.upload_id
-        language_hint = data.language_hint
-        upload_context = await self._get_uploaded_session(upload_id=upload_id)
-        session_source_channel = upload_context.source_channel
-        linked_transcription_id = upload_context.transcription_id
-        if linked_transcription_id is not None:
-            entity = await self._repository.get_by_id(linked_transcription_id)
-            if entity is not None and entity.status in {
-                TranscriptionStatus.QUEUED,
-                TranscriptionStatus.PROCESSING,
-                TranscriptionStatus.PARTIAL_AVAILABLE,
-                TranscriptionStatus.COMPLETED,
-                TranscriptionStatus.FAILED,
-            }:
-                return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
-
-        requested_transcription_id = linked_transcription_id or new_id("trn")
-        effective_idempotency_key = idempotency_key or f"upload_session:{upload_id}"
-        entity = await self._repository.create(
-            transcription_id=requested_transcription_id,
-            user_id=upload_context.user_id,
-            source_channel=session_source_channel,
-            audio_object_key=upload_context.object_key,
-            status=TranscriptionStatus.QUEUED,
-            idempotency_key=effective_idempotency_key,
-        )
+        entity: Transcription,
+        upload_id: str,
+        requested_transcription_id: str,
+        linked_transcription_id: str | None,
+    ) -> CreateTranscriptionResponse | None:
+        """Resolve the attach race / replay cases after row creation."""
         attached_transcription_id = await self._repository.attach_upload_session_to_transcription(
             upload_id=upload_id,
             transcription_id=entity.id,
@@ -143,14 +146,10 @@ class TranscriptionService:
             attached = await self._repository.get_by_id(attached_transcription_id)
             if attached is not None:
                 return self._create_response(
-                    entity_id=attached.id,
-                    status=attached.status,
-                    created_at=attached.created_at,
+                    entity_id=attached.id, status=attached.status, created_at=attached.created_at
                 )
-
         if linked_transcription_id is not None or entity.id != requested_transcription_id:
             return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
-
         if entity.status in {
             TranscriptionStatus.PROCESSING,
             TranscriptionStatus.PARTIAL_AVAILABLE,
@@ -158,8 +157,9 @@ class TranscriptionService:
             TranscriptionStatus.FAILED,
         }:
             return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
+        return None
 
-        trace_id = new_id("trc")
+    async def _reserve_billing(self, *, entity: Transcription, upload_context: UploadedSessionContext, trace_id: str) -> None:
         # Pre-paid reservation (Req 8.1): reserve estimated credits before the
         # job is queued. If the balance is insufficient the job is rejected and
         # the just-created row is canceled so no unpaid work is ever dispatched.
@@ -199,6 +199,16 @@ class TranscriptionService:
                 str(exc.args[0]) if exc.args else "An active or grace subscription is required"
             ) from exc
 
+    async def _publish_created(
+        self,
+        *,
+        entity: Transcription,
+        upload_context: UploadedSessionContext,
+        session_source_channel: SourceChannel,
+        language_hint: str | None,
+        trace_id: str,
+        upload_id: str,
+    ) -> None:
         await self._repository.append_event(
             event=TranscriptionEvent.job_created(
                 transcription_id=entity.id,
@@ -209,7 +219,6 @@ class TranscriptionService:
                 upload_id=upload_id,
             )
         )
-
         await self._queue_publisher.publish_prepare(
             transcription_id=entity.id,
             user_id=upload_context.user_id,
@@ -233,6 +242,50 @@ class TranscriptionService:
                 force=True,
             )
 
+    async def create_transcription(
+        self,
+        *,
+        data: CreateTranscriptionRequest,
+        idempotency_key: str | None,
+    ) -> CreateTranscriptionResponse:
+        upload_id = data.upload_id
+        language_hint = data.language_hint
+        upload_context = await self._get_uploaded_session(upload_id=upload_id)
+        session_source_channel = upload_context.source_channel
+        linked_transcription_id = upload_context.transcription_id
+        if (replay := await self._linked_replay_response(linked_transcription_id)) is not None:
+            return replay
+
+        requested_transcription_id = linked_transcription_id or new_id("trn")
+        effective_idempotency_key = idempotency_key or f"upload_session:{upload_id}"
+        entity = await self._repository.create(
+            transcription_id=requested_transcription_id,
+            user_id=upload_context.user_id,
+            source_channel=session_source_channel,
+            audio_object_key=upload_context.object_key,
+            status=TranscriptionStatus.QUEUED,
+            idempotency_key=effective_idempotency_key,
+        )
+        if (
+            replay := await self._post_create_replay_response(
+                entity=entity,
+                upload_id=upload_id,
+                requested_transcription_id=requested_transcription_id,
+                linked_transcription_id=linked_transcription_id,
+            )
+        ) is not None:
+            return replay
+
+        trace_id = new_id("trc")
+        await self._reserve_billing(entity=entity, upload_context=upload_context, trace_id=trace_id)
+        await self._publish_created(
+            entity=entity,
+            upload_context=upload_context,
+            session_source_channel=session_source_channel,
+            language_hint=language_hint,
+            trace_id=trace_id,
+            upload_id=upload_id,
+        )
         return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
     async def get_status(self, transcription_id: str) -> GetTranscriptionResponse:
@@ -488,13 +541,3 @@ class TranscriptionService:
                 trace_id=trace_id,
             )
         return len(chunks)
-
-
-@dataclass(slots=True)
-class UploadedSessionContext:
-    user_id: str
-    source_channel: SourceChannel
-    object_key: str
-    transcription_id: str | None
-    expected_size_bytes: int = 0
-    content_type: str = ""

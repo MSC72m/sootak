@@ -12,9 +12,9 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from sootak.modules.clients.base.contracts import (
-    AdapterSignedPartPort,
     RequestStage,
     RequestStatusView,
+    SignedPartView,
     display_progress,
 )
 from sootak.platform.metrics.store import get_metrics_store
@@ -270,22 +270,23 @@ class PlatformBackendApiClient:
             "single_speaker_mode": False,
             "user_id": user_id,
         }
-        response = await self._request(
+        response = await self._authed_request(
             "POST",
             "/v1/uploads/initiate",
             json=payload,
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id, user_id=user_id)),
+            chat_id=chat_id,
+            user_id=user_id,
         )
         return InitiateUploadResponse.model_validate(response.json())
 
     async def sign_upload_parts(
         self, *, upload_id: str, total_parts: int, chat_id: str | None = None
-    ) -> list[AdapterSignedPartPort]:
-        response = await self._request(
+    ) -> list[SignedPartView]:
+        response = await self._authed_request(
             "POST",
             f"/v1/uploads/{upload_id}/parts/sign",
             json={"part_numbers": list(range(1, total_parts + 1))},
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         body = SignPartsResponse.model_validate(response.json())
         return list(body.parts)
@@ -293,11 +294,11 @@ class PlatformBackendApiClient:
     async def report_upload_progress(
         self, *, upload_id: str, uploaded_parts: int, chat_id: str | None = None
     ) -> None:
-        await self._request(
+        await self._authed_request(
             "POST",
             f"/v1/uploads/{upload_id}/progress",
             json={"uploaded_parts": uploaded_parts},
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
 
     async def complete_upload(
@@ -307,17 +308,17 @@ class PlatformBackendApiClient:
         completed_parts: list[dict[str, object]],
         chat_id: str | None = None,
     ) -> None:
-        await self._request(
+        await self._authed_request(
             "POST",
             f"/v1/uploads/{upload_id}/complete",
             json={"parts": completed_parts},
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
 
     async def create_transcription(
         self, *, upload_id: str, chat_id: str | None = None
     ) -> StartTranscriptionResponse:
-        response = await self._request(
+        response = await self._authed_request(
             "POST",
             "/v1/transcriptions",
             json={
@@ -325,17 +326,17 @@ class PlatformBackendApiClient:
                 "language_hint": "fa",
                 "single_speaker_mode": False,
             },
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         return StartTranscriptionResponse.model_validate(response.json())
 
     async def get_transcription_status(
         self, *, transcription_id: str, chat_id: str | None = None
     ) -> RequestStatusView:
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}",
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         payload = TranscriptionStatusPayload.model_validate(response.json())
 
@@ -363,10 +364,10 @@ class PlatformBackendApiClient:
         self, *, transcription_id: str, chat_id: str | None = None
     ) -> None:
         started = time.monotonic()
-        await self._request(
+        await self._authed_request(
             "POST",
             f"/v1/transcriptions/{transcription_id}/cancel",
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         await metrics_store.record(
             metric_name="adapter_cancel_latency_ms",
@@ -377,10 +378,10 @@ class PlatformBackendApiClient:
     async def get_transcription_result_text(
         self, *, transcription_id: str, chat_id: str | None = None
     ) -> str | None:
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/result",
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         if response.status_code == 409:
             return None
@@ -398,11 +399,11 @@ class PlatformBackendApiClient:
         chat_id: str | None = None,
     ) -> tuple[int, str | None]:
         started = time.monotonic()
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/partial",
             params={"since_revision": max(0, since_revision)},
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         await metrics_store.record(
             metric_name="adapter_partial_fetch_latency_ms",
@@ -420,11 +421,11 @@ class PlatformBackendApiClient:
     async def create_summary(
         self, *, transcription_id: str, chat_id: str, style: str = "short"
     ) -> str:
-        response = await self._request(
+        response = await self._authed_request(
             "POST",
             f"/v1/transcriptions/{transcription_id}/summary",
             json={"style": style, "source": "chatbot"},
-            headers=await self._auth_headers(chat_id),
+            chat_id=chat_id,
         )
         body = CreateSummaryResponse.model_validate(response.json())
         return body.status
@@ -432,21 +433,21 @@ class PlatformBackendApiClient:
     async def get_summary_text(
         self, *, transcription_id: str, chat_id: str, style: str = "short"
     ) -> tuple[str, str | None, str | None, str | None]:
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/summary",
             params={"style": style},
-            headers=await self._auth_headers(chat_id),
+            chat_id=chat_id,
         )
         body = SummaryResultPayload.model_validate(response.json())
         return body.status, body.text, body.error_code, body.error_message
 
     async def create_tasks(self, *, transcription_id: str, chat_id: str) -> str:
-        response = await self._request(
+        response = await self._authed_request(
             "POST",
             f"/v1/transcriptions/{transcription_id}/tasks",
             json={"source": "chatbot"},
-            headers=await self._auth_headers(chat_id),
+            chat_id=chat_id,
         )
         body = CreateTasksResponse.model_validate(response.json())
         return body.status
@@ -454,10 +455,10 @@ class PlatformBackendApiClient:
     async def get_tasks(
         self, *, transcription_id: str, chat_id: str
     ) -> tuple[str, list[str] | None, str | None, str | None, str | None]:
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/tasks",
-            headers=await self._auth_headers(chat_id),
+            chat_id=chat_id,
         )
         body = TasksResultPayload.model_validate(response.json())
         return body.status, body.tasks, body.text, body.error_code, body.error_message
@@ -465,11 +466,11 @@ class PlatformBackendApiClient:
     async def create_translation(
         self, *, transcription_id: str, chat_id: str, target_language: str = "en"
     ) -> str:
-        response = await self._request(
+        response = await self._authed_request(
             "POST",
             f"/v1/transcriptions/{transcription_id}/translation",
             json={"target_language": target_language, "source": "chatbot"},
-            headers=await self._auth_headers(chat_id),
+            chat_id=chat_id,
         )
         body = CreateTranslationResponse.model_validate(response.json())
         return body.status
@@ -477,11 +478,11 @@ class PlatformBackendApiClient:
     async def get_translation_text(
         self, *, transcription_id: str, chat_id: str, target_language: str = "en"
     ) -> tuple[str, str | None, str | None, str | None]:
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/translation",
             params={"target_language": target_language},
-            headers=await self._auth_headers(chat_id),
+            chat_id=chat_id,
         )
         body = TranslationResultPayload.model_validate(response.json())
         return body.status, body.text, body.error_code, body.error_message
@@ -494,11 +495,11 @@ class PlatformBackendApiClient:
         chat_id: str | None = None,
     ) -> tuple[int, int, str | None, str | None]:
         started = time.monotonic()
-        response = await self._request(
+        response = await self._authed_request(
             "GET",
             f"/v1/transcriptions/{transcription_id}/partial-delta",
             params={"since_revision": max(0, since_revision)},
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+            chat_id=chat_id,
         )
         await metrics_store.record(
             metric_name="adapter_partial_fetch_latency_ms",
@@ -525,25 +526,29 @@ class PlatformBackendApiClient:
     async def _try_get_partial_preview(
         self, *, transcription_id: str, chat_id: str | None = None
     ) -> str | None:
-        started = time.monotonic()
-        response = await self._request(
-            "GET",
-            f"/v1/transcriptions/{transcription_id}/partial",
-            params={"since_revision": 0},
-            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id)),
+        _revision, text = await self.get_transcription_partial_text(
+            transcription_id=transcription_id, since_revision=0, chat_id=chat_id
         )
-        await metrics_store.record(
-            metric_name="adapter_partial_fetch_latency_ms",
-            value=max(0.0, (time.monotonic() - started) * 1000.0),
-            tags={"platform": self._config.platform, "status": str(response.status_code)},
+        return text
+
+    async def _authed_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        chat_id: str | None,
+        json: dict[str, object] | None = None,
+        params: dict[str, str | int | float | bool | None] | None = None,
+        user_id: str | None = None,
+    ) -> httpx.Response:
+        """Authenticated request: resolve identity + mint/cache bearer token."""
+        return await self._request(
+            method,
+            path,
+            json=json,
+            params=params,
+            headers=await self._auth_headers(self._resolve_auth_chat_id(chat_id, user_id=user_id)),
         )
-        if response.status_code == 204:
-            return None
-        body = TranscriptionPartialPayload.model_validate(response.json())
-        text = body.text
-        if not isinstance(text, str) or not text.strip():
-            return None
-        return text[:_PARTIAL_TEXT_MAX_CHARS]
 
     async def _request(
         self,

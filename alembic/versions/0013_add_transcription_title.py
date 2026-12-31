@@ -7,7 +7,6 @@ Create Date: 2024-06-01 12:00:00.000000
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 
 revision = '0013_add_transcription_title'

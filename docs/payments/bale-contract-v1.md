@@ -98,4 +98,4 @@ The `provider_token` is read from config as `bale_payment_provider_token`
 `BillingConfig` DTO, and consumed by `BaleWalletAdapter`
 (`self._provider_token = self._settings.bale_payment_provider_token`), which is
 composed into the `PaymentService` registry via `build_payment_service` in the
-composition root (`src/sootak/platform/container/billing_adapters.py`).
+composition root (`src/sootak/app/bootstrap/billing_adapters.py`).

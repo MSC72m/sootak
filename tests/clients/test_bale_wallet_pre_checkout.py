@@ -29,6 +29,11 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from sootak.app.bootstrap.billing_adapters import (
+    billing_clock,
+    build_billing_service,
+    build_plan_repository,
+)
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import Plan
 from sootak.modules.billing.domain.enums import PlanTier
@@ -39,11 +44,6 @@ from sootak.modules.clients.bale import worker_services
 from sootak.modules.clients.bale.delivery import BaleDelivery
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import BaleCommandService
-from sootak.platform.container.billing_adapters import (
-    billing_clock,
-    build_billing_service,
-    build_plan_repository,
-)
 
 
 if TYPE_CHECKING:

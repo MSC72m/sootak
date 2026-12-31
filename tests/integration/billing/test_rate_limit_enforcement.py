@@ -23,16 +23,16 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sootak.app.bootstrap.billing_adapters import (
+    billing_clock,
+    billing_id_generator,
+)
 from sootak.modules.billing.application.entitlement_service import (
     EntitlementService,
     RateLimitExceededError,
 )
 from sootak.modules.billing.domain.ports import BillingConfig
 from sootak.modules.billing.infrastructure.rate_limiter import RedisRateLimiter
-from sootak.platform.container.billing_adapters import (
-    billing_clock,
-    billing_id_generator,
-)
 from sootak.platform.redis.client import RedisClient
 
 

@@ -14,10 +14,10 @@ import uuid
 
 import pytest
 
-from sootak.modules.billing.application.services import BillingService
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_billing_service,
 )
+from sootak.modules.billing.application.credit_service import BillingService
 from tests.billing.regressions.conftest import read_source, seed_user
 
 
@@ -29,7 +29,7 @@ def test_bug09_billing_service_has_an_event_publisher() -> None:
     sig = inspect.signature(BillingService.__init__)
     params = set(sig.parameters)
     has_publisher_param = any("publish" in p or "event" in p for p in params)
-    source = read_source("modules/billing/application/services.py")
+    source = read_source("modules/billing/application/credit_service.py")
     # A real publish call — not just constructing the event object and dropping it.
     publishes = any(tok in source for tok in ("publish(", ".publish_event", "_event_publisher.publish"))
     assert has_publisher_param or publishes, (
@@ -40,7 +40,7 @@ def test_bug09_billing_service_has_an_event_publisher() -> None:
 
 def test_bug10_low_balance_deduction_enqueues_a_notification() -> None:
     """BUG-10: the low-balance path must enqueue/deliver a notification, not just log a TODO."""
-    source = read_source("modules/billing/application/services.py")
+    source = read_source("modules/billing/application/credit_service.py")
     assert "TODO: Publish event to notification queue" not in source, (
         "_check_low_balance_internal still only logs; it must enqueue a low-balance notification"
     )

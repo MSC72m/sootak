@@ -8,7 +8,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.modules.billing.application.services import BillingService
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+)
+from sootak.modules.billing.application.credit_service import BillingService
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.infrastructure.models import (
@@ -18,9 +21,6 @@ from sootak.modules.billing.infrastructure.models import (
     TransactionModel,
 )
 from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-)
 from tests.factories.billing_factories import (
     create_active_subscription,
     create_completed_transaction,

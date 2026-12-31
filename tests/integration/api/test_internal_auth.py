@@ -21,8 +21,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from sootak.app.api.dependencies import get_auth_service, get_db_session
+from sootak.app.api.main import app
 from sootak.app.api.routers.internal_auth import _verify_internal_token
-from sootak.app.main import app
 from sootak.common.config import get_settings
 
 

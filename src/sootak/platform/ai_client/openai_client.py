@@ -155,17 +155,8 @@ class OpenAIChatClient(AIClient):
         return cast(dict[str, Any], fmt)
 
 
-def _strict(s: dict[str, Any]) -> None:
-    """Make a JSON schema compliant with OpenAI structured-outputs strict mode.
-
-    Strict mode requires EVERY property to be listed in ``required``, and
-    fields that are genuinely optional must be declared nullable
-    (``anyOf: [T, null]``). Pydantic omits defaulted fields from ``required``
-    (e.g. ``TaskItem(owner: str | None = None)``), so such schemas were
-    rejected with HTTP 400 on every call.
-    """
-    s["additionalProperties"] = False
-
+def _strict_properties(s: dict[str, Any]) -> None:
+    """Mark every property required; genuinely-optional ones become nullable."""
     properties = s.get("properties")
     if isinstance(properties, dict) and properties:
         originally_required = set(s.get("required") or [])
@@ -178,6 +169,9 @@ def _strict(s: dict[str, Any]) -> None:
                 s["properties"][name] = {
                     "anyOf": [prop if "anyOf" not in prop else {"type": prop.get("type", "string")}, {"type": "null"}],
                 }
+
+
+def _strict_property_children(s: dict[str, Any]) -> None:
     for p in (s.get("properties") or {}).values():
         if isinstance(p, dict):
             if p.get("type") == "object":
@@ -189,6 +183,11 @@ def _strict(s: dict[str, Any]) -> None:
                     if sub.get("type") == "object":
                         sub.setdefault("additionalProperties", False)
                     _strict(sub)
+
+
+def _strict_children(s: dict[str, Any]) -> None:
+    """Recurse into nested property/item/combinator subschemas."""
+    _strict_property_children(s)
     if isinstance(s.get("items"), dict):
         _strict(s["items"])
     for k in ("anyOf", "oneOf", "allOf"):
@@ -196,6 +195,18 @@ def _strict(s: dict[str, Any]) -> None:
             if isinstance(sub, dict):
                 _strict(sub)
 
+def _strict(s: dict[str, Any]) -> None:
+    """Make a JSON schema compliant with OpenAI structured-outputs strict mode.
+
+    Strict mode requires EVERY property to be listed in ``required``, and
+    fields that are genuinely optional must be declared nullable
+    (``anyOf: [T, null]``). Pydantic omits defaulted fields from ``required``
+    (e.g. ``TaskItem(owner: str | None = None)``), so such schemas were
+    rejected with HTTP 400 on every call.
+    """
+    s["additionalProperties"] = False
+    _strict_properties(s)
+    _strict_children(s)
 
 def _api_err(exc: APIStatusError) -> None:
     sc = exc.status_code

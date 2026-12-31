@@ -4,7 +4,6 @@ import math
 import wave
 
 import numpy as np
-import pytest
 
 from sootak.modules.audio_chunking.config import ChunkConfig
 from sootak.modules.audio_chunking.exporter import export_chunks_from_wav

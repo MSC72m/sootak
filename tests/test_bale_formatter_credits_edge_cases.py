@@ -3,8 +3,8 @@
 from datetime import UTC, datetime
 from unittest.mock import patch
 
-from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
+from sootak.modules.clients.base.formatter import PlatformStatusFormatter
 
 
 class TestCreditDeductionEdgeCases:
@@ -12,7 +12,7 @@ class TestCreditDeductionEdgeCases:
 
     def test_credits_with_different_cost_per_minute(self):
         """Test that credit calculation respects configured cost per minute."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # Mock different cost per minute
         with patch('sootak.modules.clients.base.formatter.get_settings') as mock_settings:
@@ -42,7 +42,7 @@ class TestCreditDeductionEdgeCases:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         lines = text.split('\n')
@@ -68,7 +68,7 @@ class TestCreditDeductionEdgeCases:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should not show credits
@@ -87,7 +87,7 @@ class TestCreditDeductionEdgeCases:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show credits for completed chunks
@@ -97,7 +97,7 @@ class TestCreditDeductionEdgeCases:
 
     def test_large_number_of_chunks(self):
         """Test credit calculation with large number of chunks."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # 100 chunks = 3000 seconds = 50 minutes
         # At 10 credits per minute, should be 500 credits
@@ -112,7 +112,7 @@ class TestCreditDeductionEdgeCases:
 
     def test_single_chunk(self):
         """Test credit calculation with single chunk."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # 1 chunk = 30 seconds = 0.5 minutes
         # At 10 credits per minute, should be 5 credits
@@ -127,7 +127,7 @@ class TestCreditDeductionEdgeCases:
 
     def test_partial_chunk_completion(self):
         """Test credit calculation with partial chunk completion."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # 3 out of 10 chunks done
         credits, minutes = formatter._calculate_credits_used(
@@ -143,7 +143,7 @@ class TestCreditDeductionEdgeCases:
 
     def test_completed_uses_total_not_done(self):
         """Test that completed stage uses chunk_total, not chunk_done."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         # Completed with all chunks done
         credits_all, _ = formatter._calculate_credits_used(
@@ -175,7 +175,7 @@ class TestCreditDeductionEdgeCases:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         _, markup = formatter.render_status_card(view=view)
 
         # Should have refresh and cancel buttons
@@ -196,7 +196,7 @@ class TestCreditDeductionEdgeCases:
             updated_at_iso=datetime.now(UTC).isoformat(),
         )
 
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
         text, _ = formatter.render_status_card(view=view)
 
         # Should show 1.5 minutes with one decimal place
@@ -204,7 +204,7 @@ class TestCreditDeductionEdgeCases:
 
     def test_credits_shown_for_all_processing_stages(self):
         """Test that credits are shown for all processing-related stages."""
-        formatter = BaleStatusFormatter()
+        formatter = PlatformStatusFormatter()
 
         processing_stages = [
             RequestStage.PROCESSING,

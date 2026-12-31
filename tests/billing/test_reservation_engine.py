@@ -30,6 +30,9 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_repository,
+)
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import CreditSource, ReservationState
@@ -37,10 +40,6 @@ from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
     CreditLedgerModel,
     CreditReservationModel,
-)
-from sootak.modules.billing.infrastructure.repositories import BillingRepository
-from sootak.platform.container.billing_adapters import (
-    build_billing_repository,
 )
 
 

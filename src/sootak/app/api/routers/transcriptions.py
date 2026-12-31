@@ -19,15 +19,6 @@ from sootak.app.api.dependencies import (
     get_translation_service,
     require_transcription_owner,
 )
-from sootak.app.api.schemas import (
-    CancelTranscriptionResponse,
-    CreateTranscriptionRequest,
-    CreateTranscriptionResponse,
-    GetTranscriptionResponse,
-    PartialDeltaResponse,
-    PartialResponse,
-    ResultResponse,
-)
 from sootak.modules.intelligence.application.schemas import (
     CreateSummaryRequest,
     CreateSummaryResponse,
@@ -45,7 +36,16 @@ from sootak.modules.intelligence.application.services import (
     TranslationService,
 )
 from sootak.modules.intelligence.domain.enums import SummaryMode
-from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.application.schemas import (
+    CancelTranscriptionResponse,
+    CreateTranscriptionRequest,
+    CreateTranscriptionResponse,
+    GetTranscriptionResponse,
+    PartialDeltaResponse,
+    PartialResponse,
+    ResultResponse,
+)
+from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )

@@ -12,14 +12,13 @@ from __future__ import annotations
 import logging
 import resource
 import time
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.api.dependencies import get_db_metrics_store, get_db_session
-from sootak.app.api.readiness import DependencyStatus
 from sootak.common.config import (  # noqa: TC001 - FastAPI DI resolves annotations at runtime
     Settings,
     get_settings,

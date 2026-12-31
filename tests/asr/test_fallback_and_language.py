@@ -2,9 +2,8 @@
 
 import pytest
 
-from sootak.platform.asr.contracts import AsrTranscriptionResult
-from sootak.platform.asr.fallback import AllProvidersFailedError, FallbackAsrAdapter
-from sootak.platform.asr.language import base_language_code
+from sootak.platform.asr.contracts import AsrTranscriptionResult, base_language_code
+from sootak.platform.asr.factory import AllProvidersFailedError, FallbackAsrAdapter
 
 
 @pytest.mark.parametrize(

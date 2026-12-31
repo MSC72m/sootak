@@ -100,7 +100,6 @@ class BillingService:
         source: CreditSource,
         transaction_id: str | None = None,
         expiration_days: int | None = None,
-        metadata: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> CreditBalance:
         """
@@ -112,7 +111,6 @@ class BillingService:
             source: Source of credits
             transaction_id: Related transaction ID
             expiration_days: Days until credits expire (None = never)
-            metadata: Optional metadata
             idempotency_key: Deterministic idempotency key. When omitted, a stable
                 key is derived from ``user_id``/``source``/``transaction_id``. There
                 is NO random fallback — a repeated add with the same effective key
@@ -179,7 +177,6 @@ class BillingService:
             reason: Reason for deduction
             idempotency_key: Idempotency key for deduplication
             reference_id: Related reference ID (e.g., transcription_id)
-            metadata: Optional metadata
 
         Returns:
             Updated credit balance
@@ -432,16 +429,6 @@ class BillingService:
             for entry in entries
         ]
 
-    async def get_usage_history(
-        self,
-        user_id: str,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list[dict[str, Any]]:
-        """Get user's usage history (placeholder - will be implemented with usage events)."""
-        # This will be implemented when we create the usage event worker
-        return []
-
     async def check_low_balance(self, user_id: str) -> dict[str, Any] | None:
         """
         Check if user has low balance and return warning details.
@@ -527,7 +514,6 @@ class BillingService:
             source=CreditSource.WELCOME,
             transaction_id=None,
             expiration_days=expiration_days,
-            metadata={"welcome_grant": True},
             idempotency_key=idempotency_key,
         )
 

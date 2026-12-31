@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from sootak.common.errors import ConflictError, NotFoundError
-from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.value_objects import UploadSession

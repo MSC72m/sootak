@@ -10,7 +10,7 @@ from sootak.modules.clients.base.nav_service import PlatformNavService
 if TYPE_CHECKING:
     from sootak.modules.clients.base.contracts import (
         AdapterDeliveryPort,
-        AdapterStateStorePort,
+        NavStatePort,
     )
 from sootak.modules.clients.telegram.formatter import TelegramNavFormatter
 
@@ -21,7 +21,7 @@ class TelegramNavService(PlatformNavService):
         *,
         platform: str,
         delivery: AdapterDeliveryPort,
-        state_store: AdapterStateStorePort,
+        state_store: NavStatePort,
     ) -> None:
         super().__init__(
             platform=platform,

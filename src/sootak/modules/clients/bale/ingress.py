@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
@@ -38,9 +38,15 @@ if TYPE_CHECKING:
 
 __all__ = [
     "_BOT_COMMANDS",
+    "AiErrorKind",
+    "_ai_error_message",
+    "_ai_error_toast",
     "_build_bot",
+    "_classify_ai_error",
     "_dispatcher",
+    "_handle_ai_callback_error",
     "_oversized_media_message",
+    "_process_media",
     "_register_bot_commands",
     "_resolve_filename",
     "main",
@@ -61,83 +67,99 @@ def _build_bot() -> Bot:
     )
 
 
-def _register_bale_payment_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
-    command_service = cast(BaleCommandService, command_service)
-    @dp.callback_query(F.data.startswith("purchase_plan:"))
-    async def on_purchase_plan(callback: CallbackQuery) -> None:
+def _plan_purchase_handler(
+    command_service: BaleCommandService,
+    *,
+    method_name: str,
+    preparing_toast: str,
+    error_log: str,
+    error_toast: str,
+    error_text: str,
+) -> Any:
+    """Build the callback handler for one plan-purchase prefix (shared shape)."""
+
+    async def handler(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
             return
-        await _safe_callback_answer(callback, "در حال آماده‌سازی پرداخت")
+        await _safe_callback_answer(callback, preparing_toast)
         chat_id = str(callback.message.chat.id)
         plan_id = callback.data.split(":", 1)[1]
         try:
-            await command_service.choose_payment_method(chat_id=chat_id, plan_id=plan_id)
+            await getattr(command_service, method_name)(chat_id=chat_id, plan_id=plan_id)
         except Exception:
-            logger.exception(f"Error preparing purchase for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در آماده‌سازی پرداخت")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در آماده‌سازی پرداخت. لطفاً دوباره تلاش کنید.",
-            )
+            logger.exception(f"{error_log} chat_id={chat_id}")
+            await _safe_callback_answer(callback, error_toast)
+            await command_service.send_error_message(chat_id=chat_id, text=error_text)
 
-    @dp.callback_query(F.data.startswith("pay_zp:"))
-    async def on_pay_zarinpal(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
-            return
-        await _safe_callback_answer(callback, "در حال ایجاد لینک پرداخت")
-        chat_id = str(callback.message.chat.id)
-        plan_id = callback.data.split(":", 1)[1]
-        try:
-            await command_service.purchase_plan_zarinpal(chat_id=chat_id, plan_id=plan_id)
-        except Exception:
-            logger.exception(f"Error initiating Zarinpal purchase for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در ایجاد لینک پرداخت")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در ایجاد لینک پرداخت. لطفاً دوباره تلاش کنید.",
-            )
+    return handler
 
-    @dp.callback_query(F.data.startswith("pay_bw:"))
-    async def on_pay_bale_wallet(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
-            return
-        await _safe_callback_answer(callback, "در حال ارسال فاکتور")
-        chat_id = str(callback.message.chat.id)
-        plan_id = callback.data.split(":", 1)[1]
-        try:
-            await command_service.purchase_plan_bale_wallet(chat_id=chat_id, plan_id=plan_id)
-        except Exception:
-            logger.exception(f"Error initiating Bale wallet purchase for chat_id={chat_id}")
-            await _safe_callback_answer(callback, "خطا در ارسال فاکتور")
-            await command_service.send_error_message(
-                chat_id=chat_id,
-                text="خطا در ارسال فاکتور پرداخت. لطفاً دوباره تلاش کنید.",
-            )
 
+def _register_plan_purchase_handlers(dp: Dispatcher, command_service: BaleCommandService) -> None:
+    variants = [
+        (
+            "purchase_plan:",
+            "choose_payment_method",
+            "در حال آماده‌سازی پرداخت",
+            "Error preparing purchase for",
+            "خطا در آماده‌سازی پرداخت",
+            "خطا در آماده‌سازی پرداخت. لطفاً دوباره تلاش کنید.",
+        ),
+        (
+            "pay_zp:",
+            "purchase_plan_zarinpal",
+            "در حال ایجاد لینک پرداخت",
+            "Error initiating Zarinpal purchase for",
+            "خطا در ایجاد لینک پرداخت",
+            "خطا در ایجاد لینک پرداخت. لطفاً دوباره تلاش کنید.",
+        ),
+        (
+            "pay_bw:",
+            "purchase_plan_bale_wallet",
+            "در حال ارسال فاکتور",
+            "Error initiating Bale wallet purchase for",
+            "خطا در ارسال فاکتور",
+            "خطا در ارسال فاکتور پرداخت. لطفاً دوباره تلاش کنید.",
+        ),
+    ]
+    for prefix, method_name, toast, error_log, error_toast, error_text in variants:
+        handler = _plan_purchase_handler(
+            command_service,
+            method_name=method_name,
+            preparing_toast=toast,
+            error_log=error_log,
+            error_toast=error_toast,
+            error_text=error_text,
+        )
+        dp.callback_query(F.data.startswith(prefix))(handler)
+
+
+def _register_topup_handlers(dp: Dispatcher, command_service: BaleCommandService) -> None:
     @dp.callback_query(F.data == "show_topups")
     async def on_show_topups(callback: CallbackQuery) -> None:
         if callback.message is not None:
             await _safe_callback_answer(callback, "در حال نمایش بسته‌ها")
             await command_service.show_topups(chat_id=str(callback.message.chat.id))
 
-    @dp.callback_query(F.data.startswith("topup:"))
-    async def on_topup(callback: CallbackQuery) -> None:
-        if callback.message is not None and callback.data:
-            await _safe_callback_answer(callback, "انتخاب روش پرداخت")
-            await command_service.choose_topup_payment_method(chat_id=str(callback.message.chat.id), credits=int(callback.data.split(":", 1)[1]))
+    def _topup_handler(method_name: str, toast: str) -> Any:
+        async def handler(callback: CallbackQuery) -> None:
+            if callback.message is not None and callback.data:
+                await _safe_callback_answer(callback, toast)
+                await getattr(command_service, method_name)(
+                    chat_id=str(callback.message.chat.id),
+                    credits=int(callback.data.split(":", 1)[1]),
+                )
 
-    @dp.callback_query(F.data.startswith("topup_zp:"))
-    async def on_topup_zp(callback: CallbackQuery) -> None:
-        if callback.message is not None and callback.data:
-            await _safe_callback_answer(callback, "در حال ایجاد لینک پرداخت")
-            await command_service.purchase_topup_zarinpal(chat_id=str(callback.message.chat.id), credits=int(callback.data.split(":", 1)[1]))
+        return handler
 
-    @dp.callback_query(F.data.startswith("topup_bw:"))
-    async def on_topup_bw(callback: CallbackQuery) -> None:
-        if callback.message is not None and callback.data:
-            await _safe_callback_answer(callback, "در حال ارسال فاکتور")
-            await command_service.purchase_topup_bale_wallet(chat_id=str(callback.message.chat.id), credits=int(callback.data.split(":", 1)[1]))
+    for prefix, method_name, toast in [
+        ("topup:", "choose_topup_payment_method", "انتخاب روش پرداخت"),
+        ("topup_zp:", "purchase_topup_zarinpal", "در حال ایجاد لینک پرداخت"),
+        ("topup_bw:", "purchase_topup_bale_wallet", "در حال ارسال فاکتور"),
+    ]:
+        dp.callback_query(F.data.startswith(prefix))(_topup_handler(method_name, toast))
 
+
+def _register_wallet_handlers(dp: Dispatcher, command_service: BaleCommandService) -> None:
     @dp.pre_checkout_query()
     async def on_pre_checkout_query(pre_checkout_query: PreCheckoutQuery) -> None:
         """Handle pre-checkout query for Bale Wallet payments."""
@@ -152,7 +174,6 @@ def _register_bale_payment_handlers(dp: Dispatcher, command_service: PlatformCom
         """Handle successful payment from Bale Wallet."""
         if message.successful_payment is None:
             return
-
         chat_id = str(message.chat.id)
         try:
             await command_service.handle_successful_payment(
@@ -162,6 +183,12 @@ def _register_bale_payment_handlers(dp: Dispatcher, command_service: PlatformCom
         except Exception as exc:
             logger.error(f"Error handling successful payment: {exc}")
 
+
+def _register_bale_payment_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
+    bale_service = cast(BaleCommandService, command_service)
+    _register_plan_purchase_handlers(dp, bale_service)
+    _register_topup_handlers(dp, bale_service)
+    _register_wallet_handlers(dp, bale_service)
 
 
 # Persian command menu shown in the client's command picker. Without this the

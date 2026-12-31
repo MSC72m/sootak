@@ -28,18 +28,20 @@ import pytest_asyncio
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from sootak.app.api.schemas import CreateTranscriptionRequest
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_repository,
+    build_billing_service,
+)
 from sootak.common.ids import new_id
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.enums import CreditSource, ReservationState
 from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
     CreditLedgerModel,
     CreditReservationModel,
 )
-from sootak.modules.billing.infrastructure.repositories import BillingRepository
 from sootak.modules.transcription.application.errors import InsufficientCreditsError
-from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.application.schemas import CreateTranscriptionRequest
+from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.application.worker_services import (
     TranscribeChunkWorkerService,
 )
@@ -55,10 +57,6 @@ from sootak.modules.transcription.infrastructure.billing_adapter import (
 )
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
-)
-from sootak.platform.container.billing_adapters import (
-    build_billing_repository,
-    build_billing_service,
 )
 
 

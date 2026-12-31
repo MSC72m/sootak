@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 import re
-from typing import Any
 
+from sootak.common.contracts import parse_json_object
 from sootak.modules.transcription.application.transcript_text import normalize_transcript
 
 
@@ -132,7 +131,7 @@ def _merge_text_only(chunks: list[ChunkTranscript]) -> MergeResult:
 
 
 def _timed_words(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
-    metadata = _metadata_object(chunk.quality_metadata)
+    metadata = parse_json_object(chunk.quality_metadata)
     asr = metadata.get("asr")
     if not isinstance(asr, dict):
         return []
@@ -161,7 +160,7 @@ def _timed_words(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
 
 
 def _timed_segments(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
-    metadata = _metadata_object(chunk.quality_metadata)
+    metadata = parse_json_object(chunk.quality_metadata)
     asr = metadata.get("asr")
     if not isinstance(asr, dict):
         return []
@@ -181,16 +180,6 @@ def _timed_segments(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
         if text and end_sec >= start_sec:
             segments.append((text, start_sec, end_sec))
     return segments
-
-
-def _metadata_object(raw: str | None) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except (TypeError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _remove_duplicate_prefix(previous_text: str, current_text: str) -> tuple[str, int]:

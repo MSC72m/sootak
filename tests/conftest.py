@@ -11,14 +11,9 @@ import os
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from sootak.common.config import get_settings
-from sootak.modules.billing.infrastructure.base import BillingBase  # billing owns its own metadata
-import sootak.modules.billing.infrastructure.models
-import sootak.modules.intelligence.infrastructure.models
-import sootak.modules.transcription.infrastructure.models  # register tables on Base.metadata
-from sootak.platform.db.base import Base
 
 
 # Real Docker-backed integration/e2e harness fixtures (spec Req 10.1).

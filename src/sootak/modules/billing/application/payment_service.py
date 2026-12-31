@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.modules.billing.application.services import BillingService
+from sootak.modules.billing.application.credit_service import BillingService
 from sootak.modules.billing.domain.entities import (
     DowngradeNotAllowedError,
     Subscription,
@@ -110,7 +110,7 @@ class PaymentService:
 
         # Register the explicitly injected payment gateways. There is no
         # implicit fallback: the composition root builds and wires the concrete
-        # adapters (see ``sootak.platform.container.billing_adapters``).
+        # adapters (see ``sootak.app.bootstrap.billing_adapters``).
         self._gateways: dict[str, PaymentGatewayPort] = {}
         for gateway in payment_gateways.values():
             self._register_gateway(gateway)
@@ -753,6 +753,95 @@ class PaymentService:
         finally:
             self._session.commit = real_commit  # type: ignore[method-assign]
 
+    async def _lock_and_check_transaction(self, transaction: Transaction) -> object | None:
+        """Lock the row and re-check status under the lock (exactly-once gate).
+
+        Returns the locked row, or ``None`` when already COMPLETED (duplicate
+        callback — caller returns without crediting again).
+        """
+        locked = await self._lock_transaction_row(transaction.id)
+        if locked is None:
+            raise ValueError(f"Transaction not found: {transaction.id}")
+        if locked.status == TransactionStatus.COMPLETED.value:
+            logger.info(
+                f"Transaction already completed (duplicate callback ignored): {transaction.id}"
+            )
+            return None
+        if locked.status == TransactionStatus.REFUNDED.value:
+            # Money was returned to the user (ops action); crediting again would
+            # give away free credits.
+            raise ValueError(f"Transaction {transaction.id} is REFUNDED; refusing to complete it")
+        # INITIATED/PENDING are the normal completion states. FAILED is also
+        # allowed through deliberately: the reconciliation sweep may have
+        # failed a stale transaction before a late-but-genuine callback (or a
+        # delayed successful_payment) arrived — the charge really happened, so
+        # honoring it here is the money-safe outcome.
+        return locked
+
+    async def _settle_transaction(
+        self, transaction: Transaction, locked: Any, gateway_response: dict[str, Any]
+    ) -> tuple[Any, Any, str | None, datetime | None]:
+        """Credits + subscription + status flip as one atomic (flush-only) unit."""
+        completion_action: str | None = None
+        expires_at: datetime | None = None
+        balance = None
+        plan = None
+        async with self._atomic_settlement():
+            if transaction.type == TransactionType.TOP_UP:
+                balance = await self._billing_service.add_credits(
+                    user_id=transaction.user_id,
+                    amount=transaction.credits_added,
+                    source=CreditSource.TOP_UP,
+                    transaction_id=transaction.id,
+                    expiration_days=self._settings.billing_topup_credits_expire_days,
+                )
+            elif transaction.plan_id:
+                plan = await self._plan_repo.get_plan(transaction.plan_id)
+                if plan is None:
+                    raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
+                balance = await self._billing_service.add_credits(
+                    user_id=transaction.user_id,
+                    amount=transaction.credits_added,
+                    source=CreditSource.SUBSCRIPTION,
+                    transaction_id=transaction.id,
+                    expiration_days=plan.validity_period_days,
+                )
+                # Create or update subscription (same atomic unit).
+                completion_action, expires_at = await self._create_or_update_subscription(
+                    user_id=transaction.user_id, plan=plan, transaction_id=transaction.id
+                )
+            # Flip status LAST on successful settlements only.
+            locked.status = TransactionStatus.COMPLETED.value
+            locked.completed_at = self._clock.now()
+            locked.payment_gateway_response = gateway_response
+            ref_id = gateway_response.get("ref_id")
+            if ref_id is not None:
+                locked.ref_id = str(ref_id)
+            locked.updated_at = self._clock.now()
+        return balance, plan, completion_action, expires_at
+
+    async def _record_payment_cost(self, transaction: Transaction) -> None:
+        if not self._usage_cost_recorder:
+            return
+        try:
+            payment_method = transaction.payment_method.value
+            gateway_fee = int(transaction.amount_toman * self._settings.payment_gateway_fee_percent)
+            await self._usage_cost_recorder.record(
+                user_id=transaction.user_id,
+                idempotency_key=f"cost:payment:{transaction.id}",
+                feature_type="payment",
+                provider=payment_method,
+                model=payment_method,
+                reference_id=transaction.id,
+                payment_amount_toman=transaction.amount_toman,
+                payment_gateway_fee_toman=gateway_fee,
+                credits_purchased=transaction.credits_added,
+                credits_charged=0,  # Payment adds credits, doesn't charge
+                cost_toman=float(transaction.amount_toman),
+            )
+        except Exception:
+            logger.exception("Failed to record payment cost for %s", transaction.id)
+
     async def _complete_transaction(
         self, transaction: Transaction, gateway_response: dict[str, Any]
     ) -> PaymentCompletion | None:
@@ -769,100 +858,21 @@ class PaymentService:
             Completion details if this call performed the completion; ``None`` if
             the transaction was already completed by a concurrent/duplicate callback.
         """
-        # Lock the row and re-check status under the lock (exactly-once gate).
-        locked = await self._lock_transaction_row(transaction.id)
+        locked = await self._lock_and_check_transaction(transaction)
         if locked is None:
-            raise ValueError(f"Transaction not found: {transaction.id}")
-        if locked.status == TransactionStatus.COMPLETED.value:
-            logger.info(
-                f"Transaction already completed (duplicate callback ignored): {transaction.id}"
-            )
             return None
-        if locked.status == TransactionStatus.REFUNDED.value:
-            # Money was returned to the user (ops action); crediting again would
-            # give away free credits.
-            raise ValueError(
-                f"Transaction {transaction.id} is REFUNDED; refusing to complete it"
-            )
-        # INITIATED/PENDING are the normal completion states. FAILED is also
-        # allowed through deliberately: the reconciliation sweep may have
-        # failed a stale transaction before a late-but-genuine callback (or a
-        # delayed successful_payment) arrived — the charge really happened, so
-        # honoring it here is the money-safe outcome.
-
         try:
             # Credits + subscription + status as one atomic unit. Each reused
             # helper's mid-flow commit is redirected to flush so the row lock is
             # held until the single real commit below.
-            completion_action: str | None = None
-            expires_at: datetime | None = None
-            balance = None
-            plan = None
-            async with self._atomic_settlement():
-                if transaction.type == TransactionType.TOP_UP:
-                    balance = await self._billing_service.add_credits(
-                        user_id=transaction.user_id,
-                        amount=transaction.credits_added,
-                        source=CreditSource.TOP_UP,
-                        transaction_id=transaction.id,
-                        expiration_days=self._settings.billing_topup_credits_expire_days,
-                        metadata={"type": TransactionType.TOP_UP.value},
-                    )
-                elif transaction.plan_id:
-                    plan = await self._plan_repo.get_plan(transaction.plan_id)
-                    if plan is None:
-                        raise ValueError(f"Plan not found for transaction: {transaction.plan_id}")
-
-                    balance = await self._billing_service.add_credits(
-                        user_id=transaction.user_id,
-                        amount=transaction.credits_added,
-                        source=CreditSource.SUBSCRIPTION,
-                        transaction_id=transaction.id,
-                        expiration_days=plan.validity_period_days,
-                        metadata={
-                            "plan_id": plan.id,
-                            "plan_name": plan.name,
-                        },
-                    )
-
-                    # Create or update subscription (same atomic unit).
-                    completion_action, expires_at = await self._create_or_update_subscription(
-                        user_id=transaction.user_id, plan=plan, transaction_id=transaction.id
-                    )
-
-                # Flip status LAST on successful settlements only.
-                locked.status = TransactionStatus.COMPLETED.value
-                locked.completed_at = self._clock.now()
-                locked.payment_gateway_response = gateway_response
-                ref_id = gateway_response.get("ref_id")
-                if ref_id is not None:
-                    locked.ref_id = str(ref_id)
-                locked.updated_at = self._clock.now()
-
+            balance, plan, completion_action, expires_at = await self._settle_transaction(
+                transaction, locked, gateway_response
+            )
             # Single atomic commit — persists credits + subscription + status
             # together and releases the FOR UPDATE lock.
             await self._session.commit()
-
             # Record payment cost for usage ledger (after commit succeeds)
-            if self._usage_cost_recorder:
-                try:
-                    payment_method = transaction.payment_method.value
-                    gateway_fee = int(transaction.amount_toman * self._settings.payment_gateway_fee_percent)
-                    await self._usage_cost_recorder.record(
-                        user_id=transaction.user_id,
-                        idempotency_key=f"cost:payment:{transaction.id}",
-                        feature_type="payment",
-                        provider=payment_method,
-                        model=payment_method,
-                        reference_id=transaction.id,
-                        payment_amount_toman=transaction.amount_toman,
-                        payment_gateway_fee_toman=gateway_fee,
-                        credits_purchased=transaction.credits_added,
-                        credits_charged=0,  # Payment adds credits, doesn't charge
-                        cost_toman=float(transaction.amount_toman),
-                    )
-                except Exception:
-                    logger.exception("Failed to record payment cost for %s", transaction.id)
+            await self._record_payment_cost(transaction)
         except Exception:
             # Fail closed: roll back the whole settlement (releasing the lock) so
             # no partial credit is persisted; the transaction stays PENDING and

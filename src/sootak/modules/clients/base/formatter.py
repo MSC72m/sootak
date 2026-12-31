@@ -13,6 +13,14 @@ from sootak.modules.clients.base.contracts import (
 )
 
 
+_PLAN_NAMES_PERSIAN = {"basic": "پایه", "pro": "حرفه‌ای", "enterprise": "سازمانی"}
+
+
+def plan_name_persian(tier: str) -> str:
+    """Persian display name for a billing plan tier (falls back to the tier)."""
+    return _PLAN_NAMES_PERSIAN.get(tier, tier)
+
+
 class BaseStatusFormatter:
     stage_labels: ClassVar[dict[RequestStage, str]] = {}
     title_text: ClassVar[str] = "درخواست رونویسی"

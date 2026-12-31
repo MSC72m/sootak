@@ -48,7 +48,7 @@ async def process_payment_completion(
     logger.info(f"Processing payment completion: transaction_id={transaction_id}")
 
     # Create payment service through the composition root.
-    from sootak.platform.container.billing_adapters import build_payment_service
+    from sootak.app.bootstrap.billing_adapters import build_payment_service
 
     payment_service = build_payment_service(session)
 

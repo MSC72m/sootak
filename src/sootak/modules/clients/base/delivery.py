@@ -147,6 +147,51 @@ class PlatformDelivery(AdapterDeliveryPort):
     def _is_permanent_error(exc: Exception) -> bool:
         return exc.__class__.__name__ in _PERMANENT_TELEGRAM_ERROR_NAMES
 
+    async def _record_delivery_metric(self, operation: str, result: str) -> None:
+        await metrics_store.record(
+            metric_name="adapter_delivery_error_rate",
+            value=1.0 if result != "ok" else 0.0,
+            tags={"platform": self._platform, "operation": operation, "result": result},
+        )
+
+    async def _raise_permanent(self, exc: Exception, operation: str, chat_id: str, message_id: str | None) -> None:
+        """Record/alert a permanent rejection, then raise AdapterDeliveryPermanentError."""
+        await self._record_delivery_metric(operation, "permanent_error")
+        logger.info(
+            f"{self._platform} delivery permanently rejected",
+            extra={
+                "trace_id": "n/a",
+                "chat_id": chat_id,
+                "transcription_id": "n/a",
+                "message_id": message_id or "n/a",
+                "operation": operation,
+                "error_type": exc.__class__.__name__,
+            },
+        )
+        await metrics_store.record(
+            metric_name="operational_alert_total",
+            value=1.0,
+            tags={
+                "alert_type": f"{self._platform}_delivery_permanent_rejection",
+                "chat_id": chat_id,
+                "operation": operation,
+            },
+        )
+        raise AdapterDeliveryPermanentError(str(exc)) from exc
+
+    async def _record_final_failure(self, operation: str, chat_id: str, message_id: str | None) -> None:
+        await self._record_delivery_metric(operation, "error")
+        logger.warning(
+            f"{self._platform} delivery failed",
+            extra={
+                "trace_id": "n/a",
+                "chat_id": chat_id,
+                "transcription_id": "n/a",
+                "message_id": message_id or "n/a",
+                "operation": operation,
+            },
+        )
+
     async def _run_with_retry(
         self,
         *,
@@ -160,85 +205,19 @@ class PlatformDelivery(AdapterDeliveryPort):
         for attempt in range(1, self._retry_policy.max_attempts + 1):
             try:
                 result = await call()
-                await metrics_store.record(
-                    metric_name="adapter_delivery_error_rate",
-                    value=0.0,
-                    tags={"platform": self._platform, "operation": operation, "result": "ok"},
-                )
+                await self._record_delivery_metric(operation, "ok")
                 return result
-            except TimeoutError as exc:
-                last_error = exc
-            except OSError as exc:
-                last_error = exc
-            except TelegramNetworkError as exc:
-                last_error = exc
-            except RuntimeError as exc:
-                if operation == "edit_message" and "not modified" in str(exc).lower():
-                    return None
-                if self._is_permanent_error(exc):
-                    await metrics_store.record(
-                        metric_name="adapter_delivery_error_rate",
-                        value=1.0,
-                        tags={
-                            "platform": self._platform,
-                            "operation": operation,
-                            "result": "permanent_error",
-                        },
-                    )
-                    logger.info(
-                        f"{self._platform} delivery permanently rejected",
-                        extra={
-                            "trace_id": "n/a",
-                            "chat_id": chat_id,
-                            "transcription_id": "n/a",
-                            "message_id": message_id or "n/a",
-                            "operation": operation,
-                            "error_type": exc.__class__.__name__,
-                        },
-                    )
-                    await metrics_store.record(
-                        metric_name="operational_alert_total",
-                        value=1.0,
-                        tags={
-                            "alert_type": f"{self._platform}_delivery_permanent_rejection",
-                            "chat_id": chat_id,
-                            "operation": operation,
-                        },
-                    )
-                    raise AdapterDeliveryPermanentError(str(exc)) from exc
+            except (TimeoutError, OSError, TelegramNetworkError) as exc:
                 last_error = exc
             except Exception as exc:
+                if (
+                    isinstance(exc, RuntimeError)
+                    and operation == "edit_message"
+                    and "not modified" in str(exc).lower()
+                ):
+                    return None
                 if self._is_permanent_error(exc):
-                    await metrics_store.record(
-                        metric_name="adapter_delivery_error_rate",
-                        value=1.0,
-                        tags={
-                            "platform": self._platform,
-                            "operation": operation,
-                            "result": "permanent_error",
-                        },
-                    )
-                    logger.info(
-                        f"{self._platform} delivery permanently rejected",
-                        extra={
-                            "trace_id": "n/a",
-                            "chat_id": chat_id,
-                            "transcription_id": "n/a",
-                            "message_id": message_id or "n/a",
-                            "operation": operation,
-                            "error_type": exc.__class__.__name__,
-                        },
-                    )
-                    await metrics_store.record(
-                        metric_name="operational_alert_total",
-                        value=1.0,
-                        tags={
-                            "alert_type": f"{self._platform}_delivery_permanent_rejection",
-                            "chat_id": chat_id,
-                            "operation": operation,
-                        },
-                    )
-                    raise AdapterDeliveryPermanentError(str(exc)) from exc
+                    await self._raise_permanent(exc, operation, chat_id, message_id)
                 last_error = exc
 
             if attempt < self._retry_policy.max_attempts:
@@ -246,21 +225,7 @@ class PlatformDelivery(AdapterDeliveryPort):
                 delay_sec = min(self._retry_policy.max_delay_sec, delay_sec * 2)
 
         if last_error is not None:
-            await metrics_store.record(
-                metric_name="adapter_delivery_error_rate",
-                value=1.0,
-                tags={"platform": self._platform, "operation": operation, "result": "error"},
-            )
-            logger.warning(
-                f"{self._platform} delivery failed",
-                extra={
-                    "trace_id": "n/a",
-                    "chat_id": chat_id,
-                    "transcription_id": "n/a",
-                    "message_id": message_id or "n/a",
-                    "operation": operation,
-                },
-            )
+            await self._record_final_failure(operation, chat_id, message_id)
             raise last_error
         raise RuntimeError(f"{operation} failed without error context")
 

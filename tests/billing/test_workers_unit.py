@@ -78,7 +78,7 @@ async def test_payment_worker_transaction_not_found_and_success(
     )
     fake = _FakePaymentService(None)
     monkeypatch.setattr(
-        "sootak.platform.container.billing_adapters.build_payment_service",
+        "sootak.app.bootstrap.billing_adapters.build_payment_service",
         lambda session: fake,
     )
     payload = {
@@ -92,7 +92,7 @@ async def test_payment_worker_transaction_not_found_and_success(
     txn = SimpleNamespace(user_id="bale:1", credits_added=100)
     fake2 = _FakePaymentService(txn)
     monkeypatch.setattr(
-        "sootak.platform.container.billing_adapters.build_payment_service",
+        "sootak.app.bootstrap.billing_adapters.build_payment_service",
         lambda session: fake2,
     )
     result = await payment_worker.process_payment_completion(payload, session=object())  # type: ignore[arg-type]

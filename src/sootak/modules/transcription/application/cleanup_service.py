@@ -14,7 +14,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from sootak.platform.ai_client import ChatMessage, PromptManager
-from sootak.platform.asr.language import base_language_code
+from sootak.platform.asr.contracts import base_language_code
 
 
 if TYPE_CHECKING:

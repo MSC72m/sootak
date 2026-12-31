@@ -11,15 +11,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sootak.common.ids import new_id
-from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.domain.entities import SubscriptionRequiredError
-from sootak.modules.billing.domain.ports import PaymentInitiationResult
-from sootak.modules.billing.infrastructure.repositories import TransactionRepository
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_payment_service,
     build_transaction_repository,
 )
+from sootak.common.ids import new_id
+from sootak.modules.billing.domain.entities import SubscriptionRequiredError
+from sootak.modules.billing.domain.ports import PaymentInitiationResult
 from tests.billing.regressions.conftest import read_source, seed_user
 from tests.factories.billing_factories import create_test_plan, create_test_subscription
 

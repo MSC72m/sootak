@@ -9,9 +9,9 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.api.dependencies import get_db_metrics_store, get_db_session
+from sootak.app.bootstrap.billing_adapters import build_payment_service
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
-from sootak.platform.container.billing_adapters import build_payment_service
 
 
 logger = logging.getLogger(__name__)

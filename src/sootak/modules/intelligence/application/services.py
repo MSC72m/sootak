@@ -1,13 +1,11 @@
 from sootak.common.config import get_settings
 from sootak.common.errors import ConflictError, ForbiddenError, NotFoundError
 from sootak.common.ids import new_id
-from sootak.modules.billing.application.entitlement_service import (
-    EntitlementService,
-    FeatureNotAvailableError,
-)
+from sootak.modules.billing.application.entitlement_service import FeatureNotAvailableError
 from sootak.modules.billing.domain.entities import InsufficientCreditsError
 from sootak.modules.billing.domain.enums import AIFeatureType
 from sootak.modules.intelligence.application.contracts import (
+    IntelligenceEntitlementPort,
     IntelligenceQueuePublisher,
     IntelligenceRepository,
     TranscriptionReader,
@@ -42,7 +40,7 @@ class IntelligenceServiceBase:
         intelligence_repository: IntelligenceRepository,
         transcription_repository: TranscriptionReader,
         queue_publisher: IntelligenceQueuePublisher,
-        entitlement_service: EntitlementService,
+        entitlement_service: IntelligenceEntitlementPort,
     ) -> None:
         self._intelligence_repository = intelligence_repository
         self._transcription_repository = transcription_repository
@@ -206,7 +204,7 @@ class TasksService(IntelligenceServiceBase):
         intelligence_repository: IntelligenceRepository,
         transcription_repository: TranscriptionReader,
         queue_publisher: IntelligenceQueuePublisher,
-        entitlement_service: EntitlementService,
+        entitlement_service: IntelligenceEntitlementPort,
     ) -> None:
         self._intelligence_repository = intelligence_repository
         self._transcription_repository = transcription_repository

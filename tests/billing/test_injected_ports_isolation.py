@@ -26,8 +26,8 @@ import pytest_asyncio
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from sootak.modules.billing.application.credit_service import BillingService
 from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
 from sootak.modules.billing.domain.entities import SubscriptionRequiredError
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
 from sootak.modules.billing.domain.events import CreditAdded, LowBalanceDetected
@@ -41,8 +41,6 @@ from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
     CreditLedgerModel,
     CreditReservationModel,
-    PlanModel,
-    SubscriptionModel,
 )
 from tests.factories.billing_factories import create_test_plan, create_test_subscription
 

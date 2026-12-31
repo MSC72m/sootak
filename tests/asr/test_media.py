@@ -7,12 +7,12 @@ import wave
 import numpy as np
 import pytest
 
-from sootak.modules.audio_chunking.ffmpeg_analysis import probe_media_duration
 from sootak.modules.audio_chunking.media import (
     AudioMetadata,
     MediaNormalizationError,
     NormalizedWav,
     normalize_to_wav,
+    probe_media_duration,
 )
 
 

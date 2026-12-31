@@ -119,7 +119,7 @@ async def exchange_init_data(
     # deterministic ``welcome:{user_id}`` ledger key; best-effort so a billing
     # hiccup never blocks authentication.
     try:
-        from sootak.platform.container.billing_adapters import build_billing_service
+        from sootak.app.bootstrap.billing_adapters import build_billing_service
 
         await build_billing_service(session).grant_welcome_credits(user_id)
     except Exception as exc:

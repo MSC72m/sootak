@@ -14,10 +14,10 @@ import uuid
 
 import pytest
 
-from sootak.modules.billing.application.services import BillingService
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_billing_service,
 )
+from sootak.modules.billing.application.credit_service import BillingService
 from tests.billing.regressions.conftest import read_source, seed_user
 
 
@@ -57,7 +57,7 @@ def test_bug05_postpaid_usage_event_pipeline_is_removed() -> None:
         "QueuePublisher still exposes the dead post-paid publish_usage_event entry point"
     )
     assert "billing loss accepted" not in read_source(
-        "modules/billing/application/services.py"
+        "modules/billing/application/credit_service.py"
     ).lower(), (
         "BillingService still swallows InsufficientCreditsError as an accepted billing loss"
     )

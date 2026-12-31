@@ -173,7 +173,7 @@ class NotifierPort(Protocol):
 #
 # These replace billing's direct reach into ``sootak.common`` / ``sootak.platform``
 # and any other feature module. Concrete adapters live at the app composition
-# root (``sootak.platform.container.billing_adapters``); billing depends only on
+# root (``sootak.app.bootstrap.billing_adapters``); billing depends only on
 # the protocols below. Every dependency is injected explicitly — services take
 # their ports through the composition-root factory and there is no implicit
 # default-adapter fallback.

@@ -3,8 +3,6 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
-import pytest
-
 from sootak.modules.transcription.application.cleanup_service import (
     TranscriptCleanupService,
     resolve_language_instruction,

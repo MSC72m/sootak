@@ -18,7 +18,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
-from aiogram.types import BotCommand, CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message
 import httpx
 
 from sootak.modules.clients.base.contracts import AdapterCommandType
@@ -343,20 +343,25 @@ def _resolve_filename(message: Message) -> str:
     return "voice.ogg"
 
 
-def build_dispatcher(
-    command_service: PlatformCommandService,
-    *,
-    media_max_bytes: int,
-    oversized_with_miniapp: bool = False,
-    register_extra: Callable[[Dispatcher, PlatformCommandService], None] | None = None,
-) -> Dispatcher:
-    dp = Dispatcher()
+def _simple_command_handler(command_service: PlatformCommandService, method_name: str) -> Any:
+    async def handler(message: Message) -> None:
+        await getattr(command_service, method_name)(chat_id=str(message.chat.id))
 
-    @dp.message(Command("start"))
-    async def on_start(message: Message) -> None:
+    return handler
+
+
+def _keyed_command_handler(command_service: PlatformCommandService, method_name: str) -> Any:
+    async def handler(message: Message) -> None:
         chat_id = str(message.chat.id)
-        await command_service.start(chat_id=chat_id)
+        await getattr(command_service, method_name)(
+            chat_id=chat_id,
+            update_key=f"msg:{chat_id}:{message.message_id}:{method_name}",
+        )
 
+    return handler
+
+
+def _register_reply_keyboard_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.message(F.text.in_(reply_keyboard()[0]))
     async def on_reply_text_row1(message: Message) -> None:
         chat_id = str(message.chat.id)
@@ -379,61 +384,22 @@ def build_dispatcher(
         if message.text == reply_keyboard()[2][0]:
             await command_service.help(chat_id=chat_id)
 
-    @dp.message(Command("new"))
-    async def on_new(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.new(chat_id=chat_id)
-
-    @dp.message(Command("status"))
-    async def on_status(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.status(
-            chat_id=chat_id,
-            update_key=f"msg:{chat_id}:{message.message_id}:status",
-        )
-
-    @dp.message(Command("cancel"))
-    async def on_cancel(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.cancel(
-            chat_id=chat_id,
-            update_key=f"msg:{chat_id}:{message.message_id}:cancel",
-        )
-
-    @dp.message(Command("history"))
-    async def on_history(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.history(chat_id=chat_id)
-
-    @dp.message(Command("settings"))
-    async def on_settings(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.settings(chat_id=chat_id)
-
-    @dp.message(Command("help"))
-    async def on_help(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.help(chat_id=chat_id)
-
-    @dp.message(Command("balance"))
-    async def on_balance(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.balance(chat_id=chat_id)
-
-    @dp.message(Command("plans"))
-    async def on_plans(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.plans(chat_id=chat_id)
-
-    @dp.message(Command("app"))
-    async def on_app(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.app(chat_id=chat_id)
-
-    @dp.message(Command("privacy"))
-    async def on_privacy(message: Message) -> None:
-        chat_id = str(message.chat.id)
-        await command_service.privacy(chat_id=chat_id)
+def _register_message_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
+    dp.message(Command("start"))(_simple_command_handler(command_service, "start"))
+    _register_reply_keyboard_handlers(dp, command_service)
+    dp.message(Command("new"))(_simple_command_handler(command_service, "new"))
+    dp.message(Command("status"))(_keyed_command_handler(command_service, "status"))
+    dp.message(Command("cancel"))(_keyed_command_handler(command_service, "cancel"))
+    for command_name, method_name in [
+        ("history", "history"),
+        ("settings", "settings"),
+        ("help", "help"),
+        ("balance", "balance"),
+        ("plans", "plans"),
+        ("app", "app"),
+        ("privacy", "privacy"),
+    ]:
+        dp.message(Command(command_name))(_simple_command_handler(command_service, method_name))
 
     @dp.message(F.text)
     async def on_unhandled_text(message: Message) -> None:
@@ -446,67 +412,54 @@ def build_dispatcher(
         chat_id = str(message.chat.id)
         await command_service.on_unrecognized_text(chat_id=chat_id, text=message.text or "")
 
-    @dp.callback_query(F.data == AdapterCommandType.REFRESH.value)
-    async def on_refresh(callback: CallbackQuery) -> None:
-        if callback.message is None:
-            return
-        await _safe_callback_answer(callback, "در حال به‌روزرسانی")
-        chat_id = str(callback.message.chat.id)
-        await command_service.status(
-            chat_id=chat_id,
-            update_key=f"cb:{callback.id}",
-        )
 
-    @dp.callback_query(F.data.startswith("refresh:"))
-    async def on_refresh_for_task(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
+def _task_callback_handler(
+    command_service: PlatformCommandService,
+    *,
+    method_name: str,
+    toast: str,
+    with_transcription: bool,
+) -> Any:
+    async def handler(callback: CallbackQuery) -> None:
+        if callback.message is None or (with_transcription and not callback.data):
             return
-        await _safe_callback_answer(callback, "در حال به‌روزرسانی")
+        await _safe_callback_answer(callback, toast)
         chat_id = str(callback.message.chat.id)
-        transcription_id = callback.data.split(":", 1)[1]
-        await command_service.status(
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-            update_key=f"cb:{callback.id}",
-        )
+        if with_transcription:
+            assert callback.data is not None  # narrowed by the guard above
+            await getattr(command_service, method_name)(
+                chat_id=chat_id,
+                transcription_id=callback.data.split(":", 1)[1],
+                update_key=f"cb:{callback.id}",
+            )
+        else:
+            await getattr(command_service, method_name)(
+                chat_id=chat_id,
+                update_key=f"cb:{callback.id}",
+            )
 
-    @dp.callback_query(F.data == AdapterCommandType.CANCEL.value)
-    async def on_cancel_callback(callback: CallbackQuery) -> None:
-        if callback.message is None:
-            return
-        await _safe_callback_answer(callback, "در حال لغو")
-        chat_id = str(callback.message.chat.id)
-        await command_service.cancel(
-            chat_id=chat_id,
-            update_key=f"cb:{callback.id}",
-        )
+    return handler
 
-    @dp.callback_query(F.data.startswith("status:"))
-    async def on_status_for_task(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
-            return
-        await _safe_callback_answer(callback, "در حال بررسی")
-        chat_id = str(callback.message.chat.id)
-        transcription_id = callback.data.split(":", 1)[1]
-        await command_service.status(
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-            update_key=f"cb:{callback.id}",
-        )
 
-    @dp.callback_query(F.data.startswith("cancel:"))
-    async def on_cancel_for_task(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
-            return
-        await _safe_callback_answer(callback, "در حال لغو")
-        chat_id = str(callback.message.chat.id)
-        transcription_id = callback.data.split(":", 1)[1]
-        await command_service.cancel(
-            chat_id=chat_id,
-            transcription_id=transcription_id,
-            update_key=f"cb:{callback.id}",
-        )
+def _register_task_callback_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
+    dp.callback_query(F.data == AdapterCommandType.REFRESH.value)(
+        _task_callback_handler(command_service, method_name="status", toast="در حال به‌روزرسانی", with_transcription=False)
+    )
+    dp.callback_query(F.data.startswith("refresh:"))(
+        _task_callback_handler(command_service, method_name="status", toast="در حال به‌روزرسانی", with_transcription=True)
+    )
+    dp.callback_query(F.data == AdapterCommandType.CANCEL.value)(
+        _task_callback_handler(command_service, method_name="cancel", toast="در حال لغو", with_transcription=False)
+    )
+    dp.callback_query(F.data.startswith("status:"))(
+        _task_callback_handler(command_service, method_name="status", toast="در حال بررسی", with_transcription=True)
+    )
+    dp.callback_query(F.data.startswith("cancel:"))(
+        _task_callback_handler(command_service, method_name="cancel", toast="در حال لغو", with_transcription=True)
+    )
 
+
+def _register_confirm_proceed_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("confirm_proceed:"))
     async def on_confirm_proceed(callback: CallbackQuery) -> None:
         """Handle user confirming to proceed with transcription."""
@@ -530,6 +483,8 @@ def build_dispatcher(
             logger.error(f"Error handling confirmation proceed: {exc}")
             await _safe_callback_answer(callback, "خطا در شروع پردازش")
 
+
+def _register_confirm_cancel_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("confirm_cancel:"))
     async def on_confirm_cancel(callback: CallbackQuery) -> None:
         """Handle user canceling transcription confirmation."""
@@ -547,6 +502,8 @@ def build_dispatcher(
         except Exception as exc:
             logger.error(f"Error handling confirmation cancel: {exc}")
 
+
+def _register_result_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data == "result")
     async def on_result(callback: CallbackQuery) -> None:
         if callback.message is None:
@@ -568,15 +525,25 @@ def build_dispatcher(
             update_key=f"cb:{callback.id}",
         )
 
-    @dp.callback_query(F.data.startswith("summary:"))
-    async def on_summary_for_task(callback: CallbackQuery) -> None:
+
+
+def _ai_show_handler(
+    command_service: PlatformCommandService,
+    *,
+    method_name: str,
+    toast: str,
+    feature_label: str,
+    log_prefix: str,
+    generic_toast: str,
+) -> Any:
+    async def handler(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
             return
-        await _safe_callback_answer(callback, "در حال آماده سازی خلاصه")
+        await _safe_callback_answer(callback, toast)
         chat_id = str(callback.message.chat.id)
         transcription_id = callback.data.split(":", 1)[1]
         try:
-            await command_service.show_summary(
+            await getattr(command_service, method_name)(
                 chat_id=chat_id,
                 transcription_id=transcription_id,
                 update_key=f"cb:{callback.id}",
@@ -586,57 +553,34 @@ def build_dispatcher(
                 command_service,
                 callback,
                 exc,
-                feature_label="خلاصه",
-                log_message=f"Error showing summary for chat_id={chat_id}",
-                generic_toast="خطا در تولید خلاصه",
+                feature_label=feature_label,
+                log_message=f"{log_prefix} chat_id={chat_id}",
+                generic_toast=generic_toast,
             )
 
-    @dp.callback_query(F.data.startswith("tasks:"))
-    async def on_tasks_for_task(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
-            return
-        await _safe_callback_answer(callback, "در حال استخراج وظایف")
-        chat_id = str(callback.message.chat.id)
-        transcription_id = callback.data.split(":", 1)[1]
-        try:
-            await command_service.show_tasks(
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                update_key=f"cb:{callback.id}",
-            )
-        except Exception as exc:
-            await _handle_ai_callback_error(
+    return handler
+
+
+def _register_ai_show_handlers(dp: Dispatcher, command_service: PlatformCommandService) -> None:
+    variants = [
+        ("summary:", "show_summary", "در حال آماده سازی خلاصه", "خلاصه", "Error showing summary for", "خطا در تولید خلاصه"),
+        ("tasks:", "show_tasks", "در حال استخراج وظایف", "استخراج وظایف", "Error showing tasks for", "خطا در استخراج وظایف"),
+        ("translation:", "show_translation_languages", "در حال بارگذاری", "نمایش زبان‌ها", "Error showing translation languages for", "خطا در نمایش زبان‌ها"),
+    ]
+    for prefix, method_name, toast, label, log_prefix, generic_toast in variants:
+        dp.callback_query(F.data.startswith(prefix))(
+            _ai_show_handler(
                 command_service,
-                callback,
-                exc,
-                feature_label="استخراج وظایف",
-                log_message=f"Error showing tasks for chat_id={chat_id}",
-                generic_toast="خطا در استخراج وظایف",
+                method_name=method_name,
+                toast=toast,
+                feature_label=label,
+                log_prefix=log_prefix,
+                generic_toast=generic_toast,
             )
+        )
 
-    @dp.callback_query(F.data.startswith("translation:"))
-    async def on_translation(callback: CallbackQuery) -> None:
-        if callback.message is None or not callback.data:
-            return
-        await _safe_callback_answer(callback, "در حال بارگذاری")
-        chat_id = str(callback.message.chat.id)
-        transcription_id = callback.data.split(":", 1)[1]
-        try:
-            await command_service.show_translation_languages(
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                update_key=f"cb:{callback.id}",
-            )
-        except Exception as exc:
-            await _handle_ai_callback_error(
-                command_service,
-                callback,
-                exc,
-                feature_label="نمایش زبان‌ها",
-                log_message=f"Error showing translation languages for chat_id={chat_id}",
-                generic_toast="خطا در نمایش زبان‌ها",
-            )
 
+def _register_translate_lang_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("translate_lang:"))
     async def on_translate_lang_selected(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
@@ -661,6 +605,8 @@ def build_dispatcher(
                 generic_toast="خطا در انتخاب زبان",
             )
 
+
+def _register_translate_cancel_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("translate_cancel:"))
     async def on_translate_cancel(callback: CallbackQuery) -> None:
         if callback.message is None:
@@ -676,8 +622,10 @@ def build_dispatcher(
                 markup=None,
             )
         except Exception:
-            pass
+            logger.debug('best-effort UI update failed; ignoring', exc_info=True)
 
+
+def _register_ai_confirm_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("ai_confirm:"))
     async def on_ai_confirm(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
@@ -706,6 +654,8 @@ def build_dispatcher(
                 generic_toast="خطا در ایجاد درخواست",
             )
 
+
+def _register_ai_cancel_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("ai_cancel:"))
     async def on_ai_cancel(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
@@ -721,6 +671,8 @@ def build_dispatcher(
         except Exception:
             logger.exception(f"Error handling AI cancel for chat_id={chat_id}")
 
+
+def _register_check_ai_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("check_ai:"))
     async def on_check_ai_result(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
@@ -747,6 +699,8 @@ def build_dispatcher(
                 generic_toast="خطا در بررسی نتیجه",
             )
 
+
+def _register_nav_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("nav:"))
     async def on_nav(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
@@ -789,6 +743,8 @@ def build_dispatcher(
                 text="خطا در انجام عملیات. لطفاً دوباره تلاش کنید.",
             )
 
+
+def _register_show_plans_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data == "show_plans")
     async def on_show_plans(callback: CallbackQuery) -> None:
         if callback.message is None:
@@ -801,6 +757,8 @@ def build_dispatcher(
             logger.exception(f"Error showing plans for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در نمایش پلن‌ها")
 
+
+def _register_open_app_handler(dp: Dispatcher, command_service: PlatformCommandService) -> None:
     @dp.callback_query(F.data.startswith("open_app:"))
     async def on_open_app(callback: CallbackQuery) -> None:
         if callback.message is None or not callback.data:
@@ -813,6 +771,31 @@ def build_dispatcher(
         except Exception:
             logger.exception(f"Error opening app view for chat_id={chat_id}")
             await _safe_callback_answer(callback, "خطا در باز کردن داشبورد")
+
+
+
+def build_dispatcher(
+    command_service: PlatformCommandService,
+    *,
+    media_max_bytes: int,
+    oversized_with_miniapp: bool = False,
+    register_extra: Callable[[Dispatcher, PlatformCommandService], None] | None = None,
+) -> Dispatcher:
+    dp = Dispatcher()
+    _register_message_handlers(dp, command_service)
+    _register_task_callback_handlers(dp, command_service)
+    _register_confirm_proceed_handler(dp, command_service)
+    _register_confirm_cancel_handler(dp, command_service)
+    _register_result_handlers(dp, command_service)
+    _register_ai_show_handlers(dp, command_service)
+    _register_translate_lang_handler(dp, command_service)
+    _register_translate_cancel_handler(dp, command_service)
+    _register_ai_confirm_handler(dp, command_service)
+    _register_ai_cancel_handler(dp, command_service)
+    _register_check_ai_handler(dp, command_service)
+    _register_nav_handler(dp, command_service)
+    _register_show_plans_handler(dp, command_service)
+    _register_open_app_handler(dp, command_service)
 
     @dp.message(F.voice | F.audio | F.document | F.video_note)
     async def on_media(message: Message) -> None:

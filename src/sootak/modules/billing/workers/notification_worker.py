@@ -12,6 +12,7 @@ import threading
 from typing import Any
 
 from sootak.modules.billing.domain.ports import (
+    ClockPort,
     IdentityPort,
     NotificationCooldownPort,
     NotifierPort,
@@ -20,6 +21,13 @@ from sootak.modules.billing.domain.ports import (
 
 
 logger = logging.getLogger(__name__)
+
+
+class _WallClock:
+    """Default ClockPort (real UTC) when no clock is injected (tests inject a fake)."""
+
+    def now(self) -> datetime:
+        return datetime.now(UTC)
 
 
 # Fallback cooldown tracking for when no shared (Redis-backed) port is injected.
@@ -35,6 +43,7 @@ async def _acquire_cooldown(
     *,
     cooldown_hours: float,
     cooldown_port: NotificationCooldownPort | None,
+    clock: ClockPort | None = None,
 ) -> bool:
     """Claim a notification slot; ``False`` means "suppressed (recently sent)".
 
@@ -46,7 +55,7 @@ async def _acquire_cooldown(
     if cooldown_port is not None:
         return await cooldown_port.try_acquire(key, ttl_sec=ttl_sec)
 
-    now = datetime.now(UTC)
+    now = (clock or _WallClock()).now()
     with _inprocess_lock:
         last_sent = _inprocess_cooldowns.get(key)
         if last_sent is not None and now - last_sent <= timedelta(hours=cooldown_hours):
@@ -79,6 +88,7 @@ async def process_low_balance_notification(
     config: SettingsPort,
     identity: IdentityPort,
     cooldown_port: NotificationCooldownPort | None = None,
+    clock: ClockPort | None = None,
 ) -> dict[str, Any]:
     """
     Process low balance notification.
@@ -111,7 +121,9 @@ async def process_low_balance_notification(
 
     # Check cooldown
     cooldown_key = f"{user_id}:low_balance"
-    if not await _acquire_cooldown(cooldown_key, cooldown_hours=24, cooldown_port=cooldown_port):
+    if not await _acquire_cooldown(
+        cooldown_key, cooldown_hours=24, cooldown_port=cooldown_port, clock=clock
+    ):
         logger.info(f"Low balance notification on cooldown for user: {user_id}")
         return {"status": "skipped", "reason": "cooldown"}
 
@@ -159,6 +171,7 @@ async def process_expiration_warning_notification(
     config: SettingsPort,
     identity: IdentityPort,
     cooldown_port: NotificationCooldownPort | None = None,
+    clock: ClockPort | None = None,
 ) -> dict[str, Any]:
     """
     Process credit expiration warning notification.
@@ -195,7 +208,7 @@ async def process_expiration_warning_notification(
     cooldown_hours = 48 if days_until_expiry > 2 else 12
     cooldown_key = f"{user_id}:expiration_{days_until_expiry}d"
     if not await _acquire_cooldown(
-        cooldown_key, cooldown_hours=cooldown_hours, cooldown_port=cooldown_port
+        cooldown_key, cooldown_hours=cooldown_hours, cooldown_port=cooldown_port, clock=clock
     ):
         logger.info(f"Expiration warning on cooldown for user: {user_id}")
         return {"status": "skipped", "reason": "cooldown"}
@@ -264,6 +277,7 @@ async def handle_notification_message(
     config: SettingsPort,
     identity: IdentityPort,
     cooldown_port: NotificationCooldownPort | None = None,
+    clock: ClockPort | None = None,
 ) -> dict[str, Any]:
     """
     Handle notification message from queue.
@@ -281,6 +295,7 @@ async def handle_notification_message(
             config=config,
             identity=identity,
             cooldown_port=cooldown_port,
+            clock=clock,
         )
     if notification_type == "expiration_warning":
         return await process_expiration_warning_notification(
@@ -289,6 +304,7 @@ async def handle_notification_message(
             config=config,
             identity=identity,
             cooldown_port=cooldown_port,
+            clock=clock,
         )
     logger.error(f"Unknown notification type: {notification_type}")
     return {

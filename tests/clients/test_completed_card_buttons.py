@@ -9,12 +9,11 @@ test fails if a completed transcription is delivered without its actions.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 
-from sootak.modules.clients.bale.formatter import BaleStatusFormatter
 from sootak.modules.clients.base.contracts import RequestStage, RequestStatusView
+from sootak.modules.clients.base.formatter import PlatformStatusFormatter
 
 
 pytestmark = pytest.mark.clients
@@ -34,7 +33,7 @@ def _view(stage: RequestStage, transcription_id: str = "trn_btns") -> RequestSta
 
 
 def test_completed_card_renders_all_action_buttons() -> None:
-    text, markup = BaleStatusFormatter().render_status_card(view=_view(RequestStage.COMPLETED))
+    text, markup = PlatformStatusFormatter().render_status_card(view=_view(RequestStage.COMPLETED))
 
     labels = [button.label for row in markup.rows for button in row]
     for expected in (
@@ -54,7 +53,7 @@ def test_running_card_has_no_premature_action_buttons() -> None:
     view = _view(RequestStage.PROCESSING)
     object.__setattr__(view, "progress_percentage", 40)
 
-    _, markup = BaleStatusFormatter().render_status_card(view=view)
+    _, markup = PlatformStatusFormatter().render_status_card(view=view)
 
     labels = [button.label for row in markup.rows for button in row]
     assert "🔮 ابزارهای هوشمند" not in labels
@@ -66,7 +65,7 @@ def test_failed_card_explains_and_keeps_support_path() -> None:
     """Failed transcriptions intentionally have no AI buttons — but must say why."""
     view = _view(RequestStage.FAILED)
 
-    formatter = BaleStatusFormatter()
+    formatter = PlatformStatusFormatter()
     from sootak.modules.clients.bale.worker_services import SUPPORT_CONTACT
 
     stream_text = (

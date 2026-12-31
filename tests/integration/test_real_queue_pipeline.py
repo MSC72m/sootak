@@ -14,7 +14,6 @@ published first; the worker must stay alive and still complete a good job.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 import hashlib
 import os
 from pathlib import Path

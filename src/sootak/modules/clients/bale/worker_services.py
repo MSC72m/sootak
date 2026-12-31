@@ -1,80 +1,42 @@
-import asyncio
-from datetime import UTC, datetime
-import hashlib
-import inspect
-import io
 import logging
-import os
-import tempfile
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
-from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
-from sqlalchemy import select
-
-from sootak.common.config import get_settings
-from sootak.common.ids import new_id
-from sootak.modules.audio_chunking.ffmpeg_analysis import probe_media_duration
-from sootak.modules.billing.domain.entities import (
-    DowngradeNotAllowedError,
-    SubscriptionRequiredError,
-)
-from sootak.modules.clients.bale.formatter import (
-    _WELCOME_TEXT,
-    BaleNavFormatter,
-    BaleStatusFormatter,
-    reply_keyboard,
-)
-from sootak.modules.clients.bale.service import BaleAdapterService
-from sootak.modules.clients.base.contracts import (
-    AdapterDeliveryPort,
-    AdapterStateStorePort,
-    DeliveryMarkup,
-    DeliveryMarkupButton,
-    HistoryItemSummary,
-    NavPageType,
-    RequestStage,
-    RequestStatusView,
-    display_progress,
-)
-from sootak.modules.clients.base.ingest import BaseAdapterIngestService
-from sootak.modules.clients.base.state_store import RedisAdapterStateStore
-from sootak.modules.intelligence import TRANSLATION_LANGUAGES
-from sootak.modules.transcription.application.contracts import (
-    QueuePublisherPort,
-    TranscriptionRepository,
-)
-from sootak.modules.transcription.domain.enums import TranscriptionStatus
-from sootak.modules.transcription.domain.failures import FailureCause
-from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
+from sootak.app.bootstrap.billing_adapters import (
     build_payment_service,
     build_plan_repository,
     build_subscription_repository,
 )
-from sootak.platform.container.providers import get_publisher
-from sootak.platform.db.session import get_async_session
-from sootak.platform.metrics.store import get_metrics_store
-
-
-logger = logging.getLogger(__name__)
-
-
-from sootak.modules.clients.base.command_service import (
+from sootak.app.bootstrap.providers import get_publisher
+from sootak.common.config import get_settings
+from sootak.modules.billing.domain.entities import (
+    DowngradeNotAllowedError,
+    SubscriptionRequiredError,
+)
+from sootak.modules.clients.bale.service import BaleAdapterService
+from sootak.modules.clients.base.command_helpers import (
     SUPPORT_CONTACT,
     IngestUserNotifiedError,
     PlatformCommandConfig,
-    PlatformCommandService,
+    _check_balance,
+    send_chunked_text,
+)
+from sootak.modules.clients.base.command_service import PlatformCommandService
+from sootak.modules.clients.base.contracts import (
+    DeliveryMarkup,
+    DeliveryMarkupButton,
+)
+from sootak.modules.clients.base.formatter import plan_name_persian as _plan_name_persian
+from sootak.modules.clients.base.publisher import PlatformQueuePublisher
+from sootak.modules.clients.base.worker_services import (
     PlatformDeliveryWorkerService,
     PlatformMediaIngestWorkerService,
     PlatformOrchestrateWorkerService,
-    _check_balance,
-    _is_pending_transcription_id,
-    _plan_name_persian,
-    send_chunked_text,
 )
-from sootak.modules.clients.base.publisher import PlatformQueuePublisher
+from sootak.modules.transcription.domain.failures import FailureCause
+from sootak.platform.db.session import get_async_session
+
+
+logger = logging.getLogger(__name__)
 
 
 __all__ = [
@@ -107,8 +69,9 @@ def _bale_config() -> PlatformCommandConfig:
     )
 
 
-class BaleOrchestrateWorkerService(PlatformOrchestrateWorkerService):
-    pass
+# Platform is detected from the publisher in the base __init__; no Bale-specific
+# behavior exists to override, so this name is a plain alias.
+BaleOrchestrateWorkerService = PlatformOrchestrateWorkerService
 
 
 class BaleDeliveryWorkerService(PlatformDeliveryWorkerService):

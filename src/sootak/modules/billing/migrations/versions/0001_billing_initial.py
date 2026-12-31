@@ -26,7 +26,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-from sootak.modules.billing.infrastructure import models as _billing_models
+from sootak.modules.billing.infrastructure import models as _billing_models  # noqa: F401
 from sootak.modules.billing.infrastructure.base import BillingBase
 
 

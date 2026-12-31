@@ -43,3 +43,19 @@ class AsrAdapter(Protocol):
         language_hint: str | None,
         dictionary_terms: tuple[str, ...] = (),
     ) -> AsrTranscriptionResult: ...
+
+
+def base_language_code(language: str | None) -> str | None:
+    """Normalize a locale-style language hint to a base ASR language code.
+
+    ``auto`` (or an empty hint) maps to ``None`` so the provider
+    auto-detects; ``en-US`` -> ``en``, ``zh-CN`` -> ``zh``, ``fa`` -> ``fa``.
+    """
+    if not language:
+        return None
+    lang = language.strip()
+    if not lang or lang.lower() == "auto":
+        return None
+    if lang.lower().startswith("zh"):
+        return "zh"
+    return lang.split("-")[0].lower()

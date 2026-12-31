@@ -27,59 +27,21 @@ broker.add_middlewares(
     QueueObservabilityMiddleware(metrics_store=get_metrics_store()),
     SimpleRetryMiddleware(default_retry_count=3),
 )
-broker.with_queue(Queue(name=settings.queue_name_prepare, routing_key=settings.queue_name_prepare))
-broker.with_queue(Queue(name=settings.queue_name_chunk, routing_key=settings.queue_name_chunk))
-broker.with_queue(
-    Queue(name=settings.queue_name_cleanup, routing_key=settings.queue_name_cleanup)
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_adapter_bale_orchestrate,
-        routing_key=settings.queue_name_adapter_bale_orchestrate,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_adapter_bale_delivery,
-        routing_key=settings.queue_name_adapter_bale_delivery,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_adapter_bale_media_ingest,
-        routing_key=settings.queue_name_adapter_bale_media_ingest,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_adapter_telegram_orchestrate,
-        routing_key=settings.queue_name_adapter_telegram_orchestrate,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_adapter_telegram_delivery,
-        routing_key=settings.queue_name_adapter_telegram_delivery,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_adapter_telegram_media_ingest,
-        routing_key=settings.queue_name_adapter_telegram_media_ingest,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_intelligence_run,
-        routing_key=settings.queue_name_intelligence_run,
-    )
-)
-broker.with_queue(
-    Queue(
-        name=settings.queue_name_billing_notifications,
-        routing_key=settings.queue_name_billing_notifications,
-    )
-)
+for _queue_attr in (
+    "queue_name_prepare",
+    "queue_name_chunk",
+    "queue_name_cleanup",
+    "queue_name_adapter_bale_orchestrate",
+    "queue_name_adapter_bale_delivery",
+    "queue_name_adapter_bale_media_ingest",
+    "queue_name_adapter_telegram_orchestrate",
+    "queue_name_adapter_telegram_delivery",
+    "queue_name_adapter_telegram_media_ingest",
+    "queue_name_intelligence_run",
+    "queue_name_billing_notifications",
+):
+    _queue_name = getattr(settings, _queue_attr)
+    broker.with_queue(Queue(name=_queue_name, routing_key=_queue_name))
 # Cron/maintenance jobs (credit/subscription expiry, payment reconciliation,
 # auth-token cleanup). Every task published by the taskiq scheduler MUST carry
 # an explicit ``queue_name`` label: with more than one declared queue the

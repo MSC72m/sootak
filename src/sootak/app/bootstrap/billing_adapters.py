@@ -30,9 +30,9 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from sootak.common.config import Settings
+    from sootak.modules.billing.application.credit_service import BillingService
     from sootak.modules.billing.application.entitlement_service import EntitlementService
     from sootak.modules.billing.application.payment_service import PaymentService
-    from sootak.modules.billing.application.services import BillingService
     from sootak.modules.billing.domain.ports import (
         EventPublisherPort,
         PaymentGatewayPort,
@@ -154,19 +154,30 @@ class RedisNotificationCooldown:
         self._client = client
 
     async def try_acquire(self, key: str, *, ttl_sec: int) -> bool:
-        result = await self._client.set(
-            key=f"{self._PREFIX}{key}",
-            value="1",
-            ex=max(1, ttl_sec),
-            nx=True,
-        )
+        from sootak.platform.redis.client import RedisUnavailableError
+
+        try:
+            result = await self._client.set(
+                key=f"{self._PREFIX}{key}",
+                value="1",
+                ex=max(1, ttl_sec),
+                nx=True,
+            )
+        except RedisUnavailableError:
+            # Explicit fail-open policy: an outage must never suppress alerts.
+            return True
         if result is None:
-            # Redis disabled or unavailable -> fail open.
+            # Redis disabled -> fail open.
             return True
         return bool(result)
 
     async def release(self, key: str) -> None:
-        await self._client.delete(key=f"{self._PREFIX}{key}")
+        from sootak.platform.redis.client import RedisUnavailableError
+
+        try:
+            await self._client.delete(key=f"{self._PREFIX}{key}")
+        except RedisUnavailableError:
+            logger.warning("notification cooldown release failed; continuing")
 
 
 class NewIdGenerator:
@@ -234,7 +245,7 @@ def build_billing_service(
     usage_cost_recorder: Any = None,
 ) -> BillingService:
     """Build a fully-wired :class:`BillingService` from a session."""
-    from sootak.modules.billing.application.services import BillingService
+    from sootak.modules.billing.application.credit_service import BillingService
 
     return BillingService(
         session,

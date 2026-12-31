@@ -17,7 +17,6 @@ from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.entities import SubscriptionRequiredError
 from sootak.modules.billing.domain.enums import (
     AIFeatureType,
-    CreditSource,
     PlanTier,
     SubscriptionStatus,
 )

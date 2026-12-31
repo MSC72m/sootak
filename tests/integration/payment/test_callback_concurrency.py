@@ -22,21 +22,18 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from sootak.modules.billing.application.payment_service import PaymentService
-from sootak.modules.billing.application.services import BillingService
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_payment_service,
+    build_transaction_repository,
+)
 from sootak.modules.billing.domain.entities import Transaction
 from sootak.modules.billing.domain.enums import (
     PaymentMethod,
     TransactionStatus,
     TransactionType,
 )
-from sootak.modules.billing.infrastructure.repositories import TransactionRepository
 from sootak.modules.transcription.infrastructure.models import UserModel
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_payment_service,
-    build_transaction_repository,
-)
 from tests.integration.payment.test_zarinpal_fake_offline import (
     FakeZarinpalTransport,
     _adapter,

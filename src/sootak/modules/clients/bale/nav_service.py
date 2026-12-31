@@ -11,7 +11,7 @@ from sootak.modules.clients.base.nav_service import PlatformNavService
 if TYPE_CHECKING:
     from sootak.modules.clients.base.contracts import (
         AdapterDeliveryPort,
-        AdapterStateStorePort,
+        NavStatePort,
     )
 
 
@@ -21,7 +21,7 @@ class BaleNavService(PlatformNavService):
         *,
         platform: str,
         delivery: AdapterDeliveryPort,
-        state_store: AdapterStateStorePort,
+        state_store: NavStatePort,
     ) -> None:
         super().__init__(
             platform=platform,

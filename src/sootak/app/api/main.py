@@ -24,12 +24,11 @@ from sootak.app.api.routers.miniapp_transcriptions import router as miniapp_tran
 from sootak.app.api.routers.transcriptions import router as transcriptions_router
 from sootak.app.api.routers.uploads import router as uploads_router
 from sootak.app.bootstrap.db import init_database
+from sootak.app.bootstrap.providers import get_bale_backend_http_client
 from sootak.common.config import get_settings, validate_critical_config
 from sootak.platform.asr.dependencies import validate_asr_runtime_dependencies
-from sootak.platform.container.providers import get_bale_backend_http_client
 from sootak.platform.db.session import engine
 from sootak.platform.queue.broker import broker
-from sootak.platform.storage.bootstrap import ensure_bucket_exists
 from sootak.platform.storage.s3 import S3Storage
 
 
@@ -67,7 +66,7 @@ async def lifespan(_: FastAPI):
     await init_database(engine)
     if settings.s3_bootstrap_bucket_on_startup and not IS_TEST_MODE:
         logger.info("ensuring storage bucket exists", extra={"bucket": settings.s3_bucket_name})
-        await ensure_bucket_exists(storage=S3Storage())
+        await S3Storage().ensure_bucket_exists()
 
     # Skip metrics and broker startup in test mode
     if not IS_TEST_MODE:

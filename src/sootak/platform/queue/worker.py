@@ -5,10 +5,30 @@ from functools import lru_cache
 import logging
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel
+
 
 if TYPE_CHECKING:
     from sootak.modules.transcription.application.contracts import TranscriptionBillingPort
 
+from sootak.app.bootstrap.billing_adapters import (
+    billing_clock,
+    billing_config,
+    billing_identity,
+    billing_notification_cooldown,
+    build_billing_service,
+    build_usage_cost_repository,
+)
+from sootak.app.bootstrap.providers import (
+    get_ai_client,
+    get_asr_adapter,
+    get_asr_call_limiter,
+    get_billing_event_publisher,
+    get_billing_notifier,
+    get_chunking,
+    get_publisher,
+    get_storage,
+)
 from sootak.common.config import get_settings
 from sootak.modules.billing.workers.notification_worker import handle_notification_message
 from sootak.modules.billing.workers.scheduled_jobs import (
@@ -52,23 +72,6 @@ from sootak.modules.transcription.infrastructure.billing_adapter import (
 )
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
-)
-from sootak.platform.container.billing_adapters import (
-    billing_clock,
-    billing_config,
-    billing_identity,
-    build_billing_service,
-    build_usage_cost_repository,
-)
-from sootak.platform.container.providers import (
-    get_ai_client,
-    get_asr_adapter,
-    get_asr_call_limiter,
-    get_billing_event_publisher,
-    get_billing_notifier,
-    get_chunking,
-    get_publisher,
-    get_storage,
 )
 from sootak.platform.db.session import SessionFactory
 from sootak.platform.metrics.store import get_metrics_store
@@ -117,27 +120,57 @@ async def _record_queue_lag(envelope: MessageEnvelope, *, queue_name: str) -> No
     )
 
 
+async def _parse_envelope(
+    message: dict[str, Any], payload_type: type[BaseModel], queue_name: str
+) -> tuple[MessageEnvelope, Any]:
+    """Validate envelope+payload and record queue lag (shared task preamble)."""
+    envelope = MessageEnvelope.model_validate(message)
+    payload = payload_type.model_validate(envelope.payload)
+    await _record_queue_lag(envelope, queue_name=queue_name)
+    return envelope, payload
+
+
+def _transcription_billing(session: Any) -> TranscriptionBillingPort:
+    if settings.billing_enabled:
+        return TranscriptionBillingAdapter(
+            build_billing_service(session, event_publisher=get_billing_event_publisher()),
+            cost_per_minute=settings.billing_transcription_cost_per_minute,
+        )
+    return NoopTranscriptionBilling()
+
+
+async def _record_permanent_rejection(
+    payload: Any, exc: Exception, *, cause: FailureCause, platform_label: str
+) -> None:
+    async with SessionFactory() as session:
+        repository = SqlAlchemyTranscriptionRepository(session)
+        await repository.record_failure_info(
+            transcription_id=payload.transcription_id,
+            failure_cause=cause,
+            failure_message=str(exc) or f"{platform_label} delivery permanently rejected",
+        )
+    logger.info(
+        f"{platform_label} delivery skipped due to permanent remote rejection",
+        extra={
+            "chat_id": payload.chat_id,
+            "transcription_id": payload.transcription_id,
+            "stage": payload.stage.value,
+            "error": str(exc),
+        },
+    )
+
+
 @broker.task(
     task_name=MessageType.TRANSCRIPTION_PREPARE_V1,
     retry_on_error=True,
     max_retries=settings.task_retry_prepare_max,
 )
 async def transcription_prepare_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = PreparePayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_prepare)
+    envelope, payload = await _parse_envelope(message, PreparePayload, settings.queue_name_prepare)
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
-        if settings.billing_enabled:
-            billing: TranscriptionBillingPort = TranscriptionBillingAdapter(
-                build_billing_service(
-                    session, event_publisher=get_billing_event_publisher()
-                ),
-                cost_per_minute=settings.billing_transcription_cost_per_minute,
-            )
-        else:
-            billing = NoopTranscriptionBilling()
+        billing = _transcription_billing(session)
         service = PrepareTranscriptionWorkerService(
             repository=repository,
             storage=get_storage(),
@@ -154,23 +187,14 @@ async def transcription_prepare_task(message: dict[str, Any]) -> None:
     max_retries=settings.task_retry_chunk_max,
 )
 async def transcription_chunk_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = ChunkPayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_chunk)
+    envelope, payload = await _parse_envelope(message, ChunkPayload, settings.queue_name_chunk)
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
-        if settings.billing_enabled:
-            billing: TranscriptionBillingPort = TranscriptionBillingAdapter(
-                build_billing_service(
-                    session, event_publisher=get_billing_event_publisher()
-                ),
-                cost_per_minute=settings.billing_transcription_cost_per_minute,
-            )
-        else:
-            billing = NoopTranscriptionBilling()
+        billing = _transcription_billing(session)
         service = TranscribeChunkWorkerService(
             repository=repository,
+            chunking=get_chunking(),
             storage=get_storage(),
             asr_adapter=get_asr_adapter(),
             publisher=get_publisher(),
@@ -186,9 +210,7 @@ async def transcription_chunk_task(message: dict[str, Any]) -> None:
     max_retries=settings.task_retry_cleanup_max,
 )
 async def transcription_cleanup_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = CleanupPayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_cleanup)
+    envelope, payload = await _parse_envelope(message, CleanupPayload, settings.queue_name_cleanup)
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
@@ -198,9 +220,9 @@ async def transcription_cleanup_task(message: dict[str, Any]) -> None:
 
 @broker.task(task_name=MessageType.ADAPTER_BALE_ORCHESTRATE_V1)
 async def adapter_bale_orchestrate_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = AdapterBaleOrchestratePayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_orchestrate)
+    _envelope, payload = await _parse_envelope(
+        message, AdapterBaleOrchestratePayload, settings.queue_name_adapter_bale_orchestrate
+    )
 
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
@@ -217,9 +239,9 @@ async def adapter_bale_orchestrate_task(message: dict[str, Any]) -> None:
 
 @broker.task(task_name=MessageType.ADAPTER_BALE_DELIVERY_V1)
 async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = AdapterBaleDeliveryPayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_delivery)
+    _envelope, payload = await _parse_envelope(
+        message, AdapterBaleDeliveryPayload, settings.queue_name_adapter_bale_delivery
+    )
     service = BaleDeliveryWorkerService(adapter=_get_bale_adapter())
     try:
         await service.handle(
@@ -235,29 +257,16 @@ async def adapter_bale_delivery_task(message: dict[str, Any]) -> None:
             force=payload.force,
         )
     except AdapterDeliveryPermanentError as exc:
-        async with SessionFactory() as session:
-            repository = SqlAlchemyTranscriptionRepository(session)
-            await repository.record_failure_info(
-                transcription_id=payload.transcription_id,
-                failure_cause=FailureCause.BALE_PERMANENT_REJECTION,
-                failure_message=str(exc) or "bale delivery permanently rejected",
-            )
-        logger.info(
-            "bale delivery skipped due to permanent remote rejection",
-            extra={
-                "chat_id": payload.chat_id,
-                "transcription_id": payload.transcription_id,
-                "stage": payload.stage.value,
-                "error": str(exc),
-            },
+        await _record_permanent_rejection(
+            payload, exc, cause=FailureCause.BALE_PERMANENT_REJECTION, platform_label="bale"
         )
 
 
 @broker.task(task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1)
 async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = AdapterBaleMediaIngestPayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_media_ingest)
+    _envelope, payload = await _parse_envelope(
+        message, AdapterBaleMediaIngestPayload, settings.queue_name_adapter_bale_media_ingest
+    )
     service = BaleMediaIngestWorkerService(adapter=_get_bale_adapter())
     await service.handle(
         chat_id=payload.chat_id,
@@ -269,10 +278,8 @@ async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
 
 @broker.task(task_name=MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1)
 async def adapter_telegram_orchestrate_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = AdapterTelegramOrchestratePayload.model_validate(envelope.payload)
-    await _record_queue_lag(
-        envelope, queue_name=settings.queue_name_adapter_telegram_orchestrate
+    _envelope, payload = await _parse_envelope(
+        message, AdapterTelegramOrchestratePayload, settings.queue_name_adapter_telegram_orchestrate
     )
     async with SessionFactory() as session:
         repository = SqlAlchemyTranscriptionRepository(session)
@@ -289,10 +296,8 @@ async def adapter_telegram_orchestrate_task(message: dict[str, Any]) -> None:
 
 @broker.task(task_name=MessageType.ADAPTER_TELEGRAM_DELIVERY_V1)
 async def adapter_telegram_delivery_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = AdapterTelegramDeliveryPayload.model_validate(envelope.payload)
-    await _record_queue_lag(
-        envelope, queue_name=settings.queue_name_adapter_telegram_delivery
+    _envelope, payload = await _parse_envelope(
+        message, AdapterTelegramDeliveryPayload, settings.queue_name_adapter_telegram_delivery
     )
     service = TelegramDeliveryWorkerService(adapter=_get_telegram_adapter())
     try:
@@ -309,30 +314,15 @@ async def adapter_telegram_delivery_task(message: dict[str, Any]) -> None:
             force=payload.force,
         )
     except AdapterDeliveryPermanentError as exc:
-        async with SessionFactory() as session:
-            repository = SqlAlchemyTranscriptionRepository(session)
-            await repository.record_failure_info(
-                transcription_id=payload.transcription_id,
-                failure_cause=FailureCause.BALE_PERMANENT_REJECTION,
-                failure_message=str(exc) or "telegram delivery permanently rejected",
-            )
-        logger.info(
-            "telegram delivery skipped due to permanent remote rejection",
-            extra={
-                "chat_id": payload.chat_id,
-                "transcription_id": payload.transcription_id,
-                "stage": payload.stage.value,
-                "error": str(exc),
-            },
+        await _record_permanent_rejection(
+            payload, exc, cause=FailureCause.TELEGRAM_PERMANENT_REJECTION, platform_label="telegram"
         )
 
 
 @broker.task(task_name=MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1)
 async def adapter_telegram_media_ingest_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = AdapterTelegramMediaIngestPayload.model_validate(envelope.payload)
-    await _record_queue_lag(
-        envelope, queue_name=settings.queue_name_adapter_telegram_media_ingest
+    _envelope, payload = await _parse_envelope(
+        message, AdapterTelegramMediaIngestPayload, settings.queue_name_adapter_telegram_media_ingest
     )
     service = TelegramMediaIngestWorkerService(adapter=_get_telegram_adapter())
     await service.handle(
@@ -349,9 +339,9 @@ async def adapter_telegram_media_ingest_task(message: dict[str, Any]) -> None:
     max_retries=settings.task_retry_chunk_max,
 )
 async def intelligence_run_task(message: dict[str, Any]) -> None:
-    envelope = MessageEnvelope.model_validate(message)
-    payload = IntelligenceRunPayload.model_validate(envelope.payload)
-    await _record_queue_lag(envelope, queue_name=settings.queue_name_intelligence_run)
+    envelope, payload = await _parse_envelope(
+        message, IntelligenceRunPayload, settings.queue_name_intelligence_run
+    )
 
     async with SessionFactory() as session:
         ai_client = get_ai_client()
@@ -393,8 +383,6 @@ async def intelligence_run_task(message: dict[str, Any]) -> None:
 )
 async def billing_notification_task(message: dict[str, Any]) -> dict[str, Any]:
     """Deliver a queued billing notification via the injected NotifierPort."""
-    from sootak.platform.container.billing_adapters import billing_notification_cooldown
-
     return await handle_notification_message(
         message,
         notifier=get_billing_notifier(),

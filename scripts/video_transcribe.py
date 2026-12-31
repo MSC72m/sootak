@@ -185,7 +185,6 @@ from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
-    from sootak.modules.audio_chunking.planner import ChunkRecord
     from sootak.platform.ai_client import OpenAIChatClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -583,74 +582,6 @@ async def translate_full(
     return sectioner.merge(parts)
 
 
-async def translate_cues(
-    cues: list[Cue],
-    raw_text: str,
-    target: str,
-    client: OpenAIChatClient,
-    settings,
-) -> list[Cue]:
-    """Timestamped MT: numbered batches through the translate prompt (JSON schema).
-
-    Keeps cultural/contextual quality via the shared translate.md prompt plus
-    leading source context; fail-open per batch to source text.
-    """
-    if not cues:
-        return []
-    prompts = PromptManager()
-    system = prompts.get_system("translate")
-    lang_name = TRANSLATION_LANGUAGES[target]
-    out_texts: list[str] = [""] * len(cues)
-    prev_context = ""
-    for b in range(0, len(cues), TRANSLATE_BATCH):
-        sl = cues[b : b + TRANSLATE_BATCH]
-        numbered = "\n".join(f"{i + 1}: {c.text}" for i, c in enumerate(sl))
-        body = numbered
-        if prev_context:
-            body = (
-                "Preceding context (do NOT include in output, for style/terminology consistency):\n"
-                f"{prev_context}\n\nTranslate ONLY these numbered lines, one translation per line, "
-                f"preserving numbering exactly:\n{numbered}"
-            )
-        user = prompts.get_user(
-            "translate", transcript=body, target_language=target, target_language_name=lang_name
-        )
-        try:
-            turn = await client.run(
-                messages=(
-                    ChatMessage(role="system", content=system),
-                    ChatMessage(role="user", content=user),
-                ),
-                response_format=TranslationModelOutput,
-                temperature=0.2,
-            )
-            content = (turn.content or "").strip()
-            parsed = TranslationModelOutput.model_validate_json(content).text
-        except Exception as exc:
-            logger.warning("translate batch %d failed, keeping source: %s", b, exc)
-            for i, c in enumerate(sl):
-                out_texts[b + i] = c.text
-            prev_context = " ".join(c.text for c in sl[-3:])
-            continue
-        got: dict[int, str] = {}
-        for line in parsed.splitlines():
-            m = NUM_LINE_RE.match(line)
-            if m:
-                try:
-                    got[int(m.group(1)) - 1] = m.group(2).strip()
-                except ValueError:
-                    continue
-        if len(got) < len(sl):  # fallback: positional lines
-            lines = [ln.strip() for ln in parsed.splitlines() if ln.strip()]
-            if len(lines) == len(sl):
-                got = dict(enumerate(lines))
-        for i, c in enumerate(sl):
-            out_texts[b + i] = got.get(i, c.text)
-        prev_context = " ".join(c.text for c in sl[-3:])
-        _ = raw_text  # raw full text available for future doc-level context
-    return [Cue(c.start_sec, c.end_sec, t or c.text) for c, t in zip(cues, out_texts, strict=True)]
-
-
 def _load_checkpoint(ckpt_path: Path) -> dict[int, tuple[str, dict]]:
     done: dict[int, tuple[str, dict]] = {}
     for line in ckpt_path.read_text(encoding="utf-8").splitlines():
@@ -696,7 +627,7 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 
 async def _rebuild_outputs(
-    args, src, out_dir, fmts, target, hint, settings, plan,
+    args, src, out_dir, fmts, target, hint, settings,
     *,
     per_chunk_meta: list[tuple[float, float, float, float, dict]],
     chunks: list[ChunkTranscript],
@@ -796,7 +727,7 @@ async def _rebuild_outputs(
         fa_ckpt = out_dir / "chunks" / f"{stem}.translate.{target}.jsonl"
         await _stream_translate_cues(
             cues=cues_for_translate, target=target, t_client=t_client,
-            settings=settings, srt_path=fa_srt, vtt_path=fa_vtt,
+            srt_path=fa_srt, vtt_path=fa_vtt,
             json_path=fa_json, full_text=fa_full, ckpt_path=fa_ckpt,
         )
     print(f"[6/6] done -> {out_dir}", file=sys.stderr)
@@ -836,7 +767,6 @@ async def _stream_translate_cues(
     cues: list[Cue],
     target: str,
     t_client: OpenAIChatClient,
-    settings,
     srt_path: Path | None,
     vtt_path: Path | None,
     json_path: Path | None,
@@ -1265,7 +1195,7 @@ async def amain(args: argparse.Namespace) -> int:
             for i, t, m in results
         ]
         return await _rebuild_outputs(
-            args, src, out_dir, fmts, target, hint, settings, plan,
+            args, src, out_dir, fmts, target, hint, settings,
             per_chunk_meta=per_chunk_meta, chunks=chunks,
         )
 
@@ -1478,7 +1408,6 @@ async def amain(args: argparse.Namespace) -> int:
             cues=cues_for_translate,
             target=target,
             t_client=t_client,
-            settings=settings,
             srt_path=fa_srt,
             vtt_path=fa_vtt,
             json_path=fa_json,

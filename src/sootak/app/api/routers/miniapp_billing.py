@@ -15,6 +15,13 @@ from sootak.app.api.dependencies import (
     get_current_user_id,
     get_db_session,
 )
+from sootak.app.bootstrap.billing_adapters import (
+    build_billing_service,
+    build_entitlement_service,
+    build_payment_service,
+    build_plan_repository,
+    build_transaction_repository,
+)
 from sootak.common.config import get_settings
 from sootak.modules.billing.domain.entities import (
     DowngradeNotAllowedError,
@@ -24,13 +31,6 @@ from sootak.modules.billing.domain.enums import DeductionReason, TransactionStat
 from sootak.modules.billing.infrastructure.models import (
     CreditLedgerModel,
     TransactionModel,
-)
-from sootak.platform.container.billing_adapters import (
-    build_billing_service,
-    build_entitlement_service,
-    build_payment_service,
-    build_plan_repository,
-    build_transaction_repository,
 )
 
 
@@ -309,12 +309,20 @@ class PurchaseInitiationResponse(BaseModel):
     )
 
 
+class PlanSummary(BaseModel):
+    """Plan snapshot embedded in a transaction (wire shape unchanged)."""
+
+    id: str
+    name: str
+    name_fa: str
+
+
 class TransactionInfo(BaseModel):
     """Transaction information."""
 
     id: str
     type: str
-    plan: dict[str, Any] | None
+    plan: PlanSummary | None
     amount_toman: int
     credits_added: int
     payment_method: str
@@ -491,6 +499,100 @@ async def get_plans(
     )
 
 
+def _validate_purchase_request(request: PurchaseInitiationRequest) -> None:
+    if request.type == "subscription" and not request.plan_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="plan_id is required for subscription purchases",
+        )
+    if request.type == "top_up" and not request.credits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="credits is required for top-up purchases",
+        )
+
+
+def _purchase_policy_response(exc: Exception) -> JSONResponse:
+    """Map a billing policy rejection to its established HTTP response."""
+    if isinstance(exc, DowngradeNotAllowedError):
+        return _policy_error_response(
+            status_code=status.HTTP_409_CONFLICT,
+            code=exc.error_code,
+            message="امکان خرید پلن پایین‌تر در زمان اشتراک فعال وجود ندارد.",
+            details=exc.details,
+        )
+    assert isinstance(exc, SubscriptionRequiredError)
+    return _policy_error_response(
+        status_code=status.HTTP_403_FORBIDDEN,
+        code=exc.error_code,
+        message="برای خرید اعتبار، ابتدا اشتراک فعال یا در دورهٔ مهلت تهیه کنید.",
+        details=exc.details,
+    )
+
+
+async def _initiate_zarinpal_purchase(
+    payment_service: object, request: PurchaseInitiationRequest, user_id: str
+) -> PurchaseInitiationResponse | JSONResponse:
+    try:
+        if request.type == "subscription":
+            assert request.plan_id is not None  # validated above
+            result = await payment_service.initiate_zarinpal_payment(  # type: ignore[attr-defined]
+                user_id=user_id,
+                plan_id=request.plan_id,
+            )
+        else:
+            assert request.credits is not None  # validated above
+            result = await payment_service.initiate_zarinpal_top_up(  # type: ignore[attr-defined]
+                user_id=user_id,
+                credits=request.credits,
+            )
+    except (DowngradeNotAllowedError, SubscriptionRequiredError) as exc:
+        return _purchase_policy_response(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return PurchaseInitiationResponse(
+        transaction_id=result["transaction_id"],
+        payment_url=result["payment_url"],
+        authority=result["authority"],
+        invoice_message_id=None,
+        status=None,
+    )
+
+
+async def _initiate_bale_wallet_purchase(
+    payment_service: object,
+    request: PurchaseInitiationRequest,
+    user_id: str,
+    chat_id: int,
+) -> PurchaseInitiationResponse | JSONResponse:
+    if request.type != "subscription":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bale Wallet only supports subscription purchases",
+        )
+    # Use the caller's real Bale chat id (resolved from the session identity)
+    # so the invoice is delivered to the right chat — replaces the previous
+    # ``chat_id = 0`` placeholder (audit finding D1).
+    assert request.plan_id is not None
+    try:
+        result = await payment_service.initiate_bale_wallet_payment(  # type: ignore[attr-defined]
+            user_id=user_id,
+            chat_id=chat_id,
+            plan_id=request.plan_id,
+        )
+    except (DowngradeNotAllowedError, SubscriptionRequiredError) as exc:
+        return _purchase_policy_response(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return PurchaseInitiationResponse(
+        transaction_id=result["transaction_id"],
+        payment_url=None,
+        authority=None,
+        invoice_message_id=result.get("invoice_message_id"),
+        status=result.get("status"),
+    )
+
+
 @router.post("/purchase/initiate", response_model=PurchaseInitiationResponse)
 async def initiate_purchase(
     request: PurchaseInitiationRequest,
@@ -503,109 +605,12 @@ async def initiate_purchase(
 
     Creates a transaction and returns payment URL or invoice details.
     """
+    _validate_purchase_request(request)
     payment_service = build_payment_service(session)
-
-    # Validate request
-    if request.type == "subscription" and not request.plan_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="plan_id is required for subscription purchases",
-        )
-
-    if request.type == "top_up" and not request.credits:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="credits is required for top-up purchases",
-        )
-
-    # Initiate payment based on method
     if request.payment_method == "zarinpal":
-        try:
-            if request.type == "subscription":
-                assert request.plan_id is not None  # validated above
-                result = await payment_service.initiate_zarinpal_payment(
-                    user_id=user_id,
-                    plan_id=request.plan_id,
-                )
-            else:
-                assert request.credits is not None  # validated above
-                result = await payment_service.initiate_zarinpal_top_up(
-                    user_id=user_id,
-                    credits=request.credits,
-                )
-        except DowngradeNotAllowedError as exc:
-            return _policy_error_response(
-                status_code=status.HTTP_409_CONFLICT,
-                code=exc.error_code,
-                message="امکان خرید پلن پایین‌تر در زمان اشتراک فعال وجود ندارد.",
-                details=exc.details,
-            )
-        except SubscriptionRequiredError as exc:
-            return _policy_error_response(
-                status_code=status.HTTP_403_FORBIDDEN,
-                code=exc.error_code,
-                message="برای خرید اعتبار، ابتدا اشتراک فعال یا در دورهٔ مهلت تهیه کنید.",
-                details=exc.details,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-
-        return PurchaseInitiationResponse(
-            transaction_id=result["transaction_id"],
-            payment_url=result["payment_url"],
-            authority=result["authority"],
-            invoice_message_id=None,
-            status=None,
-        )
-
+        return await _initiate_zarinpal_purchase(payment_service, request, user_id)
     if request.payment_method == "bale_wallet":
-        if request.type != "subscription":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Bale Wallet only supports subscription purchases",
-            )
-
-        # Use the caller's real Bale chat id (resolved from the session identity)
-        # so the invoice is delivered to the right chat — replaces the previous
-        # ``chat_id = 0`` placeholder (audit finding D1).
-        assert request.plan_id is not None
-        try:
-            result = await payment_service.initiate_bale_wallet_payment(
-                user_id=user_id,
-                chat_id=chat_id,
-                plan_id=request.plan_id,
-            )
-        except DowngradeNotAllowedError as exc:
-            return _policy_error_response(
-                status_code=status.HTTP_409_CONFLICT,
-                code=exc.error_code,
-                message="امکان خرید پلن پایین‌تر در زمان اشتراک فعال وجود ندارد.",
-                details=exc.details,
-            )
-        except SubscriptionRequiredError as exc:
-            return _policy_error_response(
-                status_code=status.HTTP_403_FORBIDDEN,
-                code=exc.error_code,
-                message="برای خرید اعتبار، ابتدا اشتراک فعال یا در دورهٔ مهلت تهیه کنید.",
-                details=exc.details,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-
-        return PurchaseInitiationResponse(
-            transaction_id=result["transaction_id"],
-            payment_url=None,
-            authority=None,
-            invoice_message_id=result.get("invoice_message_id"),
-            status=result.get("status"),
-        )
-
+        return await _initiate_bale_wallet_purchase(payment_service, request, user_id, chat_id)
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail=f"Unsupported payment method: {request.payment_method}",
@@ -671,11 +676,7 @@ async def get_transactions(
         if txn.plan_id:
             plan = await plan_repo.get_plan(txn.plan_id)
             if plan:
-                plan_info = {
-                    "id": plan.id,
-                    "name": plan.name,
-                    "name_fa": plan.name_fa,
-                }
+                plan_info = PlanSummary(id=plan.id, name=plan.name, name_fa=plan.name_fa)
 
         transaction_infos.append(
             TransactionInfo(
@@ -715,7 +716,7 @@ async def get_transaction(
     if txn.plan_id:
         plan = await plan_repo.get_plan(txn.plan_id)
         if plan:
-            plan_info = {"id": plan.id, "name": plan.name, "name_fa": plan.name_fa}
+            plan_info = PlanSummary(id=plan.id, name=plan.name, name_fa=plan.name_fa)
     return TransactionInfo(
         id=txn.id,
         type=txn.type.value,

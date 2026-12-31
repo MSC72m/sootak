@@ -8,10 +8,16 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from sootak.common.config import get_settings
-from sootak.modules.billing.infrastructure import models as _billing_models
+from sootak.modules.billing.infrastructure import (
+    models as _billing_models,  # noqa: F401 - registers metadata
+)
 from sootak.modules.billing.infrastructure.base import BillingBase
-from sootak.modules.intelligence.infrastructure import models as _intelligence_models
-from sootak.modules.transcription.infrastructure import models as _models
+from sootak.modules.intelligence.infrastructure import (
+    models as _intelligence_models,  # noqa: F401 - registers metadata
+)
+from sootak.modules.transcription.infrastructure import (
+    models as _models,  # noqa: F401 - registers metadata
+)
 from sootak.platform.db.base import Base
 
 

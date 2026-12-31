@@ -37,12 +37,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from sootak.app.api.dependencies import get_db_session
 from sootak.app.api.main import app
+from sootak.app.bootstrap.providers import get_publisher, get_storage
 from sootak.common.config import get_settings
 from sootak.modules.billing.infrastructure.models import CreditBalanceModel, PlanModel
 from sootak.modules.clients.bale.backend_api import BaleBackendApiClient
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.infrastructure.models import TranscriptionModel, UserModel
-from sootak.platform.container.providers import get_publisher, get_storage
 
 
 if TYPE_CHECKING:

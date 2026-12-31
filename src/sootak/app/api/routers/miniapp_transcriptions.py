@@ -24,7 +24,7 @@ from sootak.modules.intelligence.domain.enums import (
     SummaryMode,
 )
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
-from sootak.modules.transcription.application.services import TranscriptionService
+from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,

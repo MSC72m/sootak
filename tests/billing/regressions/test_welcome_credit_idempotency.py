@@ -15,12 +15,11 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from sootak.common.ids import new_id
-from sootak.modules.billing.application.services import BillingService
-from sootak.modules.billing.infrastructure.models import CreditLedgerModel
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_billing_service,
 )
+from sootak.common.ids import new_id
+from sootak.modules.billing.infrastructure.models import CreditLedgerModel
 from tests.billing.regressions.conftest import (
     read_source,
     seed_user,
@@ -32,7 +31,7 @@ pytestmark = [pytest.mark.billing]
 
 def test_bug07_welcome_grant_key_is_deterministic_not_random() -> None:
     """BUG-07: the credit-add idempotency key must not fall back to a random id."""
-    source = read_source("modules/billing/application/services.py")
+    source = read_source("modules/billing/application/credit_service.py")
     assert "new_id('add')" not in source, (
         "add_credits idempotency key falls back to new_id('add') (random) -> welcome double-grant"
     )

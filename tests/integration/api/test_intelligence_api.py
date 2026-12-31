@@ -2,12 +2,12 @@ from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 
 from httpx import ASGITransport, AsyncClient
-import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.app.api.dependencies import get_bale_auth_adapter, get_db_session
 from sootak.app.api.main import app
+from sootak.app.bootstrap.providers import get_publisher
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
 from sootak.modules.billing.infrastructure.models import (
     CreditBalanceModel,
@@ -19,7 +19,6 @@ from sootak.modules.intelligence.infrastructure.models import (
     IntelligenceRunModel,
 )
 from sootak.modules.transcription.infrastructure.models import TranscriptionModel, UserModel
-from sootak.platform.container.providers import get_publisher
 from tests.factories.auth_factories import create_valid_bale_init_data
 
 

@@ -7,12 +7,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.config import get_settings
-from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
-from sootak.platform.container.billing_adapters import (
+from sootak.app.bootstrap.billing_adapters import (
     build_plan_repository,
     build_subscription_repository,
 )
+from sootak.common.config import get_settings
+from sootak.modules.clients.base.contracts import DeliveryMarkup, DeliveryMarkupButton
+from sootak.modules.clients.base.formatter import plan_name_persian
 
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ async def handle_plans_command(
     message_parts = ["📦 پلن‌های موجود\n"]
 
     for plan in plans_sorted:
-        plan_name = _get_plan_name_persian(plan.tier.value)
+        plan_name = plan_name_persian(plan.tier.value)
         credits = plan.credits
         price_toman = plan.price.amount
 
@@ -111,7 +112,7 @@ async def handle_plans_command(
     # shown in the message but cannot start an unsupported downgrade purchase.
     button_rows = []
     for plan in plans_sorted:
-        plan_name = _get_plan_name_persian(plan.tier.value)
+        plan_name = plan_name_persian(plan.tier.value)
         tier_rank = _tier_rank(plan.tier.value)
         if current_tier_rank is not None and tier_rank < current_tier_rank:
             continue
@@ -146,14 +147,6 @@ async def handle_plans_command(
     )
 
 
-def _get_plan_name_persian(tier: str) -> str:
-    """Get Persian name for plan tier."""
-    names = {
-        "basic": "پایه",
-        "pro": "حرفه‌ای",
-        "enterprise": "سازمانی",
-    }
-    return names.get(tier, tier)
 
 
 def _tier_rank(tier: str) -> int:

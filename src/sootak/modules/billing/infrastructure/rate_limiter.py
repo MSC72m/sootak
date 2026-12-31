@@ -25,9 +25,13 @@ Design
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import logging
 from typing import TYPE_CHECKING
 
-from sootak.platform.redis.client import RedisClient
+from sootak.platform.redis.client import RedisClient, RedisUnavailableError
+
+
+logger = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
@@ -83,7 +87,13 @@ class RedisRateLimiter:
         """
         window = max(1, int(window_sec))
         key = self._bucket_key(identity, window)
-        result = await self._redis.eval(script=_HIT_SCRIPT, keys=[key], args=[window])
+        try:
+            result = await self._redis.eval(script=_HIT_SCRIPT, keys=[key], args=[window])
+        except RedisUnavailableError:
+            # Explicit fail-open policy (see module docstring): never hard-block
+            # billing traffic on a cache outage.
+            logger.warning("billing rate limiter redis outage; failing open")
+            return None
         if result is None:
             return None
         try:
