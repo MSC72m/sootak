@@ -185,4 +185,10 @@ COPY --from=builder /app /app
 # Copy frontend build artifacts from frontend-builder stage
 COPY --from=frontend-builder /frontend/dist /app/src/sootak/app/static
 
+# Run as an unprivileged user (the app only needs read access to /app and
+# write access to /tmp for media temp files).
+RUN groupadd --system sootak && useradd --system --gid sootak --home-dir /app sootak \
+    && chown -R sootak:sootak /app
+USER sootak
+
 CMD ["uvicorn", "sootak.app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

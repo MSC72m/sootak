@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
 load_dotenv()
 
+pytestmark = pytest.mark.live
+
 
 @dataclass
 class _Env:
@@ -33,6 +35,10 @@ class _Env:
 
 
 def _get_env() -> _Env:
+    # Live-network tests: opt-in only, so the default suite never depends on
+    # a real provider key being valid (SOOTAK_LIVE_AI_TESTS=1 to run).
+    if os.environ.get("SOOTAK_LIVE_AI_TESTS") != "1":
+        pytest.skip("live AI tests disabled (set SOOTAK_LIVE_AI_TESTS=1)")
     api_key = os.environ.get("OPENAI_API_KEY", "")
     base_url = os.environ.get("OPENAI_API_BASE_URL", "")
     if not api_key:

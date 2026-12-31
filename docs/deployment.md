@@ -78,13 +78,13 @@ API_V1_PREFIX=/v1              # API version prefix
 # Database configuration
 POSTGRES_DSN=postgresql+asyncpg://user:password@host:5432/sootak
 POSTGRES_USER=postgres
-POSTGRES_PASSWORD=secure_password
+POSTGRES_PASSWORD=<generate-a-strong-random-password>
 POSTGRES_DB=sootak
 
 # Message queue configuration
 RABBITMQ_URL=amqp://user:password@host:5672/
 RABBITMQ_DEFAULT_USER=admin
-RABBITMQ_DEFAULT_PASS=secure_password
+RABBITMQ_DEFAULT_PASS=<generate-a-strong-random-password>
 
 # Redis configuration
 REDIS_ENABLED=true
@@ -108,7 +108,7 @@ QUEUE_NAME_ADAPTER_BALE_MEDIA_INGEST=q.adapter.bale.media.ingest
 S3_BUCKET_NAME=voice-messages
 S3_REGION=us-east-1
 S3_ACCESS_KEY_ID=minioadmin
-S3_SECRET_ACCESS_KEY=secure_password
+S3_SECRET_ACCESS_KEY=<generate-a-strong-random-password>
 S3_ENDPOINT_URL=http://minio:9000
 S3_ADDRESSING_STYLE=path
 S3_BOOTSTRAP_BUCKET_ON_STARTUP=true

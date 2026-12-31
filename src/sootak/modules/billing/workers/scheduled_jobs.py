@@ -349,7 +349,7 @@ async def cleanup_expired_tokens_job(session: AsyncSession) -> dict[str, Any]:
         )
 
         result = await session.execute(stmt)
-        deleted_count = result.rowcount
+        deleted_count = int(getattr(result, "rowcount", 0) or 0)
 
         await session.commit()
 
@@ -426,33 +426,33 @@ async def run_expire_credits_job(clock: ClockPort) -> dict[str, Any]:
     """Entry point for credit expiration job."""
     async for session in get_async_session():
         return await expire_credits_job(session, clock=clock)
-    return None
+    return {}
 
 
 async def run_expire_subscriptions_job() -> dict[str, Any]:
     """Entry point for subscription expiration job."""
     async for session in get_async_session():
         return await expire_subscriptions_job(session)
-    return None
+    return {}
 
 
 async def run_send_expiration_warnings_job() -> dict[str, Any]:
     """Entry point for expiration warnings job."""
     async for session in get_async_session():
         return await send_expiration_warnings_job(session)
-    return None
+    return {}
 
 
 async def run_cleanup_expired_tokens_job() -> dict[str, Any]:
     """Entry point for token cleanup job."""
     async for session in get_async_session():
         return await cleanup_expired_tokens_job(session)
-    return None
+    return {}
 
 
 async def run_reconcile_pending_payments_job() -> dict[str, Any]:
     """Entry point for the hanging-payment reconciliation job."""
     async for session in get_async_session():
         return await reconcile_pending_payments_job(session)
-    return None
+    return {}
 

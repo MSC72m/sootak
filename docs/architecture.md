@@ -14,7 +14,7 @@ It is meant to answer:
 
 This document should be read alongside:
 
-- `docs/final-spec.md`
+- `docs/archive/final-spec.md` (historical)
 - `docs/api-contracts-v1.md`
 - `docs/internal-schemas-v1.md`
 - `.agents/agents.md`
@@ -294,7 +294,7 @@ When changing architecture:
 2. `AGENT.md`
 3. `.agents/agents.md`
 4. this file
-5. `docs/final-spec.md`
+5. `docs/archive/final-spec.md` (historical)
 6. `docs/api-contracts-v1.md`
 7. relevant module `MODULE.md`
 8. relevant code and tests

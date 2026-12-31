@@ -16,25 +16,37 @@ This document describes how to run tests locally, set up the test environment, a
 
 ### Prerequisites
 
-- Python 3.13+
-- PostgreSQL 14+ (for test database)
-- Docker and Docker Compose (optional, for running dependencies)
+- Python 3.13+ (via `uv`)
+- Docker (required): integration/e2e tests spin up real
+  Postgres/MinIO/RabbitMQ/Redis via testcontainers and run
+  `alembic upgrade heads` — no local database setup needed.
+- ffmpeg/ffprobe on PATH (audio chunking tests)
 
 ### Setup
 
 1. Install dependencies:
 ```bash
-uv sync
+uv sync --extra dev
 ```
 
-2. Set up test database:
-```bash
-# Using Docker Compose
-docker-compose up -d postgres
+2. No test database setup: the Docker harness
+   (`tests/fixtures/docker_harness.py`) creates ephemeral, migrated
+   Postgres/MinIO/RabbitMQ/Redis per session.
 
-# Or configure TEST_DATABASE_URL environment variable
-export TEST_DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/sootak_test"
-```
+### Test layers
+
+| Layer | What | Where |
+| --- | --- | --- |
+| Unit | domain/services with fakes at un-owned boundaries only | `tests/{billing,transcription,asr,clients,security,app}` |
+| Bot contract | real aiogram dispatcher vs fake Bot-API HTTP server + fake backend API, parametrized Bale/Telegram | `tests/clients/test_platform_parity.py`, `test_bale_*`, `test_telegram_*` |
+| Integration | real migrated Postgres (+ MinIO/RabbitMQ/Redis), real repos/workers, fake ASR/storage transport | `tests/integration/**` |
+| Long-audio e2e | ~6 min real speech → real ffmpeg/Silero chunking → out-of-order chunk merge, retry, exactly-once settle | `tests/integration/test_long_transcription_e2e.py` |
+| E2E journeys | auth → purchase → credit-once, reserve/settle/release over HTTP | `tests/e2e/` |
+| Frontend | Vitest + Testing Library (apiClient contract, platform detection, view error states) | `src/sootak/modules/miniapp/frontend/src/**/__tests__` |
+| Full-stack smoke | Compose stack + fake ASR + real pipeline | `./scripts/smoke.sh` |
+| Live (opt-in) | real bot tokens / AI provider | `scripts/smoke_live_bots.py`, `pytest -m live` (needs `SOOTAK_LIVE_AI_TESTS=1`) |
+
+Journey × platform coverage is inventoried in `docs/test-matrix.md`.
 
 3. Run tests:
 ```bash

@@ -558,9 +558,9 @@ class BillingRepository:
             row.total_credits -= actual_amount
             row.last_deduction_at = now
             # Draw down FIFO expiration buckets in the same transaction so the
-            # ledger/balance/bucket sums stay reconciled (Task 6 path).
-            # TODO(Task 8): refine FIFO-aware settle semantics (partial-expiry,
-            # cross-bucket rounding) once the expiration engine lands.
+            # ledger/balance/bucket sums stay reconciled. Buckets are drained
+            # oldest-expiry first; a partially-drawn bucket keeps its remainder
+            # and fully-drained buckets are deleted (credits > 0 CHECK).
             await self._deduct_from_expirations(resv.user_id, actual_amount)
 
             self._session.add(

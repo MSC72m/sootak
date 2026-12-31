@@ -247,11 +247,16 @@ async def _seed_credit_balance(
     )
 
     async with session_maker() as session:
-        session.add(
-            CreditBalanceModel(
-                user_id=user_id, total_credits=credits, reserved_credits=0
+        existing = await session.get(CreditBalanceModel, user_id)
+        if existing is None:
+            session.add(
+                CreditBalanceModel(
+                    user_id=user_id, total_credits=credits, reserved_credits=0
+                )
             )
-        )
+        else:
+            existing.total_credits = credits
+            existing.reserved_credits = 0
         # Transcription creation enforces the subscription policy (active or
         # grace subscription required); seed one so these ownership-focused
         # tests exercise the happy path.

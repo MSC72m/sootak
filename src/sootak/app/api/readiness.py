@@ -22,7 +22,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 
 if TYPE_CHECKING:
@@ -121,7 +121,7 @@ async def check_redis(url: str, *, timeout_sec: float = 3.0) -> DependencyStatus
         await client.ping()
         return DependencyStatus("redis", healthy=True)
     finally:
-        await client.aclose()
+        await cast(Any, client).aclose()
 
 
 async def check_s3(storage: Any, *, bucket: str) -> DependencyStatus:

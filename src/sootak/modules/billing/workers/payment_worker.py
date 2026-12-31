@@ -97,5 +97,5 @@ async def handle_payment_message(message: dict[str, Any]) -> dict[str, Any]:
     """
     async for session in get_async_session():
         return await process_payment_completion(payment_data=message, session=session)
-    return None
+    return {}
 
