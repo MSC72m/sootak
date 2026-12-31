@@ -161,6 +161,7 @@ async def test_lifespan_runs_startup_steps(monkeypatch: pytest.MonkeyPatch) -> N
         del engine
         calls.append("db")
 
+    monkeypatch.setattr(main_module, "IS_TEST_MODE", True)
     monkeypatch.setattr(main_module, "init_database", _fake_init_database)
     monkeypatch.setattr(main_module, "validate_critical_config", lambda s: calls.append("validate"))
     monkeypatch.setattr(
