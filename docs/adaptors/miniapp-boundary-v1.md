@@ -24,13 +24,13 @@ Characteristics:
 - action-focused,
 - real-time progress UX.
 
-## Mini App Responsibilities (v1 docs, later implementation)
+## Mini App Responsibilities (implemented)
 
 Primary planned scope:
 1. Billing and usage views
    - current usage,
    - quota/entitlement projection,
-   - payment and plan placeholders.
+   - payment and plan flows (Zarinpal in MiniApp; Bale Wallet in-bot on Bale).
 
 2. History and export center
    - richer transcript browsing,

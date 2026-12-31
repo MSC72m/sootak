@@ -6,14 +6,14 @@ This document outlines the requirements for Bale mini app integration based on [
 
 ### 1. Bale WebApp SDK Integration
 - [x] SDK script included in HTML `<head>` before other scripts
-- [x] Script source: `https://web.bale.ai/js/telegram-web-app.js`
+- [x] Script source: `https://tapi.bale.ai/miniapp.js?3` (Telegram SDK also loaded from `https://telegram.org/js/telegram-web-app.js` for the shared build)
 - [x] Location: `src/sootak/modules/miniapp/frontend/index.html`
 
 ### 2. Security Headers
-- [x] Content-Security-Policy header with `frame-src https://*.bale.ai`
-- [x] Content-Security-Policy header with `frame-ancestors https://*.bale.ai`
+- [x] Content-Security-Policy header with `frame-src https://*.bale.ai https://*.telegram.org`
+- [x] Content-Security-Policy header with `frame-ancestors https://*.bale.ai https://*.telegram.org`
 - [x] No `X-Frame-Options` header (removed to allow iframe embedding)
-- [x] Implementation: `BaleCSPMiddleware` in `src/sootak/app/api/main.py`
+- [x] Implementation: `MiniAppCSPMiddleware` in `src/sootak/app/api/main.py`
 
 ### 3. Responsive Design
 - [x] Mobile-first approach
@@ -26,7 +26,7 @@ This document outlines the requirements for Bale mini app integration based on [
 
 ### 5. Navigation
 - [x] React Router with memory-based routing (in-memory routing)
-- [x] Back button handling via `Bale.WebApp.BackButton`
+- [x] Back navigation via in-app route buttons (platform BackButton is not used)
 - [x] No browser history manipulation (required for web client compatibility)
 
 ## 📋 Configuration Requirements

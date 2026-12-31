@@ -143,9 +143,13 @@ Owns credits, plans, usage, payments, and entitlements.
 
 Owns shared client abstractions.
 
-## 6.5 `clients/bale`
+## 6.5 `clients/bale` and `clients/telegram`
 
-Owns Bale-specific chatbot and platform behavior.
+Thin platform bindings over the shared core in `clients/base` (command
+service, delivery, backend API client, ingress dispatcher, formatters):
+bot construction, platform config, and — for Bale only — wallet payment
+flows. The `@botfather` setup for Telegram mirrors the Bale flow in
+`docs/testing-miniapp-in-bale.md` (add a Telegram section there).
 
 ## 6.6 `auth`
 
@@ -157,7 +161,7 @@ Owns mini app frontend and management-oriented UX.
 
 ## 6.8 `intelligence`
 
-Currently a placeholder namespace, not yet the full AI module.
+Fully implemented: summary/tasks/translation/chapters generation pipelines with entitlement gating and reserve/settle/release billing (see `docs/features/` and `modules/intelligence`). Shared by the MiniApp endpoints and both bot adapters via the common command service.
 
 ---
 
@@ -267,11 +271,10 @@ Design rule:
 
 ## 12. Current Architectural Risks
 
-- documentation drift between old plans and current direction
-- mini app role mismatch: intended management surface vs current billing-heavy implementation
-- AI product layer discussed in docs but not yet fully implemented in code
-- possible vibe-coded abstractions that need periodic scrutiny
-- some placeholder/TODO areas in mini app billing and settings behavior
+- documentation drift between old plans and current direction (mitigated by `docs/README.md` index + archive)
+- provider variance: ASR/LLM gateways can 5xx or rate-limit; mitigated by fallback chain, transport retries, and queue redelivery
+- sandbox variance: Zarinpal sandbox intermittently 5xxs during payer confirmation (covered by retry/skip semantics in live tests)
+- bot platform divergence: Bale-only wallet payments vs Telegram deeplink checkout must be kept in mind when adding platform features (shared core in `modules/clients/base` minimizes drift)
 
 ---
 

@@ -3,11 +3,11 @@
 This section documents the shared bot-adapter runtime and UX contract after Phase 3, updated with the Matsurify-inspired page navigation model.
 
 Scope:
-- Bale-first adapter implementation.
+- Bale and Telegram adapter implementations on a shared core (`modules/clients/base`); Rubika/Eita are contract-only today.
 - Shared UX and interaction contract for Telegram-clone adapters (Bale, Telegram, Rubika, Eita).
 - Async-first runtime and scaling design.
 - Cancellation consistency requirements across API, DB, queue, and workers.
-- Mini app responsibility boundaries (docs now, implementation later).
+- Mini app responsibility boundaries (implemented; see `docs/adaptors/miniapp-boundary-v1.md`).
 
 Decision lock from product direction:
 - Ingress mode for now: long polling.

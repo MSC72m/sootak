@@ -1,5 +1,8 @@
 # Billing Bug & Gap Inventory v1 (Task 3 / Req 10.3)
 
+> **Status: historical.** Written during the billing overhaul; the listed bugs/plans have been implemented and regression-tested (see `tests/billing/regressions/`). Kept for provenance — not current-state guidance.
+
+
 Exhaustive, test-backed audit of the billing module and its call sites. This document is the
 input to Wave 1–3 remediation. **No code was fixed in this task** — each confirmed defect has a
 matching *red* regression test under `tests/billing/regressions/`.

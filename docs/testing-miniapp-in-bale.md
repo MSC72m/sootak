@@ -463,3 +463,18 @@ If you encounter issues:
 3. Check bot configuration in @botfather
 4. Review browser console for errors
 5. Check backend API responses
+
+## Telegram (same flow)
+
+The identical MiniApp build runs inside Telegram:
+
+1. Create the bot with [@BotFather](https://t.me/BotFather), copy its token.
+2. Set `TELEGRAM_BOT_TOKEN` (and optionally `TELEGRAM_MINIAPP_URL`) in `.env`.
+3. Start with the profile: `docker compose --profile telegram up -d --build`
+   (core services from Step 2 still apply; expose port 8000 via your tunnel).
+4. In BotFather, attach the MiniApp: `/mybots` → your bot → Bot Settings →
+   Menu Button (or send `/app` in chat, which deep-links with the current
+   transcription context). The WebApp SDK auto-detects Telegram and the
+   exchange endpoint validates Telegram initData.
+5. Files over the Bot API's 20 MiB download ceiling are rejected in chat
+   with a MiniApp upload deep-link — test the upload view from there.

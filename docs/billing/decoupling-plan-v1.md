@@ -1,5 +1,8 @@
 # Billing Decoupling Plan v1 (Task 5 / Req 9)
 
+> **Status: historical.** Written during the billing overhaul; the listed bugs/plans have been implemented and regression-tested (see `tests/billing/regressions/`). Kept for provenance — not current-state guidance.
+
+
 Wave-0 boundary audit for the Production Readiness & Billing Overhaul spec.
 
 **Scope:** READ-ONLY audit. No code changed. Enumerates every external dependency the

@@ -298,6 +298,9 @@ Current semantics:
 
 ## 4.11 List Transcriptions
 
+> **Status: not implemented.** There is no raw list endpoint; the MiniApp
+> surface uses `GET /v1/miniapp/transcriptions` (see §4.14).
+
 `GET /v1/transcriptions?limit=20&cursor=...`
 
 Response `200`:
@@ -317,11 +320,38 @@ Response `200`:
 
 ## 4.12 Get User Profile
 
+> **Status: not implemented.** Identity comes from the platform
+> initData exchange (`POST /v1/miniapp/auth/exchange`); there is no
+> `/v1/me` endpoint.
+
 `GET /v1/me`
 
 ## 4.13 Update Preferences
 
+> **Status: not implemented.** Per-user preferences are not exposed yet.
+
 `PATCH /v1/me/preferences`
+
+## 4.14 MiniApp, Internal, and Metrics Endpoints (implemented)
+
+These are the surfaces the bots and MiniApp actually use (auth = Bearer
+session JWT from the initData exchange, except internal/metrics):
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /v1/miniapp/auth/exchange` | initData → JWT (`platform: bale\|telegram`) |
+| `POST /v1/miniapp/auth/validate` / `revoke` | session check / logout |
+| `GET /v1/miniapp/balance` · `/usage` · `/plans` | billing views |
+| `POST /v1/miniapp/purchase/initiate` | Zarinpal / Bale Wallet checkout |
+| `GET /v1/miniapp/transactions[/{id}]` · `/{id}/receipt` | history + receipt |
+| `GET /v1/miniapp/transcriptions[/{id}]` · `PATCH /{id}` | list/detail/rename |
+| `POST /v1/miniapp/transcriptions/{id}/cancel` · `DELETE /{id}` | cancel/delete own job |
+| `POST|GET /v1/miniapp/transcriptions/{id}/{summary,tasks,translation,chapters}` | AI features (202 on trigger) |
+| `POST /v1/internal/auth/bale-token` · `telegram-token` | bot→API shared-secret minting |
+| `GET /metrics` | Prometheus (optional `X-Prometheus-Token`) |
+| `GET /health/live` · `/health/ready` | liveness / readiness probes |
+| `PUT|GET|DELETE /v1/internal/admin/asr-limits[/{provider}]` | ASR rate-limit admin (`X-Internal-Admin-Token`) |
+| `GET /v1/internal/admin/metrics` · `/usage-cost[/aggregate]` · `GET|PUT /fx-rates` | admin observability/pricing |
 
 ## 5) Adapter Integration Notes
 
