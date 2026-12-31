@@ -1,363 +1,218 @@
-## Sootak Voice Processing
+# Sootak
 
-FastAPI + Taskiq + RabbitMQ baseline for async voice transcription jobs.
+[![CI](https://github.com/MSC72m/sootak/actions/workflows/ci.yml/badge.svg)](https://github.com/MSC72m/sootak/actions/workflows/ci.yml)
+[![Docker](https://github.com/MSC72m/sootak/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/MSC72m/sootak/actions/workflows/docker-publish.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)](pyproject.toml)
 
-Sootak turns voice messages and audio files into transcripts (with optional
-AI summary/tasks/translation/chapters) inside **Bale** and **Telegram** bots
-and a shared MiniApp/WebApp. Billing is credit-based (welcome credits,
-plans, top-ups) with Zarinpal checkout in the MiniApp and Bale Wallet
-in-bot invoices on Bale.
+**Voice → text, inside Bale and Telegram.** Sootak is a production-grade,
+credit-billed audio transcription service: users send voice notes or audio
+files to a bot (or upload them in the MiniApp), and get back a transcript —
+with optional AI summary, tasks, translation, and chapters — while a
+pre-paid credit ledger reserves, settles, and releases charges atomically.
 
-| Surface | Bale | Telegram |
-| --- | --- | --- |
-| Bot commands, status cards, result navigation | ✅ | ✅ |
-| Voice/audio ingestion | ✅ (up to `BALE_MAX_UPLOAD_BYTES`) | ✅ ≤20 MiB via bot; larger files via MiniApp upload |
-| MiniApp (history, detail, AI, billing) | ✅ | ✅ (same WebApp, Telegram initData auth) |
-| In-bot payments | Bale Wallet invoice | — (deep-links to MiniApp → Zarinpal) |
-| Zarinpal top-up/subscription | ✅ (MiniApp) | ✅ (MiniApp) |
+It is built to be used two ways: **deploy it as the product**, or **borrow
+its parts** to build your own ASR application (pipeline, billing engine,
+bot-adapter framework). This README explains both.
 
-License: **AGPL-3.0** — see [LICENSE](LICENSE). Security reporting:
-[SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+## Features
 
-### Architecture
+| | Bale | Telegram | MiniApp (WebApp) |
+| --- | --- | --- | --- |
+| Send voice/audio, get transcript | ✅ | ✅ ≤20 MiB via bot, larger via MiniApp upload | ✅ direct-to-S3 multipart |
+| Live status cards, result navigation | ✅ | ✅ | ✅ live polling |
+| AI summary / tasks / translation / chapters | ✅ in-bot | ✅ in-bot | ✅ trigger + poll |
+| Copy / download transcript & AI outputs | ✅ export page | ✅ | ✅ |
+| Balance, history, usage | ✅ | ✅ | ✅ |
+| Plans & top-ups | ✅ Bale Wallet in-bot + Zarinpal | ✅ deep-link → Zarinpal | ✅ Zarinpal (+ reads-only elsewhere) |
+| Cost confirmation before spending | ✅ | — (settled by reservation) | ✅ estimate at create |
 
-- API ingests file upload and persists a transcription job.
-- API uploads raw audio to S3-compatible storage.
-- API enqueues `transcription.prepare.v1` for async processing.
-- Worker consumes queue tasks and updates job state/events.
+Pipeline highlights: ffmpeg normalization to 16 kHz mono WAV, Silero VAD
+segmentation, RMS speech gating (silence never reaches ASR), forced-split
+ownership for long recordings, provider fallback chain
+(`scribe_v2` → `openai_whisper` → self-hosted `whisper.cpp`), dictionary
+hints, low-text/blank guards, word-overlap-aware merge, and an LLM cleanup
+pass. Safe for multi-hour recordings: bounded-memory streaming everywhere.
 
-### Services
+## Architecture
 
-- `postgres`: source of truth for jobs/events.
-- `rabbitmq`: Taskiq broker.
-- `redis`: distributed cache for ASR rate-limit config.
-- `app`: FastAPI service (serves built frontend at `/miniapp`).
-- `worker`: Taskiq worker for transcription queues.
-- `bale-ingress`: Bale bot ingress (Compose profile `bale`).
-- `telegram-ingress`: Telegram bot ingress (Compose profile `telegram`).
-- `scheduler`: cron jobs (credit/subscription expiry, token cleanup, payment reconciliation).
-
-Bot ingress services are optional and off by default. Enable them with
-`docker compose --profile bale --profile telegram up` (set
-`BALE_BOT_TOKEN` / `TELEGRAM_BOT_TOKEN` first). The core stack (API, worker,
-MiniApp) runs without any bot tokens.
-
-**Note**: Frontend is built into the Docker image. For frontend development with hot-reload, use `docker-compose.dev.yml`.
-
-### Environment Variables
-
-- `POSTGRES_DSN` (default `postgresql+asyncpg://postgres:postgres@localhost:5432/sootak`)
-- `RABBITMQ_URL` (default `amqp://admin:admin@localhost:5672/`)
-- `QUEUE_NAME_PREPARE` (default `q.transcription.prepare`)
-- `QUEUE_NAME_CHUNK` (default `q.transcription.chunk`)
-- `QUEUE_NAME_ADAPTER_BALE_ORCHESTRATE` (default `q.adapter.bale.orchestrate`)
-- `QUEUE_NAME_ADAPTER_BALE_DELIVERY` (default `q.adapter.bale.delivery`)
-- `QUEUE_NAME_ADAPTER_BALE_MEDIA_INGEST` (default `q.adapter.bale.media.ingest`)
-- `QUEUE_BROKER_QOS` (default `100`)
-- `WORKER_PROCESSES`, `WORKER_MAX_ASYNC_TASKS`, `WORKER_MAX_PREFETCH`, `WORKER_PREPARE_IO_FANOUT`
-- `S3_BUCKET_NAME` (default `voice-messages`)
-- `S3_REGION` (default `us-east-1`)
-- `S3_ACCESS_KEY_ID` (default `minioadmin`)
-- `S3_SECRET_ACCESS_KEY` (default `minioadmin`)
-- `S3_ENDPOINT_URL` (default `http://minio:9000`)
-- `S3_ADDRESSING_STYLE` (default `path`)
-- `S3_BOOTSTRAP_BUCKET_ON_STARTUP` (default `false` in code, enabled in compose)
-- `CHUNK_MIN_SEC`, `CHUNK_TARGET_SEC`, `CHUNK_MAX_SEC`
-- `CHUNK_SEARCH_RADIUS_SEC`
-- `ASR_SILERO_VAD_*`, `ASR_FORCED_SPLIT_OVERLAP_SEC`
-- `ASR_RATE_LIMIT_ENABLED` (default `true`)
-- `ASR_RATE_LIMIT_REFRESH_SEC` (default `3`)
-- `ASR_DEFAULT_REQUESTS_PER_MINUTE` (default `500`)
-- `ASR_DEFAULT_TOKENS_PER_MINUTE` (default `500000`)
-- `ASR_DEFAULT_BURST_REQUESTS` (default `20`)
-- `ASR_RATE_LIMIT_SAFETY_FACTOR` (default `1.0`)
-- `ASR_ESTIMATED_TOKENS_PER_MB` (default `25000`)
-- `ASR_MIN_TOKENS_PER_REQUEST` (default `200`)
-- `ASR_GLOBAL_RATE_LIMIT_ENABLED` (default `true`)
-- `REDIS_ENABLED` (default `false`)
-- `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, `REDIS_PASSWORD`
-- `BALE_BOT_TOKEN`
-- `BALE_API_BASE_URL` (default `https://tapi.bale.ai`)
-- `BALE_API_FILE_BASE_URL` (default `https://tapi.bale.ai`)
-- `BALE_BACKEND_API_BASE_URL` (default `http://app:8000` in Docker network)
-- `BALE_BACKEND_API_TIMEOUT_SEC` (default `30`)
-- `BALE_INGRESS_POLL_TIMEOUT_SEC` (default `30`)
-- `BALE_INGRESS_UPDATE_BATCH_LIMIT` (default `100`)
-- `BALE_ORCHESTRATE_POLL_INTERVAL_SEC` (default `2.5`)
-- `BALE_STATUS_MIN_EDIT_INTERVAL_SEC` (default `0.75`)
-- `BALE_MINIAPP_URL` (default empty, example `http://127.0.0.1:8000/miniapp`)
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_INTERNAL_SECRET` (shared secret for backend→API telegram-token calls; falls back to `TELEGRAM_BOT_TOKEN`)
-- `TELEGRAM_API_BASE_URL` (default `https://api.telegram.org`)
-- `TELEGRAM_API_FILE_BASE_URL` (default `https://api.telegram.org`)
-- `TELEGRAM_BACKEND_API_BASE_URL` (default `http://app:8000` in Docker network)
-- `TELEGRAM_BACKEND_API_TIMEOUT_SEC` (default `60`)
-- `TELEGRAM_INGRESS_POLL_TIMEOUT_SEC` (default `30`)
-- `TELEGRAM_INGRESS_UPDATE_BATCH_LIMIT` (default `100`)
-- `TELEGRAM_ORCHESTRATE_POLL_INTERVAL_SEC` (default `2.5`)
-- `TELEGRAM_STATUS_MIN_EDIT_INTERVAL_SEC` (default `0.75`)
-- `TELEGRAM_MAX_UPLOAD_BYTES` (default `20971520` — Bot API `getFile` ceiling)
-- `TELEGRAM_MINIAPP_URL` (default empty)
-- `JWT_SECRET` (required in prod; startup fails fast on the insecure default when `APP_ENV=prod`)
-- `INTERNAL_ADMIN_SECRET` (required in prod; gates `/v1/internal/admin/*` via `X-Internal-Admin-Token`)
-- `ZARINPAL_MERCHANT_ID`, `ZARINPAL_SANDBOX`, `ZARINPAL_CALLBACK_URL`
-- `AI_API_KEY`, `AI_API_BASE_URL`, `AI_MODEL` (AI features + transcript cleanup)
-- `METRICS_DB_ENABLED` (default `true`)
-- `METRICS_FLUSH_INTERVAL_SEC` (default `10`, recommended `5-10`)
-- `METRICS_QUEUE_MAXSIZE` (default `10000`)
-- `USE_MIRROR` (`true|false`, default `false`)
-- `RUNFLARE_DEBIAN_MIRROR` (default `http://mirror-linux.runflare.com/debian`)
-- `RUNFLARE_PYPI_MIRROR` (default `https://mirror-pypi.runflare.com/simple`)
-- `RUNFLARE_DOCKER_MIRROR` (host docker daemon mirror hint)
-- `RABBITMQ_IMAGE` (optional image mirror override)
-
-### Run
-
-Start all services with Docker Compose:
-
-```bash
-# Build and start (frontend is built into the image)
-docker-compose up --build
-
-# Or run in background
-docker-compose up -d
-
-# View logs
-docker-compose logs -f app
+```mermaid
+flowchart LR
+    User([User]) -->|Bale bot| BaleIngress[bale-ingress]
+    User -->|Telegram bot| TgIngress[telegram-ingress]
+    User -->|MiniApp| App[API · FastAPI]
+    BaleIngress --> App
+    TgIngress --> App
+    App --> PG[(Postgres<br/>jobs · ledger · auth)]
+    App --> MQ{{RabbitMQ · Taskiq queues}}
+    App --> S3[(S3 / MinIO<br/>audio · chunks · outputs)]
+    App --> MiniApp{{MiniApp SPA<br/>served at /miniapp}}
+    MQ --> Worker[Workers<br/>prepare · chunk · cleanup · intelligence]
+    MQ --> Scheduler[Scheduler<br/>expiry · warnings · reconcile]
+    Worker --> ASR[ASR providers<br/>scribe_v2 · whisper-1 · whisper.cpp]
+    Worker --> LLM[LLM cleanup / AI features]
+    Worker -->|status cards, results, notifications| BaleIngress
+    Worker -->|status cards, results, notifications| TgIngress
+    App -->|GET /metrics| Prom[Prometheus → Grafana]
 ```
 
-This will start:
-- Backend API at `http://localhost:8000`
-- Mini app at `http://localhost:8000/miniapp` (built frontend served by backend)
-- PostgreSQL, RabbitMQ, Redis, and worker services
+Transcription flow: **upload** (direct-to-S3 multipart) → **prepare**
+(normalize → VAD plan → export chunks) → **chunk fan-out** (per-chunk ASR
+with retries, partial revisions merged in order) → **cleanup** (optional
+LLM) → **settle** the credit reservation at actual cost. A single
+idempotency discipline runs through queue claims, ledger keys, and delivery
+so retries and duplicate callbacks never double-charge or double-send.
 
-**For frontend development with hot-reload:**
+Code layout (`src/sootak/`):
 
-```bash
-# Start with dev override
-docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+| Area | What |
+| --- | --- |
+| `modules/transcription` | Job lifecycle, upload sessions, prepare/chunk/cleanup workers |
+| `modules/audio_chunking` | VAD planning, speech gate, chunk export |
+| `modules/clients/base` | **Shared bot core**: contracts, command service (incl. AI flows), delivery, backend API client, ingress dispatcher, state store |
+| `modules/clients/bale` / `telegram` | Thin platform bindings (config + Bale-only wallet payments) |
+| `modules/billing` | Credit ledger, FIFO expiration buckets, reservations, subscriptions, payment gateways — decoupled, reusable standalone (`docs/billing/reuse-guide.md`) |
+| `modules/intelligence` | Summary/tasks/translation/chapters generation + billing |
+| `modules/auth` | InitData validation per platform (HMAC), JWT sessions |
+| `modules/miniapp/frontend` | React/Vite/Persian RTL WebApp (Bale + Telegram) |
+| `platform/*` | ASR providers, queue/broker, storage, metrics (DB store + Prometheus), AI client |
 
-# Frontend dev server: http://localhost:3000
-# Backend + miniapp: http://localhost:8000/miniapp
-```
+Bale and Telegram share everything except transport endpoints and payment
+policy: adding a third Telegram-clone platform means implementing the
+`clients/base` contracts, not copying two thousand lines.
 
-**To test in Bale messenger:**
+## Quickstart
 
-See [Testing Miniapp in Bale](docs/testing-miniapp-in-bale.md) for complete guide.
-
-Quick steps:
-1. Start services: `docker-compose up`
-2. Expose via tunnel: `ngrok http 8000`
-3. Configure bot: `/setminiapp` in @botfather with ngrok URL
-4. Open bot in Bale and test
-
-For production builds:
-
-```bash
-DOCKER_BUILDKIT=1 docker build \
-  --build-arg USE_MIRROR=true \
-  --build-arg APT_MIRROR=http://mirror.kernel.ir/debian \
-  --build-arg APT_SECURITY_MIRROR=http://mirror.kernel.ir/debian-security \
-  --build-arg PYPI_MIRROR=https://repo.ito.gov.ir/python \
-  --build-arg PYPI_EXTRA_MIRROR= \
-  -t sootak:latest .
-
-DOCKER_BUILDKIT=1 docker run -d
-```
-
-Run a bot ingress locally:
+Requires Docker + Compose. Core stack (API, workers, MiniApp, infra) runs
+with **no bot tokens and no external API keys**:
 
 ```bash
-uv run python -m sootak.modules.clients.bale.ingress      # Bale (needs BALE_BOT_TOKEN)
-uv run python -m sootak.modules.clients.telegram.ingress  # Telegram (needs TELEGRAM_BOT_TOKEN)
+cp .env.example .env   # defaults work for local dev
+docker compose up -d --build
+curl http://localhost:8000/health/ready   # all dependencies healthy
+open http://localhost:8000/miniapp        # MiniApp (in a plain browser it shows a sign-in screen; demo data: VITE_DEMO_MODE=true on the frontend dev server)
 ```
 
-### API
-
-- `POST /v1/uploads/initiate` to start direct upload session.
-- `POST /v1/uploads/{upload_id}/parts/sign` to sign multipart upload parts.
-- `POST /v1/uploads/{upload_id}/progress` to report upload progress.
-- `POST /v1/uploads/{upload_id}/complete` to finalize upload.
-- `POST /v1/transcriptions` with `upload_id` to create transcription job.
-- `GET /v1/transcriptions/{transcription_id}` for status/progress.
-- `GET /v1/transcriptions/{transcription_id}/partial` for progressive transcript revisions.
-- `GET /v1/transcriptions/{transcription_id}/result` for final raw transcript.
-- `GET /miniapp` for the MiniApp (Bale + Telegram WebApp: history, transcript detail/AI, upload, billing).
-- `POST /v1/miniapp/transcriptions/{id}/cancel`, `DELETE /v1/miniapp/transcriptions/{id}` (owner-only).
-- `GET /v1/miniapp/transactions/{id}` for purchase-status polling.
-- `GET /health` for health check.
-- `PUT /v1/internal/admin/asr-limits` to upsert ASR provider limits.
-- `GET /v1/internal/admin/asr-limits/{provider}` to inspect effective limits.
-- `DELETE /v1/internal/admin/asr-limits/{provider}` to remove provider-specific override.
-- `GET /v1/internal/admin/metrics` to query DB-backed operational metrics.
-
-### Mini App Integration (Bale + Telegram)
-
-The project includes a React-based mini app that runs inside both Bale and
-Telegram (platform is auto-detected from the WebApp SDK; auth exchanges
-Bale or Telegram `initData` accordingly). It provides history, transcript
-detail with live status/AI polling and copy/download, direct audio upload
-(multipart to S3 — used for files too large for the Telegram Bot API),
-balance/usage, plans, Zarinpal (and, on Bale only, Bale Wallet) purchase,
-transactions, and receipts.
-
-Telegram MiniApp setup: create the bot with @BotFather, set
-`TELEGRAM_BOT_TOKEN`, run with `--profile telegram`, and attach the MiniApp
-URL (`/app` command or BotFather WebApp config) pointing at your public
-`https://<host>/miniapp`.
-
-**Deploy on VPS**: See [docs/deployment.md](docs/deployment.md) - Complete guide for production deployment
-
-**Local Development**: See [QUICK_START.md](QUICK_START.md) - Local testing and development
-
-**Requirements**: See [docs/bale-miniapp-requirements.md](docs/bale-miniapp-requirements.md) - Bale integration checklist
-
-### Monitoring (Prometheus)
-
-`GET /metrics` exposes Prometheus text metrics: HTTP rate/latency by route,
-process CPU/memory/uptime, queue-lag gauges (from the operational metrics
-store), and transcription job counts by status. Set `PROMETHEUS_TOKEN` to
-require an `X-Prometheus-Token` header on scrapes.
-
-Local stack: `docker compose --profile monitoring up` starts Prometheus
-(:9090, `monitoring/prometheus.yml`) and Grafana (:3001, dashboard
-`monitoring/grafana-dashboard.json`).
-
-### Payments without a merchant account (Zarinpal sandbox)
-
-Set `ZARINPAL_SANDBOX=true` and any random UUID as `ZARINPAL_MERCHANT_ID`:
-Zarinpal's official sandbox accepts it without KYC, so the full
-request → StartPay → verify flow works end-to-end (covered live by
-`tests/integration/payment/test_zarinpal_adapter_live.py`).
-
-### ASR Documentation
-
-- See `docs/asr-rate-limiting-v1.md` for rate-limit architecture and tuning.
-- See `docs/asr-quality-pipeline-v1.md` for the long-audio quality pipeline, provider fallback, context budgets, operations, and OpenWhispr mechanism audit.
-
-### Notes About Mirrors
-
-Mirror integration is controlled by `USE_MIRROR`:
-
-- If `USE_MIRROR=true`, Docker build uses:
-  - Debian/apt mirror from `RUNFLARE_DEBIAN_MIRROR`
-  - pip/uv mirror from `RUNFLARE_PYPI_MIRROR`
-- If `USE_MIRROR=false`, default upstream mirrors are used.
-- For Docker registry mirrors, configure your host daemon mirror with `RUNFLARE_DOCKER_MIRROR`.
-
-### Tests
+Bot ingresses are opt-in Compose profiles:
 
 ```bash
-uv run pytest -q
+BALE_BOT_TOKEN=...     docker compose --profile bale up -d
+TELEGRAM_BOT_TOKEN=... docker compose --profile telegram up -d
+docker compose --profile monitoring up -d   # Prometheus :9090 + Grafana :3001 (127.0.0.1-bound)
 ```
 
-For comprehensive testing documentation, see [docs/testing.md](docs/testing.md).
+Transcription needs an ASR provider key: set `ASR_PROVIDER`
+(`openai_whisper` default) and `ASR_API_KEY`, or self-host whisper.cpp
+(`ASR_WHISPER_CPP_ENABLED=true`). AI features/cleanup additionally use
+`AI_API_KEY`/`AI_MODEL`. Payments need `ZARINPAL_MERCHANT_ID`
+(see sandbox note below) and/or `BALE_PAYMENT_PROVIDER_TOKEN`.
 
-#### Running Tests Locally
+Startup fails fast in production (`APP_ENV=prod`) if secrets are missing or
+still at insecure defaults — `JWT_SECRET`, `INTERNAL_ADMIN_SECRET`,
+merchant/bot tokens, and non-default infra passwords are all validated.
+
+## Build your own ASR app from Sootak
+
+- **Deploy as-is** — bots + MiniApp + billing, configured by `.env`
+  (`cp .env.example .env` is the complete reference).
+- **Reuse the pipeline in-process** — `scripts/video_transcribe.py` is a
+  standalone CLI (video/audio → txt/srt/vtt/json, chunk checkpoints,
+  `--resume`, `--no-cleanup`, `--no-translate`) that runs the production
+  chunking/ASR/cleanup stack without DB/queue/S3.
+- **Reuse the billing engine** — `modules/billing` depends only on injected
+  ports; see `docs/billing/reuse-guide.md` for the embedding contract.
+- **Add a bot platform** — implement the ports in
+  `modules/clients/base/contracts.py` (delivery, formatter, backend API,
+  state store); the command service, ingress dispatcher, workers, and
+  MiniApp auth dispatch are shared. Start from `clients/telegram` (smallest
+  binding) and `docs/adaptors/`.
+- **Swap ASR providers** — implement `platform/asr/contracts.py`
+  (`AsrAdapter.transcribe_file`); fallback chaining and chunk workers pick
+  it up via `ASR_PROVIDER`/`ASR_SECONDARY_PROVIDER`.
+
+## Configuration essentials
+
+Full reference: [`.env.example`](.env.example) (every setting, with
+defaults). The ones you cannot skip in production:
+
+| Variable | Purpose |
+| --- | --- |
+| `APP_ENV=prod` | Enables fail-fast secret validation |
+| `JWT_SECRET`, `INTERNAL_ADMIN_SECRET` | Session signing; gates `/v1/internal/admin/*` (`X-Internal-Admin-Token`) |
+| `POSTGRES_DSN`, `RABBITMQ_URL`, `S3_*` | Infra endpoints (Compose provides sane local defaults) |
+| `ASR_PROVIDER`, `ASR_API_KEY`, `ASR_MODEL` | Speech recognition |
+| `AI_API_KEY`, `AI_MODEL` | Cleanup + AI features |
+| `BALE_BOT_TOKEN` / `TELEGRAM_BOT_TOKEN` | Bot ingress (per enabled profile) |
+| `ZARINPAL_MERCHANT_ID`, `ZARINPAL_CALLBACK_URL` | Zarinpal checkout |
+| `BALE_PAYMENT_PROVIDER_TOKEN` | Bale Wallet invoices (Bale only) |
+| `PROMETHEUS_TOKEN` | Optional `X-Prometheus-Token` for `/metrics` scrapes |
+
+**No Zarinpal merchant account?** Set `ZARINPAL_SANDBOX=true` and any random
+UUID as `ZARINPAL_MERCHANT_ID` — Zarinpal's official sandbox accepts it
+without KYC, and the full request → payer → verify flow works (covered live
+in `tests/integration/payment/test_zarinpal_adapter_live.py`).
+
+## Bot commands
+
+`/start` `/new` `/status` `/cancel` `/history` `/balance` `/plans` `/app`
+`/settings` `/privacy` `/help` — plus voice/audio/document messages,
+result navigation cards, and AI tools (summary, tasks, translation with
+language picker, chapters) behind a cost-confirmation step. Telegram bots
+additionally reject files over the Bot API's 20 MiB `getFile` ceiling with
+a MiniApp upload deep-link.
+
+## Monitoring
+
+`GET /metrics` emits Prometheus text metrics: HTTP rate/latency by route,
+process CPU/memory/uptime, queue-lag gauges (from the DB operational
+metrics store, so worker signals surface without worker HTTP listeners),
+and transcription job counts by status. The `monitoring` Compose profile
+runs Prometheus + Grafana with a provisioned Sootak dashboard.
+
+## Testing
 
 ```bash
-# Run all tests
-pytest
-
-# Run specific test category
-pytest -m unit          # Unit tests only
-pytest -m integration   # Integration tests only
-pytest -m e2e          # End-to-end tests only
-pytest -m security     # Security tests only
-
-# Run with coverage
-pytest --cov=src/sootak --cov-report=html
-
-# Run in parallel
-pytest -n auto
+uv sync --extra dev
+uv run pytest -q            # full suite (Docker required: testcontainers)
+./scripts/smoke.sh          # full-stack smoke: Compose + fake ASR + real pipeline
+npm --prefix src/sootak/modules/miniapp/frontend test
 ```
 
-#### Test Coverage
+Layers: unit (fakes only at un-owned boundaries) → bot contract tests
+against a fake Bot-API server, parametrized over Bale/Telegram
+(`tests/clients/test_platform_parity.py`) → Docker-backed integration
+(real Postgres/MinIO/RabbitMQ/Redis) → a real-queue e2e with a live taskiq
+worker subprocess → journey e2e → frontend Vitest. Live-network tests are
+opt-in (`-m live`, `SOOTAK_LIVE_AI_TESTS=1`); see `docs/testing.md` and the
+journey × platform inventory in `docs/test-matrix.md`. Coverage gates in
+CI: auth ≥80%, billing ≥80%, api ≥70%, overall ≥60%.
 
-The project enforces minimum coverage thresholds:
-- Auth module: 80%
-- Billing module: 80%
-- API endpoints: 70%
-- Overall: 60%
+## Documentation map
 
-### CI/CD
+Start at [`docs/README.md`](docs/README.md). Highlights:
+`docs/architecture.md` (system design), `docs/api-contracts-v1.md`,
+`docs/asr-quality-pipeline-v1.md`, `docs/asr-rate-limiting-v1.md`,
+`docs/audio_chunking_spec.md`, `docs/adaptors/` (bot contracts),
+`docs/payments/` (Zarinpal/Bale contracts), `docs/billing/reuse-guide.md`,
+`docs/deployment.md`, `docs/testing.md`, `docs/test-matrix.md`,
+`docs/live-smoke-checklist.md`. Historical audits/specs live in
+`docs/archive/` and are not current guidance.
 
-The project uses GitHub Actions for continuous integration and deployment.
+## Security
 
-#### GitHub Actions Workflows
+Report vulnerabilities privately per [SECURITY.md](SECURITY.md) — never in
+public issues. Highlights: fail-fast secret validation in prod, constant-time
+shared-secret comparisons, fail-closed internal endpoints, owner-guarded
+resources everywhere, test tokens are fakes (live-bot checks run only via
+the opt-in smoke tooling).
 
-**Continuous Integration** (`.github/workflows/ci.yml`):
-- Runs on all pull requests and pushes to main/dev branches
-- Secret scanning (gitleaks, full history)
-- Linting (ruff)
-- Type checking (mypy)
-- Unit, integration (Docker-backed Postgres/MinIO/RabbitMQ/Redis via testcontainers), and e2e tests against a fake Bot-API server for both Bale and Telegram
-- Test coverage reporting
-- Frontend build and linting
+## Contributing
 
-Live-network tests (real AI provider, real Zarinpal sandbox) are opt-in and
-never run by default: `SOOTAK_LIVE_AI_TESTS=1 uv run pytest -m live`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) (dev setup, quality gates:
+ruff + mypy + full test suite must pass). By contributing you agree your
+work is released under the project license.
 
-Full-stack smoke (Compose stack + fake ASR + real worker pipeline):
+## License
 
-```bash
-./scripts/smoke.sh
-python3 scripts/smoke_live_bots.py   # with real bot tokens set; see docs/live-smoke-checklist.md
-```
-
-Frontend tests: `npm test` in `src/sootak/modules/miniapp/frontend` (Vitest).
-
-**Docker Build and Publish** (`.github/workflows/docker-publish.yml`):
-- Builds Docker image on release tags
-- Publishes to Docker registry
-- Includes frontend assets in image
-
-#### Deployment
-
-For deployment instructions, see [docs/deployment.md](docs/deployment.md).
-
-**Quick Deploy:**
-
-```bash
-# Deploy backend
-./scripts/deploy_backend.sh
-
-# Deploy frontend
-./scripts/deploy_frontend.sh
-```
-
-#### Deployment Checklist
-
-Before deploying to production:
-
-1. **Pre-Deployment**
-   - [ ] All tests pass locally
-   - [ ] Code review completed
-   - [ ] Coverage thresholds met
-   - [ ] No security warnings
-   - [ ] Database migrations tested
-
-2. **Deployment**
-   - [ ] Run deployment script
-   - [ ] Verify health checks pass
-   - [ ] Check application logs
-   - [ ] Verify API endpoints respond
-
-3. **Post-Deployment**
-   - [ ] Monitor error rates
-   - [ ] Check database performance
-   - [ ] Verify user-facing features
-   - [ ] Monitor resource usage
-
-#### Rollback
-
-If deployment fails:
-
-```bash
-# Rollback to previous version
-./scripts/deploy_backend.sh --rollback
-
-# Or manually
-docker pull <previous-image>
-docker-compose up -d
-```
+[AGPL-3.0](LICENSE). The bundled Silero VAD model is MIT-licensed
+(`models/SILERO-VAD-LICENSE`).
