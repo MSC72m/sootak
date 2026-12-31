@@ -1,6 +1,11 @@
 import logging
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError as PydanticValidationError
+
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 from sootak.common.ids import new_id
 from sootak.modules.billing.application.services import BillingService
@@ -193,7 +198,7 @@ class IntelligenceRunWorkerService:
             )
             return text, {"chapters": structured}
 
-        _HANDLERS: dict[IntelligenceOutputType, object] = {
+        _HANDLERS: dict[IntelligenceOutputType, Callable[[], Awaitable[tuple[str, dict[str, Any]]]]] = {
             IntelligenceOutputType.SUMMARY: _summary,
             IntelligenceOutputType.TASKS: _tasks,
             IntelligenceOutputType.TRANSLATION: _translation,
@@ -204,7 +209,7 @@ class IntelligenceRunWorkerService:
             raise ValueError(f"unsupported intelligence output type: {payload.output_type}")
         text, extra_meta = await handler()
 
-        metadata = {
+        metadata: dict[str, Any] = {
             "schema_version": 2,
             "output_type": payload.output_type.value,
             "mode": payload.mode,

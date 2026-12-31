@@ -22,7 +22,7 @@ from sootak.modules.intelligence.application.schemas import (
     TasksResultResponse,
     TranslationResultResponse,
 )
-from sootak.modules.intelligence.domain.entities import IntelligenceRun
+from sootak.modules.intelligence.domain.entities import IntelligenceOutput, IntelligenceRun
 from sootak.modules.intelligence.domain.enums import (
     TRANSLATION_LANGUAGES,
     ChaptersMode,
@@ -116,7 +116,7 @@ class IntelligenceServiceBase:
         output_type: IntelligenceOutputType,
         mode: str,
         feature_name: str,
-    ) -> tuple[IntelligenceRun, object]:
+    ) -> tuple[IntelligenceRun, IntelligenceOutput | None]:
         transcription = await self._transcription_repository.get_by_id(transcription_id)
         if transcription is None:
             raise NotFoundError("transcription not found")

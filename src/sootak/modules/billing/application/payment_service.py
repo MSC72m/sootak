@@ -797,6 +797,7 @@ class PaymentService:
             completion_action: str | None = None
             expires_at: datetime | None = None
             balance = None
+            plan = None
             async with self._atomic_settlement():
                 if transaction.type == TransactionType.TOP_UP:
                     balance = await self._billing_service.add_credits(
@@ -877,7 +878,7 @@ class PaymentService:
             raise RuntimeError("Payment completion did not produce a balance")
         return PaymentCompletion(
             kind=transaction.type.value,
-            tier=plan.tier.value if transaction.type == TransactionType.SUBSCRIPTION else None,
+            tier=plan.tier.value if (plan is not None and transaction.type == TransactionType.SUBSCRIPTION) else None,
             credits_added=transaction.credits_added,
             new_total_balance=balance.total_credits,
             new_available_balance=balance.available_credits,

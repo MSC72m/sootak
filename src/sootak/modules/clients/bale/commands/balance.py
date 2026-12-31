@@ -14,7 +14,7 @@ from sootak.platform.container.billing_adapters import (
 
 
 if TYPE_CHECKING:
-    from sootak.modules.clients.bale.delivery import BaleDelivery
+    from sootak.modules.clients.base.contracts import AdapterDeliveryPort
 
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ async def handle_balance_command(
     *,
     chat_id: str,
     user_id: str,
-    delivery: "BaleDelivery",
+    delivery: "AdapterDeliveryPort",
     session: AsyncSession,
 ) -> None:
     """
@@ -52,7 +52,7 @@ async def handle_balance_command(
         and (subscription.is_active() or subscription.is_in_grace_period())
     )
 
-    if current_subscription:
+    if current_subscription and subscription is not None:
         plan = await plan_repo.get_plan(subscription.plan_id)
         if plan:
             plan_name = _get_plan_name_persian(plan.tier.value)

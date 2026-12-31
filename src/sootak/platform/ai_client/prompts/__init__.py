@@ -22,8 +22,10 @@ class PromptManager:
             # Drop kwargs the template doesn't reference so callers can pass a
             # superset (e.g. an optional language name) without every template
             # needing every placeholder.
-            fields = set(string.Formatter().parse(template)) and {
-                field for _, field, _, _ in string.Formatter().parse(template) if field
+            fields = {
+                field
+                for _, field, _, _ in string.Formatter().parse(template)
+                if field is not None
             }
             usable = {k: v for k, v in kwargs.items() if k in fields}
             return template.format(**usable)

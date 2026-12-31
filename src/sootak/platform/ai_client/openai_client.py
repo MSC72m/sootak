@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from pydantic import BaseModel as PydanticBaseModel
@@ -34,8 +34,9 @@ class OpenAIChatClient(AIClient):
         tools: Sequence[ToolSpec] = (),
         response_format: Any | None = None,
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> AssistantTurn:
-        resp = await self._call(messages, tools, response_format, temperature)
+        resp = await self._call(messages, tools, response_format, temperature, max_tokens)
         msg = resp.choices[0].message
         return AssistantTurn(
             content=msg.content,
@@ -92,6 +93,7 @@ class OpenAIChatClient(AIClient):
         tools: Sequence[ToolSpec],
         response_format: Any | None,
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         out: dict[str, Any] = {
             "model": self._model,
@@ -104,6 +106,8 @@ class OpenAIChatClient(AIClient):
             out["response_format"] = self._rfmt(response_format)
         if temperature is not None:
             out["temperature"] = temperature
+        if max_tokens is not None:
+            out["max_tokens"] = max_tokens
         return out
 
     async def _call(
@@ -112,8 +116,11 @@ class OpenAIChatClient(AIClient):
         tools: Sequence[ToolSpec],
         response_format: Any | None,
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> Any:
-        return await self._call_raw(self._payload(messages, tools, response_format, temperature))
+        return await self._call_raw(
+            self._payload(messages, tools, response_format, temperature, max_tokens)
+        )
 
     async def _call_raw(self, payload: dict[str, Any]) -> Any:
         try:
@@ -145,7 +152,7 @@ class OpenAIChatClient(AIClient):
             schema = fmt.model_json_schema()
             _strict(schema)
             return {"type": "json_schema", "json_schema": {"name": fmt.__name__, "strict": True, "schema": schema}}
-        return fmt
+        return cast(dict[str, Any], fmt)
 
 
 def _strict(s: dict[str, Any]) -> None:

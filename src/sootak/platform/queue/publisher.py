@@ -12,6 +12,9 @@ from sootak.platform.queue.contracts import (
     build_adapter_bale_delivery_message,
     build_adapter_bale_media_ingest_message,
     build_adapter_bale_orchestrate_message,
+    build_adapter_telegram_delivery_message,
+    build_adapter_telegram_media_ingest_message,
+    build_adapter_telegram_orchestrate_message,
     build_chunk_message,
     build_cleanup_message,
     build_intelligence_run_message,
@@ -161,6 +164,85 @@ class QueuePublisher:
             task_name=MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
             broker=broker,
             labels={"queue_name": self._settings.queue_name_adapter_bale_media_ingest},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_adapter_telegram_orchestrate(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None:
+        message = build_adapter_telegram_orchestrate_message(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+            trace_id=trace_id,
+            force=force,
+        )
+        kicker: Any = AsyncKicker(
+            task_name=MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_adapter_telegram_orchestrate},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_adapter_telegram_delivery(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        stage: RequestStage,
+        progress_percentage: int,
+        chunk_total: int,
+        chunk_done: int,
+        chunk_failed: int,
+        partial_preview: str | None,
+        updated_at_iso: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None:
+        message = build_adapter_telegram_delivery_message(
+            transcription_id=transcription_id,
+            chat_id=chat_id,
+            stage=stage,
+            progress_percentage=progress_percentage,
+            chunk_total=chunk_total,
+            chunk_done=chunk_done,
+            chunk_failed=chunk_failed,
+            partial_preview=partial_preview,
+            updated_at_iso=updated_at_iso,
+            trace_id=trace_id,
+            force=force,
+        )
+        kicker: Any = AsyncKicker(
+            task_name=MessageType.ADAPTER_TELEGRAM_DELIVERY_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_adapter_telegram_delivery},
+        )
+        await kicker.kiq(message.model_dump(mode="json"))
+
+    async def publish_adapter_telegram_media_ingest(
+        self,
+        *,
+        chat_id: str,
+        file_id: str,
+        filename: str,
+        file_size_bytes: int,
+        trace_id: str,
+    ) -> None:
+        message = build_adapter_telegram_media_ingest_message(
+            chat_id=chat_id,
+            file_id=file_id,
+            filename=filename,
+            file_size_bytes=file_size_bytes,
+            trace_id=trace_id,
+        )
+        kicker: Any = AsyncKicker(
+            task_name=MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1,
+            broker=broker,
+            labels={"queue_name": self._settings.queue_name_adapter_telegram_media_ingest},
         )
         await kicker.kiq(message.model_dump(mode="json"))
 

@@ -52,6 +52,24 @@ broker.with_queue(
 )
 broker.with_queue(
     Queue(
+        name=settings.queue_name_adapter_telegram_orchestrate,
+        routing_key=settings.queue_name_adapter_telegram_orchestrate,
+    )
+)
+broker.with_queue(
+    Queue(
+        name=settings.queue_name_adapter_telegram_delivery,
+        routing_key=settings.queue_name_adapter_telegram_delivery,
+    )
+)
+broker.with_queue(
+    Queue(
+        name=settings.queue_name_adapter_telegram_media_ingest,
+        routing_key=settings.queue_name_adapter_telegram_media_ingest,
+    )
+)
+broker.with_queue(
+    Queue(
         name=settings.queue_name_intelligence_run,
         routing_key=settings.queue_name_intelligence_run,
     )

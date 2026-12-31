@@ -15,7 +15,7 @@ class TestCreditDeductionEdgeCases:
         formatter = BaleStatusFormatter()
 
         # Mock different cost per minute
-        with patch('sootak.modules.clients.bale.formatter.get_settings') as mock_settings:
+        with patch('sootak.modules.clients.base.formatter.get_settings') as mock_settings:
             mock_settings.return_value.billing_transcription_cost_per_minute = 20
 
             # 5 chunks = 150 seconds = 2.5 minutes

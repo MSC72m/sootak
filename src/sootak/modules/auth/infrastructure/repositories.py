@@ -101,7 +101,7 @@ class AuthRepository:
         stmt = delete(AuthTokenModel).where(AuthTokenModel.token_hash == token_hash)
         result = await self._session.execute(stmt)
         await self._session.flush()
-        if result.rowcount and result.rowcount > 0:
+        if int(getattr(result, "rowcount", 0) or 0) > 0:
             logger.info(f"Token revoked: token_hash={token_hash[:16]}...")
 
     async def cleanup_expired_tokens(self) -> int:
@@ -115,7 +115,7 @@ class AuthRepository:
         )
         result = await self._session.execute(stmt)
         await self._session.flush()
-        count = result.rowcount or 0
+        count = int(getattr(result, "rowcount", 0) or 0)
         if count > 0:
             logger.info(f"Cleaned up {count} expired tokens")
         return count

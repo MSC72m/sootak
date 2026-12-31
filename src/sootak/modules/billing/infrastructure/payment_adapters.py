@@ -1,7 +1,7 @@
 """Payment gateway adapters for billing module."""
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from aiogram import Bot
 import httpx
@@ -310,7 +310,7 @@ class ZarinpalAdapter:
             ) from exc
 
         try:
-            return response.json()
+            return cast(dict[str, Any], response.json())
         except Exception as exc:
             status_code = getattr(response, "status_code", None)
             logger.error(f"Zarinpal {op} returned non-JSON response (HTTP {status_code}): {exc}")

@@ -1,5 +1,7 @@
 """Plans command for Bale bot."""
 
+from __future__ import annotations
+
 import logging
 from typing import TYPE_CHECKING
 
@@ -14,7 +16,8 @@ from sootak.platform.container.billing_adapters import (
 
 
 if TYPE_CHECKING:
-    from sootak.modules.clients.bale.delivery import BaleDelivery
+    from sootak.modules.billing.domain.entities import Subscription
+    from sootak.modules.clients.base.contracts import AdapterDeliveryPort
 
 
 logger = logging.getLogger(__name__)
@@ -24,7 +27,7 @@ async def handle_plans_command(
     *,
     chat_id: str,
     user_id: str,
-    delivery: "BaleDelivery",
+    delivery: "AdapterDeliveryPort",
     session: AsyncSession,
 ) -> None:
     """
@@ -157,6 +160,6 @@ def _tier_rank(tier: str) -> int:
     return {"basic": 0, "pro": 1, "enterprise": 2}.get(tier, -1)
 
 
-def _is_current_subscription(subscription: object) -> bool:
+def _is_current_subscription(subscription: Subscription) -> bool:
     """Return whether an active/grace repository candidate remains usable."""
     return bool(subscription.is_active() or subscription.is_in_grace_period())

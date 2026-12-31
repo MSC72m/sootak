@@ -225,6 +225,13 @@ class TranscriptionService:
                 trace_id=trace_id,
                 force=True,
             )
+        elif session_source_channel == SourceChannel.TELEGRAM:
+            await self._queue_publisher.publish_adapter_telegram_orchestrate(
+                transcription_id=entity.id,
+                chat_id=upload_context.user_id.removeprefix("telegram:"),
+                trace_id=trace_id,
+                force=True,
+            )
 
         return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
@@ -392,6 +399,13 @@ class TranscriptionService:
             await self._queue_publisher.publish_adapter_bale_orchestrate(
                 transcription_id=entity.id,
                 chat_id=entity.user_id.removeprefix("bale:"),
+                trace_id=trace_id,
+                force=True,
+            )
+        elif entity.source_channel == SourceChannel.TELEGRAM:
+            await self._queue_publisher.publish_adapter_telegram_orchestrate(
+                transcription_id=entity.id,
+                chat_id=entity.user_id.removeprefix("telegram:"),
                 trace_id=trace_id,
                 force=True,
             )

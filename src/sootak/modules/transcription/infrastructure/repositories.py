@@ -36,6 +36,7 @@ from sootak.modules.transcription.infrastructure.event_store import SqlAlchemyEv
 from sootak.modules.transcription.infrastructure.models import (
     IdempotencyRecordModel,
     TranscriptionChunkModel,
+    TranscriptionEventModel,
     TranscriptionModel,
     TranscriptionPartialRevisionModel,
     UploadSessionModel,
@@ -1049,6 +1050,56 @@ class SqlAlchemyTranscriptionRepository:
         await self._session.commit()
         await self._session.refresh(row)
         return _to_entity(row)
+
+    async def delete_transcription(self, *, transcription_id: str) -> bool:
+        """Permanently delete a transcription and all dependent rows.
+
+        Children (chunks, events, partial revisions, upload sessions,
+        intelligence runs/outputs) carry plain FKs without DB cascade, so
+        they are removed explicitly in dependency order. Returns False when
+        the transcription does not exist.
+        """
+        from sootak.modules.intelligence.infrastructure.models import (
+            IntelligenceOutputModel,
+            IntelligenceRunModel,
+        )
+
+        row = await self._session.get(TranscriptionModel, transcription_id)
+        if row is None:
+            return False
+        await self._session.execute(
+            delete(IntelligenceOutputModel).where(
+                IntelligenceOutputModel.transcription_id == transcription_id
+            )
+        )
+        await self._session.execute(
+            delete(IntelligenceRunModel).where(
+                IntelligenceRunModel.transcription_id == transcription_id
+            )
+        )
+        await self._session.execute(
+            delete(TranscriptionChunkModel).where(
+                TranscriptionChunkModel.transcription_id == transcription_id
+            )
+        )
+        await self._session.execute(
+            delete(TranscriptionPartialRevisionModel).where(
+                TranscriptionPartialRevisionModel.transcription_id == transcription_id
+            )
+        )
+        await self._session.execute(
+            delete(TranscriptionEventModel).where(
+                TranscriptionEventModel.transcription_id == transcription_id
+            )
+        )
+        await self._session.execute(
+            delete(UploadSessionModel).where(
+                UploadSessionModel.transcription_id == transcription_id
+            )
+        )
+        await self._session.delete(row)
+        await self._session.commit()
+        return True
 
 
 def _empty_transcript_failure_cause(

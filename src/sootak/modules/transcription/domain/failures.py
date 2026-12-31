@@ -16,3 +16,5 @@ class FailureCause(StrEnum):
     MEDIA_DOWNLOAD_FAILED = "media_download_failed"
     BALE_PERMANENT_REJECTION = "bale_permanent_rejection"
     BALE_MEDIA_INGEST_FAILED = "bale_media_ingest_failed"
+    TELEGRAM_PERMANENT_REJECTION = "telegram_permanent_rejection"
+    TELEGRAM_MEDIA_INGEST_FAILED = "telegram_media_ingest_failed"

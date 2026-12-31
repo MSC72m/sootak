@@ -271,6 +271,15 @@ class QueuePublisherPort(Protocol):
         force: bool = False,
     ) -> None: ...
 
+    async def publish_adapter_telegram_orchestrate(
+        self,
+        *,
+        transcription_id: str,
+        chat_id: str,
+        trace_id: str,
+        force: bool = False,
+    ) -> None: ...
+
     async def publish_adapter_bale_delivery(
         self,
         *,

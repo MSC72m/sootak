@@ -310,6 +310,13 @@ class PrepareTranscriptionWorkerService:
                     trace_id=envelope.trace_id,
                     force=False,
                 )
+            elif payload.source_channel == SourceChannel.TELEGRAM:
+                await self._publisher.publish_adapter_telegram_orchestrate(
+                    transcription_id=payload.transcription_id,
+                    chat_id=payload.user_id.removeprefix("telegram:"),
+                    trace_id=envelope.trace_id,
+                    force=False,
+                )
 
             await gather_with_fanout_limit(
                 [
@@ -531,19 +538,27 @@ class TranscribeChunkWorkerService:
                 await self._finalize_billing(entity=entity)
             if (
                 entity is not None
-                and entity.source_channel == SourceChannel.BALE
+                and entity.source_channel in {SourceChannel.BALE, SourceChannel.TELEGRAM}
                 and self._publisher is not None
                 and (
                     entity.status in {TranscriptionStatus.COMPLETED, TranscriptionStatus.FAILED, TranscriptionStatus.CANCELED}
                     or payload.chunk_index <= entity.assembled_until_chunk
                 )
             ):
-                await self._publisher.publish_adapter_bale_orchestrate(
-                    transcription_id=payload.transcription_id,
-                    chat_id=entity.user_id.removeprefix("bale:"),
-                    trace_id=envelope.trace_id,
-                    force=False,
-                )
+                if entity.source_channel == SourceChannel.TELEGRAM:
+                    await self._publisher.publish_adapter_telegram_orchestrate(
+                        transcription_id=payload.transcription_id,
+                        chat_id=entity.user_id.removeprefix("telegram:"),
+                        trace_id=envelope.trace_id,
+                        force=False,
+                    )
+                else:
+                    await self._publisher.publish_adapter_bale_orchestrate(
+                        transcription_id=payload.transcription_id,
+                        chat_id=entity.user_id.removeprefix("bale:"),
+                        trace_id=envelope.trace_id,
+                        force=False,
+                    )
 
             # Claim the cleanup stage in the database before publishing so duplicate
             # final-chunk deliveries cannot enqueue duplicate cleanup work.
@@ -634,15 +649,23 @@ class TranscribeChunkWorkerService:
                 await self._finalize_billing(entity=entity)
             if (
                 entity is not None
-                and entity.source_channel == SourceChannel.BALE
+                and entity.source_channel in {SourceChannel.BALE, SourceChannel.TELEGRAM}
                 and self._publisher is not None
             ):
-                await self._publisher.publish_adapter_bale_orchestrate(
-                    transcription_id=payload.transcription_id,
-                    chat_id=entity.user_id.removeprefix("bale:"),
-                    trace_id=envelope.trace_id,
-                    force=False,
-                )
+                if entity.source_channel == SourceChannel.TELEGRAM:
+                    await self._publisher.publish_adapter_telegram_orchestrate(
+                        transcription_id=payload.transcription_id,
+                        chat_id=entity.user_id.removeprefix("telegram:"),
+                        trace_id=envelope.trace_id,
+                        force=False,
+                    )
+                else:
+                    await self._publisher.publish_adapter_bale_orchestrate(
+                        transcription_id=payload.transcription_id,
+                        chat_id=entity.user_id.removeprefix("bale:"),
+                        trace_id=envelope.trace_id,
+                        force=False,
+                    )
             await self._repository.release_internal_message(idempotency_key=envelope.idempotency_key)
             return False
 

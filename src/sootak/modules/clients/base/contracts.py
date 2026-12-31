@@ -142,6 +142,8 @@ class AdapterNavFormatterPort(Protocol):
 
     def render_history_item(self, *, transcription_id: str, item: HistoryItemSummary) -> NavPageRender: ...
 
+    def render_home_page(self) -> NavPageRender: ...
+
 
 class AdapterDeliveryPort(Protocol):
     async def send_message(
@@ -377,6 +379,65 @@ class AdapterStateStorePort(Protocol):
     async def set_nav_transcription_id(self, *, platform: str, chat_id: str, transcription_id: str) -> None: ...
 
     async def clear_nav_state(self, *, platform: str, chat_id: str) -> None: ...
+
+    async def set_pending_confirmation(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+        data: dict,
+    ) -> None: ...
+
+    async def get_pending_confirmation(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> dict | None: ...
+
+    async def delete_pending_confirmation(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None: ...
+
+    async def set_pending_audio_bytes(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+        audio_bytes: bytes,
+    ) -> None: ...
+
+    async def get_pending_audio_bytes(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> bytes | None: ...
+
+    async def delete_pending_audio_bytes(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+    ) -> None: ...
+
+    async def set_confirmation_timeout(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        confirmation_id: str,
+        timeout_sec: int,
+    ) -> None: ...
 
 
 class AdapterInitiateUploadPort(Protocol):

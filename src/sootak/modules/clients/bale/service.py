@@ -22,13 +22,13 @@ class BaleAdapterService(BasePlatformAdapterService):
         backend_api: BaleBackendApiClient | None = None,
     ) -> None:
         settings = get_settings()
-        self._delivery_impl = delivery or BaleDelivery()
-        self._formatter_impl = formatter or BaleStatusFormatter()
-        self._backend_api = backend_api or get_bale_backend_api_client()
-        self._state_store = state_store or RedisAdapterStateStore(namespace="adapter_state", ttl_sec=86400)
         super().__init__(
             platform="bale",
-            state_store=self._state_store,
+            state_store=state_store
+            or RedisAdapterStateStore(namespace="adapter_state", ttl_sec=86400),
+            delivery=delivery or BaleDelivery(),
+            formatter=formatter or BaleStatusFormatter(),
+            backend_api=backend_api or get_bale_backend_api_client(),
             min_edit_interval_sec=max(0.2, settings.bale_status_min_edit_interval_sec),
         )
 
@@ -36,16 +36,4 @@ class BaleAdapterService(BasePlatformAdapterService):
         return self._formatter_impl
 
     def _build_delivery(self) -> AdapterDeliveryPort:
-        return self._delivery_impl
-
-    @property
-    def backend_api(self) -> BaleBackendApiClient:
-        return self._backend_api
-
-    @property
-    def state_store(self) -> AdapterStateStorePort:
-        return self._state_store
-
-    @property
-    def delivery(self) -> AdapterDeliveryPort:
         return self._delivery_impl

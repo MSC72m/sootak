@@ -25,6 +25,13 @@ from sootak.modules.clients.bale.worker_services import (
     BaleOrchestrateWorkerService,
 )
 from sootak.modules.clients.base.contracts import AdapterDeliveryPermanentError
+from sootak.modules.clients.base.publisher import PlatformQueuePublisher
+from sootak.modules.clients.telegram.service import TelegramAdapterService
+from sootak.modules.clients.telegram.worker_services import (
+    TelegramDeliveryWorkerService,
+    TelegramMediaIngestWorkerService,
+    TelegramOrchestrateWorkerService,
+)
 from sootak.modules.intelligence.application.generators import (
     ChaptersGenerator,
     SummaryGenerator,
@@ -70,6 +77,9 @@ from sootak.platform.queue.contracts import (
     AdapterBaleDeliveryPayload,
     AdapterBaleMediaIngestPayload,
     AdapterBaleOrchestratePayload,
+    AdapterTelegramDeliveryPayload,
+    AdapterTelegramMediaIngestPayload,
+    AdapterTelegramOrchestratePayload,
     ChunkPayload,
     CleanupPayload,
     IntelligenceRunPayload,
@@ -88,6 +98,11 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=1)
 def _get_bale_adapter() -> BaleAdapterService:
     return BaleAdapterService()
+
+
+@lru_cache(maxsize=1)
+def _get_telegram_adapter() -> TelegramAdapterService:
+    return TelegramAdapterService()
 
 
 async def _record_queue_lag(envelope: MessageEnvelope, *, queue_name: str) -> None:
@@ -191,7 +206,7 @@ async def adapter_bale_orchestrate_task(message: dict[str, Any]) -> None:
         repository = SqlAlchemyTranscriptionRepository(session)
         service = BaleOrchestrateWorkerService(
             repository=repository,
-            publisher=get_publisher(),
+            publisher=PlatformQueuePublisher.from_legacy("bale", get_publisher()),
         )
         await service.handle(
             transcription_id=payload.transcription_id,
@@ -244,6 +259,82 @@ async def adapter_bale_media_ingest_task(message: dict[str, Any]) -> None:
     payload = AdapterBaleMediaIngestPayload.model_validate(envelope.payload)
     await _record_queue_lag(envelope, queue_name=settings.queue_name_adapter_bale_media_ingest)
     service = BaleMediaIngestWorkerService(adapter=_get_bale_adapter())
+    await service.handle(
+        chat_id=payload.chat_id,
+        file_id=payload.file_id,
+        filename=payload.filename,
+        file_size_bytes=payload.file_size_bytes,
+    )
+
+
+@broker.task(task_name=MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1)
+async def adapter_telegram_orchestrate_task(message: dict[str, Any]) -> None:
+    envelope = MessageEnvelope.model_validate(message)
+    payload = AdapterTelegramOrchestratePayload.model_validate(envelope.payload)
+    await _record_queue_lag(
+        envelope, queue_name=settings.queue_name_adapter_telegram_orchestrate
+    )
+    async with SessionFactory() as session:
+        repository = SqlAlchemyTranscriptionRepository(session)
+        service = TelegramOrchestrateWorkerService(
+            repository=repository,
+            publisher=PlatformQueuePublisher.from_legacy("telegram", get_publisher()),
+        )
+        await service.handle(
+            transcription_id=payload.transcription_id,
+            chat_id=payload.chat_id,
+            force=payload.force,
+        )
+
+
+@broker.task(task_name=MessageType.ADAPTER_TELEGRAM_DELIVERY_V1)
+async def adapter_telegram_delivery_task(message: dict[str, Any]) -> None:
+    envelope = MessageEnvelope.model_validate(message)
+    payload = AdapterTelegramDeliveryPayload.model_validate(envelope.payload)
+    await _record_queue_lag(
+        envelope, queue_name=settings.queue_name_adapter_telegram_delivery
+    )
+    service = TelegramDeliveryWorkerService(adapter=_get_telegram_adapter())
+    try:
+        await service.handle(
+            chat_id=payload.chat_id,
+            transcription_id=payload.transcription_id,
+            stage=payload.stage,
+            progress_percentage=payload.progress_percentage,
+            chunk_total=payload.chunk_total,
+            chunk_done=payload.chunk_done,
+            chunk_failed=payload.chunk_failed,
+            partial_preview=payload.partial_preview,
+            updated_at_iso=payload.updated_at_iso,
+            force=payload.force,
+        )
+    except AdapterDeliveryPermanentError as exc:
+        async with SessionFactory() as session:
+            repository = SqlAlchemyTranscriptionRepository(session)
+            await repository.record_failure_info(
+                transcription_id=payload.transcription_id,
+                failure_cause=FailureCause.BALE_PERMANENT_REJECTION,
+                failure_message=str(exc) or "telegram delivery permanently rejected",
+            )
+        logger.info(
+            "telegram delivery skipped due to permanent remote rejection",
+            extra={
+                "chat_id": payload.chat_id,
+                "transcription_id": payload.transcription_id,
+                "stage": payload.stage.value,
+                "error": str(exc),
+            },
+        )
+
+
+@broker.task(task_name=MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1)
+async def adapter_telegram_media_ingest_task(message: dict[str, Any]) -> None:
+    envelope = MessageEnvelope.model_validate(message)
+    payload = AdapterTelegramMediaIngestPayload.model_validate(envelope.payload)
+    await _record_queue_lag(
+        envelope, queue_name=settings.queue_name_adapter_telegram_media_ingest
+    )
+    service = TelegramMediaIngestWorkerService(adapter=_get_telegram_adapter())
     await service.handle(
         chat_id=payload.chat_id,
         file_id=payload.file_id,

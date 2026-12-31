@@ -480,6 +480,34 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         await self._set_value(key=key, value="1", ttl_sec=max(1, ttl_sec))
         return True
 
+    async def get_nav_message_id(self, *, platform: str, chat_id: str) -> str | None:
+        return await self._get_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id"
+        )
+
+    async def set_nav_message_id(self, *, platform: str, chat_id: str, message_id: str) -> None:
+        await self._set_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id",
+            value=message_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def get_nav_transcription_id(self, *, platform: str, chat_id: str) -> str | None:
+        return await self._get_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id"
+        )
+
+    async def set_nav_transcription_id(self, *, platform: str, chat_id: str, transcription_id: str) -> None:
+        await self._set_value(
+            key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id",
+            value=transcription_id,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def clear_nav_state(self, *, platform: str, chat_id: str) -> None:
+        await self._set_value(key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id", value="", ttl_sec=1)
+        await self._set_value(key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id", value="", ttl_sec=1)
+
     async def mark_processed_update(
         self,
         *,
@@ -596,34 +624,6 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         if require_enabled and not self._redis.enabled:
             raise RuntimeError("redis must be enabled for adapter state store")
 
-    async def get_nav_message_id(self, *, platform: str, chat_id: str) -> str | None:
-        return await self._get_value(
-            key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id"
-        )
-
-    async def set_nav_message_id(self, *, platform: str, chat_id: str, message_id: str) -> None:
-        await self._set_value(
-            key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id",
-            value=message_id,
-            ttl_sec=self._ttl_sec,
-        )
-
-    async def get_nav_transcription_id(self, *, platform: str, chat_id: str) -> str | None:
-        return await self._get_value(
-            key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id"
-        )
-
-    async def set_nav_transcription_id(self, *, platform: str, chat_id: str, transcription_id: str) -> None:
-        await self._set_value(
-            key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id",
-            value=transcription_id,
-            ttl_sec=self._ttl_sec,
-        )
-
-    async def clear_nav_state(self, *, platform: str, chat_id: str) -> None:
-        await self._set_value(key=f"{self._namespace}:{platform}:{chat_id}:nav_message_id", value="", ttl_sec=1)
-        await self._set_value(key=f"{self._namespace}:{platform}:{chat_id}:nav_transcription_id", value="", ttl_sec=1)
-
     async def _get_value(self, *, key: str) -> str | None:
         return await self._redis.get(key=key)
 
@@ -730,111 +730,3 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         return [transcription_id for _, transcription_id in scored[:safe_limit]]
 
     # Confirmation state methods for cost estimation
-    async def set_pending_confirmation(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-        data: dict,
-    ) -> None:
-        """Store pending confirmation data."""
-        import json
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
-        await self._redis.set(key=key, value=json.dumps(data), ex=600)  # 10 minutes TTL
-
-    async def get_pending_confirmation(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-    ) -> dict | None:
-        """Retrieve pending confirmation data."""
-        import json
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
-        value = await self._redis.get(key=key)
-        if value is None:
-            return None
-        try:
-            return json.loads(value)
-        except (json.JSONDecodeError, TypeError):
-            return None
-
-    async def delete_pending_confirmation(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-    ) -> None:
-        """Delete pending confirmation data."""
-        if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
-            return
-        redis_client = self._redis._client
-        assert redis_client is not None
-
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:data"
-        await redis_client.delete(key)
-
-    async def set_pending_audio_bytes(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-        audio_bytes: bytes,
-    ) -> None:
-        """Store audio bytes temporarily for pending confirmation."""
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
-        encoded_audio = base64.b64encode(audio_bytes).decode("ascii")
-        await self._redis.set(key=key, value=encoded_audio, ex=600)  # 10 minutes TTL
-
-    async def get_pending_audio_bytes(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-    ) -> bytes | None:
-        """Retrieve audio bytes for pending confirmation."""
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
-        value = await self._redis.get(key=key)
-        if value is None:
-            return None
-        if isinstance(value, bytes):
-            return value
-        if isinstance(value, str):
-            try:
-                return base64.b64decode(value.encode("ascii"), validate=True)
-            except ValueError:
-                return value.encode("latin-1")
-        return None
-
-    async def delete_pending_audio_bytes(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-    ) -> None:
-        """Delete audio bytes for pending confirmation."""
-        if not self._redis.enabled or getattr(self._redis, "_client", None) is None:
-            return
-        redis_client = self._redis._client
-        assert redis_client is not None
-
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:audio"
-        await redis_client.delete(key)
-
-    async def set_confirmation_timeout(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        confirmation_id: str,
-        timeout_sec: int,
-    ) -> None:
-        """Set timeout for auto-cancel of confirmation."""
-        key = f"{self._namespace}:{platform}:{chat_id}:confirmation:{confirmation_id}:timeout"
-        await self._redis.set(key=key, value="1", ex=max(1, timeout_sec))

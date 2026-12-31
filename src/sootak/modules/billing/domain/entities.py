@@ -74,19 +74,19 @@ class Plan:
 
     def has_ai_features(self) -> bool:
         """Check if plan includes AI features."""
-        return self.features.get("ai_features_enabled", False)
+        return bool(self.features.get("ai_features_enabled", False))
 
     def get_requests_per_hour(self) -> int:
         """Get requests per hour limit."""
-        return self.features.get("requests_per_hour", 0)
+        return int(self.features.get("requests_per_hour", 0))
 
     def get_concurrent_jobs(self) -> int:
         """Get concurrent jobs limit."""
-        return self.features.get("concurrent_jobs", 0)
+        return int(self.features.get("concurrent_jobs", 0))
 
     def has_priority_processing(self) -> bool:
         """Check if plan includes priority processing."""
-        return self.features.get("priority_processing", False)
+        return bool(self.features.get("priority_processing", False))
 
 
 @dataclass

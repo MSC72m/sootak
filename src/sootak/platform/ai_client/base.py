@@ -19,6 +19,7 @@ class AIClient(ABC):
         tools: Sequence[ToolSpec] = (),
         response_format: Any | None = None,
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> AssistantTurn:
         raise NotImplementedError
 
@@ -31,4 +32,4 @@ class AIClient(ABC):
         response_format: Any | None = None,
     ) -> AsyncIterator[StreamChunk]:
         raise NotImplementedError
-        yield  # type: ignore[misc]
+        yield
