@@ -7,10 +7,43 @@
 export interface AuthResponse {
   token: string;
   user_id: string;
-  bale_user_id: string;
+  bale_user_id?: string;
+  provider?: string;
+  provider_user_id?: string;
   username?: string;
   first_name?: string;
   last_name?: string;
+}
+
+/** Error carrying the HTTP status so callers can react (e.g. 402 → plans). */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export interface ReceiptResponse {
+  transaction_id: string;
+  receipt_data: Record<string, unknown>;
+}
+
+export interface UploadInitiateResponse {
+  upload_id: string;
+  total_parts: number;
+}
+
+export interface UploadSignResponse {
+  parts: Array<{ part_number: number; url: string }>;
+}
+
+export interface CreateTranscriptionResponse {
+  id?: string;
+  transcription_id?: string;
+  status?: string;
+  [key: string]: unknown;
 }
 
 export interface BalanceResponse {
@@ -212,17 +245,17 @@ class ApiClient {
   /**
    * Exchange Bale InitData for JWT token
    */
-  async exchangeInitData(initData: string): Promise<AuthResponse> {
+  async exchangeInitData(initData: string, platform?: string): Promise<AuthResponse> {
     const response = await fetch(`${this.baseUrl}/v1/miniapp/auth/exchange`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ init_data: initData }),
+      body: JSON.stringify({ init_data: initData, ...(platform ? { platform } : {}) }),
     });
 
     if (!response.ok) {
-      throw new Error(await this.getErrorMessage(response, 'خطا در احراز هویت'));
+      throw new ApiError(await this.getErrorMessage(response, 'خطا در احراز هویت'), response.status);
     }
 
     return response.json();
@@ -260,6 +293,31 @@ class ApiClient {
       url += `&status=${status}`;
     }
     return this.authenticatedRequest(url);
+  }
+
+  /**
+   * Get a single transaction by id (used for purchase polling).
+   * Falls back to scanning the list endpoint when the single-item
+   * endpoint is not available (404).
+   */
+  async getTransaction(id: string): Promise<Transaction | null> {
+    try {
+      const data = await this.authenticatedRequest<Transaction | { transaction: Transaction }>(
+        `/v1/miniapp/transactions/${id}`,
+      );
+      return (data as { transaction?: Transaction }).transaction ?? (data as Transaction);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        const list = await this.getTransactions(1, 50);
+        return list.transactions.find((t) => t.id === id) ?? null;
+      }
+      throw err;
+    }
+  }
+
+  /** Fetch the receipt payload for a (completed) transaction. */
+  async getTransactionReceipt(id: string): Promise<ReceiptResponse> {
+    return this.authenticatedRequest(`/v1/miniapp/transactions/${id}/receipt`);
   }
 
   /**
@@ -371,32 +429,147 @@ async triggerChapters(id: string): Promise<CreateAiResponse> {
 }
 
 /**
+ * Cancel a transcription (queued / processing / etc.)
+ */
+async cancelTranscription(id: string): Promise<TranscriptionItemResponse> {
+  return this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+/**
+ * Delete a transcription permanently (204 No Content on success)
+ */
+async deleteTranscription(id: string): Promise<void> {
+  await this.authenticatedRequest(`/v1/miniapp/transcriptions/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+/**
+ * Start a multipart upload; the user is taken from the auth token.
+ */
+async initiateUpload(
+  filename: string,
+  sizeBytes: number,
+  contentType: string,
+  sourceChannel: string = 'web',
+): Promise<UploadInitiateResponse> {
+  return this.authenticatedRequest('/v1/uploads/initiate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      source_channel: sourceChannel,
+      filename,
+      content_type: contentType,
+      size_bytes: sizeBytes,
+    }),
+  });
+}
+
+/** Get presigned PUT URLs for every part of an initiated upload. */
+async signUploadParts(uploadId: string, totalParts: number): Promise<UploadSignResponse> {
+  return this.authenticatedRequest(`/v1/uploads/${uploadId}/parts/sign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      part_numbers: Array.from({ length: totalParts }, (_, i) => i + 1),
+    }),
+  });
+}
+
+/** Report how many parts have been uploaded so far. */
+async reportUploadProgress(uploadId: string, uploadedParts: number): Promise<unknown> {
+  return this.authenticatedRequest(`/v1/uploads/${uploadId}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uploaded_parts: uploadedParts }),
+  });
+}
+
+/** Finalise a multipart upload with the part numbers and their ETags. */
+async completeUpload(
+  uploadId: string,
+  completedParts: Array<{ part_number: number; etag: string }>,
+): Promise<unknown> {
+  return this.authenticatedRequest(`/v1/uploads/${uploadId}/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ parts: completedParts }),
+  });
+}
+
+/**
+ * Create a transcription job from a completed upload.
+ * The backend reserves credits here; a 402 ApiError (with the Persian
+ * detail.message_fa as its message) means insufficient credit.
+ */
+async createTranscription(uploadId: string): Promise<CreateTranscriptionResponse> {
+  return this.authenticatedRequest('/v1/transcriptions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ upload_id: uploadId }),
+  });
+}
+
+/**
  * Make an authenticated request to the API
  * @private
  */
 private async authenticatedRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
     const token = this.getToken();
     if (!token) {
-      throw new Error('احراز هویت نشده‌اید. لطفاً دوباره وارد شوید.');
+      throw new ApiError('احراز هویت نشده‌اید. لطفاً دوباره وارد شوید.', 401);
     }
 
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      ...options,
-      headers: {
-        ...options.headers,
-        'Authorization': `Bearer ${token}`,
-      },
-    });
+    // 30s timeout via AbortController, composed with any caller signal.
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const onAbort = () => controller.abort();
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort();
+      else options.signal.addEventListener('abort', onAbort, { once: true });
+    }
 
-    // Handle 401 Unauthorized - session expired
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: {
+          ...options.headers,
+          'Authorization': `Bearer ${token}`,
+        },
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new ApiError('درخواست به سرور با تأخیر مواجه شد. لطفاً دوباره تلاش کنید.', 408);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      options.signal?.removeEventListener('abort', onAbort);
+    }
+
+    // Handle 401 Unauthorized - session expired: clear the token and let
+    // AuthContext (which listens for this event) reset to unauthenticated.
     if (response.status === 401) {
       this.clearToken();
-      throw new Error('نشست شما منقضی شده است. لطفاً دوباره وارد شوید.');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sootak:unauthorized'));
+      }
+      throw new ApiError('نشست شما منقضی شده است. لطفاً دوباره وارد شوید.', 401);
     }
 
     // Handle other error responses
     if (!response.ok) {
-      throw new Error(await this.getErrorMessage(response, 'خطا در ارتباط با سرور'));
+      throw new ApiError(await this.getErrorMessage(response, 'خطا در ارتباط با سرور'), response.status);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
     }
 
     return response.json();

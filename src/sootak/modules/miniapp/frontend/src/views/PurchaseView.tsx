@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
-import { baleWebApp } from '../services/baleWebApp';
+import { webApp } from '../services/webApp';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { ErrorMessage } from '../components/ErrorMessage';
 
@@ -22,14 +22,21 @@ export const PurchaseView: React.FC = () => {
   const credits = searchParams.get('credits');
   const paymentStatus = searchParams.get('payment') || searchParams.get('status');
   
+  const showBaleWallet = webApp.getPlatform() === 'bale';
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('zarinpal');
+
+  useEffect(() => {
+    if (!showBaleWallet && selectedMethod === 'bale_wallet') {
+      setSelectedMethod('zarinpal');
+    }
+  }, [showBaleWallet, selectedMethod]);
   const [status, setStatus] = useState<PurchaseStatus>('idle');
   const [error, setError] = useState<string | null>(null);
 
   const handleZarinpalCallback = React.useCallback(async (status: string) => {
     if (status === 'OK' || status === 'success' || status === 'already_completed') {
       setStatus('success');
-      baleWebApp.showAlert('پرداخت با موفقیت انجام شد! اعتبار شما به‌روزرسانی شد.', () => {
+      webApp.showAlert('پرداخت با موفقیت انجام شد! اعتبار شما به‌روزرسانی شد.', () => {
         navigate('/balance');
       });
     } else {
@@ -93,7 +100,7 @@ export const PurchaseView: React.FC = () => {
   const handleBaleWalletPayment = async (transactionId: string) => {
     try {
       // Show message to user
-      baleWebApp.showAlert(
+      webApp.showAlert(
         'لطفاً فاکتور را در پیام‌رسان بله تأیید کنید. پس از تأیید، وضعیت پرداخت به‌روزرسانی می‌شود.',
         () => {
           // Start polling for transaction status
@@ -113,14 +120,14 @@ export const PurchaseView: React.FC = () => {
     
     const poll = async () => {
       try {
-        // Get transaction status from transactions endpoint
-        const transactions = await apiClient.getTransactions(1, 1);
-        const transaction = transactions.transactions.find(t => t.id === transactionId);
+        // Poll the single-transaction endpoint (falls back to the list
+        // endpoint inside getTransaction when that endpoint is absent).
+        const transaction = await apiClient.getTransaction(transactionId);
         
         if (transaction) {
           if (transaction.status === 'completed') {
             setStatus('success');
-            baleWebApp.showAlert('پرداخت با موفقیت انجام شد! اعتبار شما به‌روزرسانی شد.', () => {
+            webApp.showAlert('پرداخت با موفقیت انجام شد! اعتبار شما به‌روزرسانی شد.', () => {
               navigate('/balance');
             });
             return;
@@ -230,7 +237,8 @@ export const PurchaseView: React.FC = () => {
             </div>
           </div>
 
-          {/* Bale Wallet */}
+          {/* Bale Wallet — only inside the Bale messenger */}
+          {showBaleWallet && (
           <div
             onClick={() => setSelectedMethod('bale_wallet')}
             style={{
@@ -249,6 +257,7 @@ export const PurchaseView: React.FC = () => {
               {selectedMethod === 'bale_wallet' && <div style={styles.methodRadioActive} />}
             </div>
           </div>
+          )}
         </div>
 
         <div style={styles.infoBox}>

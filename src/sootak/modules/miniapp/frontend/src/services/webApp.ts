@@ -1,10 +1,10 @@
 /**
- * Bale WebApp SDK Service
- * Provides a wrapper around the Bale WebApp SDK for mini app functionality
+ * WebApp SDK Service
+ * Provides a wrapper around the WebApp SDK for mini app functionality
  */
 
-// Type definitions for Bale WebApp SDK
-interface BaleWebAppMainButton {
+// Type definitions for WebApp SDK
+interface WebAppMainButton {
   text: string;
   color: string;
   textColor: string;
@@ -20,10 +20,10 @@ interface BaleWebAppMainButton {
   disable: () => void;
   showProgress: (leaveActive?: boolean) => void;
   hideProgress: () => void;
-  setParams: (params: Partial<BaleWebAppMainButton>) => void;
+  setParams: (params: Partial<WebAppMainButton>) => void;
 }
 
-interface BaleWebAppThemeParams {
+export interface WebAppThemeParams {
   bg_color?: string;
   text_color?: string;
   hint_color?: string;
@@ -33,7 +33,7 @@ interface BaleWebAppThemeParams {
   secondary_bg_color?: string;
 }
 
-interface BaleWebAppInitDataUnsafe {
+interface WebAppInitDataUnsafe {
   query_id?: string;
   user?: {
     id: number;
@@ -60,20 +60,20 @@ interface BaleWebAppInitDataUnsafe {
   hash?: string;
 }
 
-interface BaleWebApp {
+interface WebAppSdk {
   initData: string;
-  initDataUnsafe: BaleWebAppInitDataUnsafe;
+  initDataUnsafe: WebAppInitDataUnsafe;
   version: string;
   platform: string;
   colorScheme: 'light' | 'dark';
-  themeParams: BaleWebAppThemeParams;
+  themeParams: WebAppThemeParams;
   isExpanded: boolean;
   viewportHeight: number;
   viewportStableHeight: number;
   headerColor: string;
   backgroundColor: string;
   isClosingConfirmationEnabled: boolean;
-  MainButton: BaleWebAppMainButton;
+  MainButton: WebAppMainButton;
   ready: () => void;
   expand: () => void;
   close: () => void;
@@ -100,23 +100,49 @@ interface BaleWebApp {
 declare global {
   interface Window {
     Bale?: {
-      WebApp: BaleWebApp;
+      WebApp: WebAppSdk;
     };
     Telegram?: {
-      WebApp: BaleWebApp;
+      WebApp: WebAppSdk;
     };
   }
 }
 
+export type Platform = 'bale' | 'telegram' | 'browser';
+
+export interface PlatformInfo {
+  platform: Platform;
+  initData: string;
+  startParam: string | null;
+  start_param: string | null;
+  themeParams: WebAppThemeParams;
+  colorScheme: 'light' | 'dark';
+  user: WebAppInitDataUnsafe['user'] | null;
+}
+
+/** Detect the host platform from the globals injected by the loaded SDKs. */
+export function detectPlatform(): Platform {
+  if (typeof window === 'undefined') return 'browser';
+  // Both SDK scripts are loaded on every page, so prefer whichever SDK
+  // actually carries initData for this session.
+  const baleData = window.Bale?.WebApp?.initData;
+  const telegramData = window.Telegram?.WebApp?.initData;
+  if (telegramData && !baleData) return 'telegram';
+  if (baleData) return 'bale';
+  if (window.Telegram?.WebApp) return 'telegram';
+  if (window.Bale?.WebApp) return 'bale';
+  return 'browser';
+}
+
 /**
- * Service class for interacting with Bale WebApp SDK
+ * Service class for interacting with WebApp SDK
  */
-class BaleWebAppService {
-  private webApp: BaleWebApp | null = null;
+class WebAppService {
+  private webApp: WebAppSdk | null = null;
   private isInitialized: boolean = false;
 
   /**
-   * Initialize the Bale WebApp SDK
+   * Initialize the WebApp SDK
    * Should be called once when the app starts
    */
   initialize(): void {
@@ -124,25 +150,56 @@ class BaleWebAppService {
       return;
     }
 
-    const webApp = window.Bale?.WebApp ?? window.Telegram?.WebApp;
+    const webApp =
+      detectPlatform() === 'bale'
+        ? window.Bale?.WebApp
+        : detectPlatform() === 'telegram'
+          ? window.Telegram?.WebApp
+          : (window.Bale?.WebApp ?? window.Telegram?.WebApp);
 
     if (webApp) {
       this.webApp = webApp;
       this.webApp.ready();
       this.webApp.expand();
       this.isInitialized = true;
-      console.log('Bale WebApp SDK initialized', {
+      console.log('WebApp SDK initialized', {
         version: this.webApp.version,
         platform: this.webApp.platform,
       });
     } else {
-      console.warn('Bale WebApp SDK not available - running in development mode');
+      console.warn('WebApp SDK not available - running in development mode');
     }
+  }
+
+  /** Host platform: 'bale' inside Bale, 'telegram' inside Telegram, else 'browser'. */
+  getPlatform(): Platform {
+    if (this.webApp) {
+      if (window.Bale?.WebApp && this.webApp === window.Bale.WebApp) return 'bale';
+      if (window.Telegram?.WebApp && this.webApp === window.Telegram.WebApp) return 'telegram';
+    }
+    return detectPlatform();
+  }
+
+  /** Current platform as a property (see getPlatform). */
+  get platform(): Platform {
+    return this.getPlatform();
+  }
+
+  getPlatformInfo(): PlatformInfo {
+    return {
+      platform: this.getPlatform(),
+      initData: this.getInitData(),
+      startParam: this.getStartParam(),
+      start_param: this.getStartParam(),
+      themeParams: this.getThemeParams(),
+      colorScheme: this.getColorScheme(),
+      user: this.getUserInfo(),
+    };
   }
 
   /**
    * Get the InitData string for authentication
-   * In development mode, returns a mock value
+   * Returns '' when no WebApp SDK is available (plain browser).
    */
   getInitData(): string {
     if (!this.webApp) {
@@ -165,7 +222,7 @@ class BaleWebAppService {
   /**
    * Get user information from InitData
    */
-  getUserInfo(): BaleWebAppInitDataUnsafe['user'] | null {
+  getUserInfo(): WebAppInitDataUnsafe['user'] | null {
     if (!this.webApp) {
       return null;
     }
@@ -264,7 +321,7 @@ class BaleWebAppService {
   /**
    * Get theme colors
    */
-  getThemeParams(): BaleWebAppThemeParams {
+  getThemeParams(): WebAppThemeParams {
     return this.webApp?.themeParams || {};
   }
 
@@ -284,4 +341,4 @@ class BaleWebAppService {
 }
 
 // Create and export a singleton instance
-export const baleWebApp = new BaleWebAppService();
+export const webApp = new WebAppService();

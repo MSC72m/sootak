@@ -1,7 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { apiClient, type AuthResponse } from '../services/apiClient';
-import { baleWebApp } from '../services/baleWebApp';
+import { webApp } from '../services/webApp';
 import { mockUserData } from '../data/mockData';
+
+/** Demo/mock auth is only allowed when explicitly opted in via env. */
+const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -10,6 +13,8 @@ interface AuthContextType {
   isLoading: boolean;
   userId: string | null;
   baleUserId: string | null;
+  provider: string | null;
+  providerUserId: string | null;
   username: string | null;
   firstName: string | null;
   lastName: string | null;
@@ -31,6 +36,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [baleUserId, setBaleUserId] = useState<string | null>(null);
+  const [provider, setProvider] = useState<string | null>(null);
+  const [providerUserId, setProviderUserId] = useState<string | null>(null);
   const [username, setUsername] = useState<string | null>(null);
   const [firstName, setFirstName] = useState<string | null>(null);
   const [lastName, setLastName] = useState<string | null>(null);
@@ -38,15 +45,26 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const clearUserData = useCallback((): void => {
     setUserId(null);
     setBaleUserId(null);
+    setProvider(null);
+    setProviderUserId(null);
     setUsername(null);
     setFirstName(null);
     setLastName(null);
   }, []);
 
+  const setUnauthenticated = useCallback((): void => {
+    setIsAuthenticated(false);
+    setIsBackendAvailable(false);
+    setIsDemo(false);
+    clearUserData();
+  }, [clearUserData]);
+
   const applyAuthResponse = useCallback((response: AuthResponse): void => {
     apiClient.setToken(response.token);
     setUserId(response.user_id);
-    setBaleUserId(response.bale_user_id);
+    setBaleUserId(response.bale_user_id || response.provider_user_id || null);
+    setProvider(response.provider || null);
+    setProviderUserId(response.provider_user_id || response.bale_user_id || null);
     setUsername(response.username || null);
     setFirstName(response.first_name || null);
     setLastName(response.last_name || null);
@@ -55,44 +73,64 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     setIsDemo(false);
   }, []);
 
+  /** Demo auth — only reachable when VITE_DEMO_MODE==='true'. */
   const applyDemoAuth = useCallback((): void => {
+    if (!isDemoMode) {
+      setUnauthenticated();
+      return;
+    }
     setUserId(mockUserData.user_id);
     setBaleUserId(mockUserData.bale_user_id);
+    setProvider('bale');
+    setProviderUserId(mockUserData.bale_user_id);
     setUsername(mockUserData.username);
     setFirstName(mockUserData.first_name);
     setLastName(mockUserData.last_name);
     setIsAuthenticated(true);
     setIsBackendAvailable(false);
     setIsDemo(true);
-  }, []);
+  }, [setUnauthenticated]);
 
-  const exchangeBaleInitData = useCallback(async (): Promise<boolean> => {
-    const initData = baleWebApp.getInitData();
+  const exchangeInitData = useCallback(async (): Promise<boolean> => {
+    const initData = webApp.getInitData();
     if (!initData) {
-      applyDemoAuth();
-      return false;
+      if (isDemoMode) {
+        applyDemoAuth();
+        return false;
+      }
+      setUnauthenticated();
+      throw new Error('مینی‌اپ باید از داخل بله یا تلگرام باز شود. لطفاً از طریق پیام‌رسان وارد شوید.');
     }
     try {
-      const response: AuthResponse = await apiClient.exchangeInitData(initData);
+      const response: AuthResponse = await apiClient.exchangeInitData(initData, webApp.getPlatform());
       applyAuthResponse(response);
       return true;
-    } catch {
-      applyDemoAuth();
-      return false;
+    } catch (err) {
+      if (isDemoMode) {
+        applyDemoAuth();
+        return false;
+      }
+      setUnauthenticated();
+      throw err instanceof Error ? err : new Error('خطا در احراز هویت');
     }
-  }, [applyAuthResponse, applyDemoAuth]);
+  }, [applyAuthResponse, applyDemoAuth, setUnauthenticated]);
 
   const login = useCallback(async (): Promise<void> => {
     try {
       setIsLoading(true);
-      await exchangeBaleInitData();
+      await exchangeInitData();
     } catch (error) {
       console.error('Login failed:', error);
-      applyDemoAuth();
+      if (isDemoMode) {
+        applyDemoAuth();
+        return;
+      }
+      setUnauthenticated();
+      throw error instanceof Error ? error : new Error('خطا در احراز هویت');
     } finally {
       setIsLoading(false);
     }
-  }, [exchangeBaleInitData, applyDemoAuth]);
+  }, [exchangeInitData, applyDemoAuth, setUnauthenticated]);
 
   const checkAuth = useCallback(async (): Promise<void> => {
     try {
@@ -106,24 +144,39 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           setIsBackendAvailable(true);
           setIsDemo(false);
           setUserId(result.user_id || null);
+          if (result.provider) setProvider(result.provider);
           return;
         }
       }
 
       apiClient.clearToken();
-      await exchangeBaleInitData();
+      await exchangeInitData();
     } catch (error) {
       console.error('Auth check failed:', error);
       apiClient.clearToken();
-      applyDemoAuth();
+      if (isDemoMode) {
+        applyDemoAuth();
+      } else {
+        setUnauthenticated();
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [exchangeBaleInitData, applyDemoAuth]);
+  }, [exchangeInitData, applyDemoAuth, setUnauthenticated]);
 
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  // apiClient dispatches this after a 401 (token cleared there).
+  useEffect(() => {
+    const handler = () => {
+      setUnauthenticated();
+      setIsLoading(false);
+    };
+    window.addEventListener('sootak:unauthorized', handler);
+    return () => window.removeEventListener('sootak:unauthorized', handler);
+  }, [setUnauthenticated]);
 
   const logout = useCallback(async (): Promise<void> => {
     try {
@@ -133,13 +186,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       console.error('Logout error:', error);
     } finally {
       apiClient.clearToken();
-      setIsAuthenticated(false);
-      setIsBackendAvailable(false);
-      setIsDemo(false);
-      clearUserData();
+      setUnauthenticated();
       setIsLoading(false);
     }
-  }, [clearUserData]);
+  }, [setUnauthenticated]);
 
   const value: AuthContextType = {
     isAuthenticated,
@@ -148,6 +198,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     isLoading,
     userId,
     baleUserId,
+    provider,
+    providerUserId,
     username,
     firstName,
     lastName,

@@ -9,6 +9,7 @@ from sootak.app.api.dependencies import (
     get_db_session,
     get_summary_service,
     get_tasks_service,
+    get_transcription_service,
     get_translation_service,
 )
 from sootak.modules.intelligence.application.services import (
@@ -23,6 +24,7 @@ from sootak.modules.intelligence.domain.enums import (
     SummaryMode,
 )
 from sootak.modules.intelligence.infrastructure.repositories import SqlAlchemyIntelligenceRepository
+from sootak.modules.transcription.application.services import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
@@ -39,7 +41,7 @@ def _tt(tr: Transcription) -> str:
 
 
 def _dto(tr: Transcription, include_text: bool = False, ai: dict | None = None) -> dict:
-    d = {
+    d: dict[str, object] = {
         "id": tr.id,
         "title": _tt(tr),
         "status": tr.status.value if tr.status else "",
@@ -139,9 +141,65 @@ async def update_transcription(
 
     title = body.get("title")
     if title and isinstance(title, str) and title.strip():
-        tr = await repo.update_title(transcription_id=transcription_id, title=title.strip())
+        updated = await repo.update_title(transcription_id=transcription_id, title=title.strip())
+        if updated is None:
+            raise NotFoundError("transcription not found")
+        tr = updated
 
     return _dto(tr)
+
+
+@router.post("/{transcription_id}/cancel")
+async def cancel_miniapp_transcription(
+    transcription_id: str,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+):
+    from sootak.common.errors import ForbiddenError, NotFoundError
+
+    repo = SqlAlchemyTranscriptionRepository(session)
+    tr = await repo.get_by_id(transcription_id)
+    if tr is None:
+        raise NotFoundError("transcription not found")
+    if tr.user_id != user_id:
+        raise ForbiddenError("transcription does not belong to requester")
+    result = await service.cancel_transcription(
+        transcription_id=transcription_id, source="miniapp"
+    )
+    return {"transcription_id": result.transcription_id, "status": result.status.value}
+
+
+@router.delete("/{transcription_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_miniapp_transcription(
+    transcription_id: str,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[TranscriptionService, Depends(get_transcription_service)],
+):
+    from sootak.common.errors import ForbiddenError, NotFoundError
+    from sootak.modules.transcription.domain.enums import TranscriptionStatus
+
+    repo = SqlAlchemyTranscriptionRepository(session)
+    tr = await repo.get_by_id(transcription_id)
+    if tr is None:
+        raise NotFoundError("transcription not found")
+    if tr.user_id != user_id:
+        raise ForbiddenError("transcription does not belong to requester")
+    # Release any live reservation before deleting (same path as cancel).
+    if tr.status not in {
+        TranscriptionStatus.COMPLETED,
+        TranscriptionStatus.FAILED,
+        TranscriptionStatus.CANCELED,
+    }:
+        try:
+            await service.cancel_transcription(
+                transcription_id=transcription_id, source="miniapp"
+            )
+        except Exception:
+            pass  # best-effort: deletion below is the authoritative cleanup
+    await repo.delete_transcription(transcription_id=transcription_id)
+    return None
 
 
 @router.post("/{transcription_id}/summary", status_code=status.HTTP_202_ACCEPTED)

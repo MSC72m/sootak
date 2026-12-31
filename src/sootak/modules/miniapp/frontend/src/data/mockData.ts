@@ -1,22 +1,8 @@
-export interface MockTranscript {
-  id: string;
-  title: string;
-  created_at: string;
-  duration_sec: number;
-  status: 'completed' | 'processing' | 'failed';
-  transcript_text: string;
-  type: 'voice' | 'lecture' | 'meeting';
-  source_channel?: string;
-  ai_outputs: {
-    short_summary: string;
-    detailed_summary: string;
-    tasks: string[];
-    english_translation: string;
-    chapters: Array<{ title: string; content: string; timestamp_sec: number }>;
-  };
-}
+/** Demo-mode fixtures only (VITE_DEMO_MODE=true). Production paths never use these. */
 
-export const mockTranscripts: MockTranscript[] = [
+import type { DisplayTranscript } from '../utils/transcriptDisplay';
+
+export const mockTranscripts: DisplayTranscript[] = [
   {
     id: 'tr-demo-001',
     title: 'جلسه تیم محصول',
@@ -308,59 +294,8 @@ Newport می‌گه کار عمیق یعنی فعالیت‌های حرفه‌ا
   },
 ];
 
-export const getTranscriptById = (id: string): MockTranscript | undefined => {
+export const getTranscriptById = (id: string): DisplayTranscript | undefined => {
   return mockTranscripts.find(t => t.id === id);
-};
-
-export const getStatusLabel = (status: string): string => {
-  const labels: Record<string, string> = {
-    completed: 'تکمیل شده',
-    processing: 'در حال پردازش',
-    failed: 'ناموفق',
-  };
-  return labels[status] || status;
-};
-
-export const getStatusColor = (status: string): string => {
-  const colors: Record<string, string> = {
-    completed: '#2e7d32',
-    processing: '#f57c00',
-    failed: '#c62828',
-  };
-  return colors[status] || '#666';
-};
-
-export const getStatusBgColor = (status: string): string => {
-  const colors: Record<string, string> = {
-    completed: '#e8f5e9',
-    processing: '#fff3e0',
-    failed: '#ffebee',
-  };
-  return colors[status] || '#f5f5f5';
-};
-
-export const getTypeLabel = (type: string): string => {
-  const labels: Record<string, string> = {
-    voice: '🎙️ یادداشت صوتی',
-    lecture: '📚 درس',
-    meeting: '🤝 جلسه',
-    bale: '🤖 Bale',
-    telegram: '✈️ Telegram',
-    web: '🌐 وب',
-    rubika: '📱 Rubika',
-  };
-  return labels[type] || type;
-};
-
-export const formatDuration = (seconds: number): string => {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  if (mins >= 60) {
-    const hours = Math.floor(mins / 60);
-    const remainingMins = mins % 60;
-    return `${hours}:${remainingMins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  }
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
 };
 
 export const mockUserData = {
@@ -370,45 +305,6 @@ export const mockUserData = {
   first_name: 'کاربر',
   last_name: 'آزمایشی',
 };
-
-function mapStatus(s: string): 'completed' | 'processing' | 'failed' {
-  if (s === 'completed' || s === 'partial_available') return 'completed';
-  if (s === 'failed' || s === 'canceled') return 'failed';
-  return 'processing';
-}
-
-function mapAiOutputs(apiOutputs: Record<string, { status?: string; text?: string | null; payload?: Record<string, unknown> | null }> | null): MockTranscript['ai_outputs'] {
-  const empty = { short_summary: '', detailed_summary: '', tasks: [], english_translation: '', chapters: [] };
-  if (!apiOutputs) return empty;
-
-  const summary = apiOutputs.summary;
-  const tasks = apiOutputs.tasks;
-  const translation = apiOutputs.translation;
-  const chapters = apiOutputs.chapters;
-
-  return {
-    short_summary: summary?.text || '',
-    detailed_summary: '',
-    tasks: tasks?.payload?.tasks ? (tasks.payload.tasks as Array<{ title: string }>).map(t => t.title) : tasks?.text ? [tasks.text] : [],
-    english_translation: translation?.text || '',
-    chapters: chapters?.payload?.chapters ? (chapters.payload.chapters as Array<{ title: string; content: string; timestamp_sec: number }>) : [],
-  };
-}
-
-export function apiTranscriptToDisplay(api: import('../services/apiClient').TranscriptionItemResponse): MockTranscript {
-  const detailApi = api as import('../services/apiClient').TranscriptionDetailResponse;
-  return {
-    id: api.id,
-    title: api.title || '(بدون عنوان)',
-    created_at: api.created_at,
-    duration_sec: api.duration_sec || 0,
-    status: mapStatus(api.status),
-    transcript_text: (detailApi as any).transcript_text || '',
-    type: 'voice',
-    source_channel: api.source_channel,
-    ai_outputs: mapAiOutputs((detailApi as any).ai_outputs || null),
-  };
-}
 
 export const mockBalanceData = {
   balance: {

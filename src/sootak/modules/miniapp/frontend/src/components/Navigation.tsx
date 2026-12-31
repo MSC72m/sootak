@@ -8,6 +8,7 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
+  { path: '/upload', label: 'آپلود', icon: '⬆️' },
   { path: '/history', label: 'تاریخچه', icon: '📋' },
   { path: '/balance', label: 'موجودی', icon: '💰' },
   { path: '/usage', label: 'مصرف', icon: '📊' },

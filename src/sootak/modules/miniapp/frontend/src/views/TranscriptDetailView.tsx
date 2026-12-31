@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiClient } from '../services/apiClient';
-import { getTranscriptById, getStatusLabel, getTypeLabel, formatDuration, apiTranscriptToDisplay } from '../data/mockData';
+import { getTranscriptById } from '../data/mockData';
+import { getStatusLabel, getTypeLabel, formatDuration, apiTranscriptToDisplay, isNonTerminalStatus } from '../utils/transcriptDisplay';
+import type { TranscriptionDetailResponse } from '../services/apiClient';
 import { formatDateTime } from '../utils/persian';
-import type { MockTranscript } from '../data/mockData';
+import type { DisplayTranscript } from '../utils/transcriptDisplay';
 
 type AiTab = 'summary' | 'tasks' | 'translation' | 'chapters';
 
@@ -13,31 +15,134 @@ export const TranscriptDetailView: React.FC = () => {
   const navigate = useNavigate();
   const { isDemo } = useAuth();
   const [activeTab, setActiveTab] = useState<AiTab>('summary');
-  const [transcript, setTranscript] = useState<MockTranscript | null>(null);
+  const [transcript, setTranscript] = useState<DisplayTranscript | null>(null);
   const [loading, setLoading] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [generating, setGenerating] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<TranscriptionDetailResponse | null>(null);
+  const [pendingAi, setPendingAi] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadDetail = React.useCallback(async (silent = false) => {
+    if (!id) return;
+    if (!silent) setLoading(true);
+    try {
+      const resp = await apiClient.getTranscription(id);
+      setDetail(resp);
+      setTranscript(apiTranscriptToDisplay(resp));
+      setError(null);
+      // Resolve a pending AI request once its output is ready or failed.
+      setPendingAi((prev) => {
+        if (!prev) return prev;
+        const out = resp.ai_outputs?.[prev];
+        if (out && (out.status === 'failed' || out.status === 'completed' || out.text)) {
+          if (out.status === 'failed') {
+            setActionMessage(out.error_message || 'تولید خروجی هوش مصنوعی ناموفق بود.');
+          } else {
+            setActionMessage('خروجی هوش مصنوعی آماده است.');
+          }
+          return null;
+        }
+        return prev;
+      });
+    } catch (err) {
+      if (isDemo) {
+        // Demo-gated fallback only (VITE_DEMO_MODE=true via AuthContext).
+        const mock = getTranscriptById(id);
+        setTranscript(mock || null);
+        setError(null);
+      } else if (!silent) {
+        setError(err instanceof Error ? err.message : 'خطا در بارگذاری رونویسی');
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [id, isDemo]);
 
   useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
+  // Poll while the transcription or a requested AI output is non-terminal.
+  const rawStatus = detail?.status ?? transcript?.raw_status;
+  const aiPending = detail?.ai_outputs
+    ? Object.values(detail.ai_outputs).some(
+        (o) => o && ['queued', 'processing', 'pending', 'running'].includes(o.status || ''),
+      )
+    : false;
+  const shouldPoll = isNonTerminalStatus(rawStatus) || aiPending || pendingAi !== null;
+  useEffect(() => {
+    if (!shouldPoll) return;
+    const timer = setInterval(() => { void loadDetail(true); }, 3000);
+    return () => clearInterval(timer);
+  }, [shouldPoll, loadDetail]);
+
+  const downloadText = (filename: string, text: string, mime = 'text/plain;charset=utf-8') => {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const aiTextForTab = (): string => {
+    if (!transcript) return '';
+    const ai = transcript.ai_outputs;
+    switch (activeTab) {
+      case 'summary': return `${ai.short_summary}\n\n${ai.detailed_summary}`.trim();
+      case 'tasks': return ai.tasks.map((t, i) => `${i + 1}. ${t}`).join('\n');
+      case 'translation': return ai.english_translation;
+      case 'chapters': return ai.chapters.map((ch) => `[${formatDuration(ch.timestamp_sec)}] ${ch.title}\n${ch.content}`).join('\n\n');
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!transcript?.transcript_text) return;
+    try {
+      await navigator.clipboard.writeText(transcript.transcript_text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = transcript.transcript_text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setActionMessage('متن رونویسی کپی شد.');
+  };
+
+  const handleCancel = async () => {
     if (!id) return;
-    let cancelled = false;
-    setLoading(true);
-    apiClient.getTranscription(id)
-      .then(resp => {
-        if (!cancelled) setTranscript(apiTranscriptToDisplay(resp));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          const mock = getTranscriptById(id!);
-          setTranscript(mock || null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [id]);
+    if (!window.confirm('رونویسی در حال انجام لغو شود؟')) return;
+    setCancelling(true);
+    try {
+      await apiClient.cancelTranscription(id);
+      setActionMessage('درخواست لغو رونویسی ثبت شد.');
+      await loadDetail(true);
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : 'لغو رونویسی ناموفق بود.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!id) return;
+    if (!window.confirm('این رونویسی برای همیشه حذف شود؟ این عمل قابل بازگشت نیست.')) return;
+    setDeleting(true);
+    try {
+      await apiClient.deleteTranscription(id);
+      navigate('/history', { replace: true });
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : 'حذف رونویسی ناموفق بود.');
+      setDeleting(false);
+    }
+  };
 
   const handleRename = async () => {
     if (!transcript || !id) return;
@@ -48,8 +153,8 @@ export const TranscriptDetailView: React.FC = () => {
       await apiClient.updateTranscriptionTitle(id, newTitle);
       setTranscript(prev => prev ? { ...prev, title: newTitle } : null);
       setActionMessage('عنوان با موفقیت تغییر کرد.');
-    } catch {
-      setActionMessage('تغییر عنوان: سرویس پشتیبان در دسترس نیست.');
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : 'تغییر عنوان ناموفق بود.');
     } finally {
       setRenaming(false);
     }
@@ -67,9 +172,11 @@ export const TranscriptDetailView: React.FC = () => {
         chapters: () => apiClient.triggerChapters(id),
       };
       await triggers[feature]();
-      setActionMessage(`درخواست ${feature === 'summary' ? 'خلاصه' : feature === 'tasks' ? 'وظایف' : feature === 'translation' ? 'ترجمه' : 'فصل‌بندی'} با موفقیت ثبت شد. لطفاً بعداً نتیجه را بررسی کنید.`);
-    } catch {
-      setActionMessage(`ایجاد ${feature === 'summary' ? 'خلاصه' : feature === 'tasks' ? 'وظایف' : feature === 'translation' ? 'ترجمه' : 'فصل‌بندی'}: سرویس پشتیبان در دسترس نیست.`);
+      setPendingAi(feature);
+      setActionMessage(`درخواست ${feature === 'summary' ? 'خلاصه' : feature === 'tasks' ? 'وظایف' : feature === 'translation' ? 'ترجمه' : 'فصل‌بندی'} ثبت شد. در حال آماده‌سازی خروجی...`);
+      void loadDetail(true);
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : 'خطا در ثبت درخواست.');
     } finally {
       setGenerating(null);
     }
@@ -79,6 +186,23 @@ export const TranscriptDetailView: React.FC = () => {
     return (
       <div style={styles.container}>
         <div style={styles.loadingState}>در حال بارگذاری...</div>
+      </div>
+    );
+  }
+
+  if (error && !transcript) {
+    return (
+      <div style={styles.container}>
+        <div style={styles.emptyState}>
+          <p style={styles.emptyIcon}>⚠️</p>
+          <p style={styles.emptyText}>{error}</p>
+          <button onClick={() => void loadDetail()} style={styles.backButton}>
+            تلاش مجدد
+          </button>{' '}
+          <button onClick={() => navigate('/history')} style={styles.backButton}>
+            بازگشت به تاریخچه
+          </button>
+        </div>
       </div>
     );
   }
@@ -218,6 +342,31 @@ export const TranscriptDetailView: React.FC = () => {
         </div>
       )}
 
+      <div style={styles.toolbar}>
+        {transcript.transcript_text && (
+          <>
+            <button onClick={handleCopy} style={styles.toolButton}>📋 کپی متن</button>
+            <button
+              onClick={() => downloadText(`${transcript.title || 'transcript'}.txt`, transcript.transcript_text)}
+              style={styles.toolButton}
+            >
+              ⬇️ دانلود متن (.txt)
+            </button>
+          </>
+        )}
+        {isNonTerminalStatus(rawStatus) && (
+          <button onClick={handleCancel} disabled={cancelling} style={styles.cancelButton}>
+            {cancelling ? 'در حال لغو...' : '⛔ لغو رونویسی'}
+          </button>
+        )}
+        <button onClick={handleDelete} disabled={deleting} style={styles.deleteButton}>
+          {deleting ? 'در حال حذف...' : '🗑️ حذف'}
+        </button>
+      </div>
+      {isNonTerminalStatus(rawStatus) && (
+        <p style={styles.hint}>این رونویسی هنوز در حال پردازش است و وضعیت آن به‌روز می‌شود.</p>
+      )}
+
       <div style={styles.actionsSection}>
         <h3 style={styles.sectionTitle}>اقدامات</h3>
         <div style={styles.actionRow}>
@@ -260,7 +409,25 @@ export const TranscriptDetailView: React.FC = () => {
           <div style={styles.tabContent}>
             {renderAiTab()}
           </div>
+          <div style={styles.toolbar}>
+            <button
+              onClick={() => downloadText(`${transcript.title || 'ai-output'}-${activeTab}.md`, aiTextForTab(), 'text/markdown;charset=utf-8')}
+              style={styles.toolButton}
+            >
+              ⬇️ دانلود خروجی (.md)
+            </button>
+            <button
+              onClick={() => downloadText(`${transcript.title || 'ai-output'}-${activeTab}.txt`, aiTextForTab())}
+              style={styles.toolButton}
+            >
+              ⬇️ دانلود خروجی (.txt)
+            </button>
+          </div>
         </div>
+      )}
+
+      {(pendingAi !== null || aiPending) && (
+        <p style={styles.hint}>⏳ در حال آماده‌سازی خروجی هوش مصنوعی...</p>
       )}
     </div>
   );
@@ -546,6 +713,45 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '0',
     color: 'inherit',
     opacity: 0.7,
+  },
+  toolbar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '0.5rem',
+    marginBottom: '1rem',
+  },
+  toolButton: {
+    flex: '1 1 calc(50% - 0.25rem)',
+    padding: '0.6rem',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    backgroundColor: '#ffffff',
+    color: '#646cff',
+    border: '1px solid #646cff',
+    borderRadius: '8px',
+    cursor: 'pointer',
+  },
+  cancelButton: {
+    flex: '1 1 calc(50% - 0.25rem)',
+    padding: '0.6rem',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    backgroundColor: '#fff3e0',
+    color: '#f57c00',
+    border: '1px solid #f57c00',
+    borderRadius: '8px',
+    cursor: 'pointer',
+  },
+  deleteButton: {
+    flex: '1 1 calc(50% - 0.25rem)',
+    padding: '0.6rem',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    backgroundColor: '#ffebee',
+    color: '#c62828',
+    border: '1px solid #c62828',
+    borderRadius: '8px',
+    cursor: 'pointer',
   },
   actionsSection: {
     marginBottom: '1.5rem',

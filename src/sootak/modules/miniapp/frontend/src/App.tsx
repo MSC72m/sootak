@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { MemoryRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { baleWebApp } from './services/baleWebApp';
+import { webApp } from './services/webApp';
 import { Layout } from './components/Layout';
 import { LoadingSpinner } from './components/LoadingSpinner';
 import { BalanceView } from './views/BalanceView';
@@ -11,6 +11,7 @@ import { TransactionView } from './views/TransactionView';
 import { PurchaseView } from './views/PurchaseView';
 import { HistoryView } from './views/HistoryView';
 import { TranscriptDetailView } from './views/TranscriptDetailView';
+import { UploadView } from './views/UploadView';
 
 const LoginView: React.FC = () => {
   const { login, isLoading } = useAuth();
@@ -83,6 +84,17 @@ const AppRoutes: React.FC = () => {
           <ProtectedRoute>
             <Layout>
               <HistoryView />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/upload"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <UploadView />
             </Layout>
           </ProtectedRoute>
         }
@@ -163,13 +175,26 @@ const AppRoutes: React.FC = () => {
 function getInitialRoute(): string {
   const currentPath = window.location.pathname.replace(/^\/miniapp/, '') || '/';
   const currentSearch = window.location.search || '';
-  const startParam = baleWebApp.getStartParam();
+  const startParam = webApp.getStartParam();
+
+  // Deep link view=transcript&id=<id> (from start_param or the URL query)
+  // must be checked before the generic view→route table, which has no
+  // 'transcript' entry.
+  const deepLinkSources = [startParam, currentSearch.replace(/^\?/, '')];
+  for (const source of deepLinkSources) {
+    if (!source) continue;
+    const params = new URLSearchParams(source);
+    if (params.get('view') === 'transcript' && params.get('id')) {
+      return `/transcript/${params.get('id')}`;
+    }
+  }
 
   if (startParam) {
     const params = new URLSearchParams(startParam);
     const view = params.get('view');
     const routeByView: Record<string, string> = {
       history: '/history',
+      upload: '/upload',
       balance: '/balance',
       usage: '/usage',
       plans: '/plans',
@@ -178,10 +203,6 @@ function getInitialRoute(): string {
     };
     if (view && routeByView[view]) {
       params.delete('view');
-      const transcriptId = params.get('id');
-      if (view === 'transcript' && transcriptId) {
-        return `/transcript/${transcriptId}`;
-      }
       const query = params.toString();
       return query ? `${routeByView[view]}?${query}` : routeByView[view];
     }
@@ -199,10 +220,10 @@ function getInitialRoute(): string {
 }
 
 const App: React.FC = () => {
-  baleWebApp.initialize();
+  webApp.initialize();
 
   useEffect(() => {
-    baleWebApp.initialize();
+    webApp.initialize();
   }, []);
 
   return (

@@ -2,18 +2,22 @@ import asyncio
 from contextlib import asynccontextmanager
 import logging
 import os
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
 from sootak.app.api.dependencies import get_db_metrics_store
 from sootak.app.api.error_handlers import register_error_handlers
+from sootak.app.api.middleware.prometheus import PrometheusMiddleware
 from sootak.app.api.routers.admin import router as admin_router
 from sootak.app.api.routers.bale_payment import router as bale_payment_router
 from sootak.app.api.routers.health import router as health_router
 from sootak.app.api.routers.internal_auth import router as internal_auth_router
+from sootak.app.api.routers.metrics import router as metrics_router
 from sootak.app.api.routers.miniapp_auth import router as miniapp_auth_router
 from sootak.app.api.routers.miniapp_billing import router as miniapp_billing_router
 from sootak.app.api.routers.miniapp_transcriptions import router as miniapp_transcriptions_router
@@ -85,7 +89,7 @@ app = FastAPI(
 )
 
 
-class BaleCSPMiddleware(BaseHTTPMiddleware):
+class MiniAppCSPMiddleware(BaseHTTPMiddleware):
     """Middleware to add CSP headers for Bale miniapp compatibility.
 
     ACCEPTED RISK (audit D4): the ``script-src`` directive includes
@@ -96,15 +100,16 @@ class BaleCSPMiddleware(BaseHTTPMiddleware):
     evaluation, so tightening these directives currently breaks the mini-app.
 
     Scope is deliberately constrained to limit blast radius:
-    * scripts/connect are pinned to ``'self'`` plus the Bale origins
-      (``web.bale.ai`` / ``tapi.bale.ai``);
-    * framing is restricted to ``*.bale.ai`` via ``frame-src`` /
-      ``frame-ancestors`` (the mini-app is only ever embedded by Bale).
+    * scripts/connect are pinned to ``'self'`` plus the Bale/Telegram SDK
+      origins (``web.bale.ai`` / ``tapi.bale.ai`` / ``telegram.org``);
+    * framing is restricted to ``*.bale.ai`` and ``*.telegram.org`` via
+      ``frame-src`` / ``frame-ancestors`` (the mini-app is only ever
+      embedded by Bale or Telegram).
 
     Revisit once Bale supports nonce/hash-based CSP or the front-end ships a
     build with no inline scripts/eval, at which point ``'unsafe-inline'`` /
     ``'unsafe-eval'`` should be dropped. Tracked in
-    ``docs/release/launch-checklist-v1.md`` §1.
+    ``docs/archive/release/launch-checklist-v1.md`` §1.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -116,13 +121,13 @@ class BaleCSPMiddleware(BaseHTTPMiddleware):
         # by the Bale WebView — see the class docstring and launch checklist §1.
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://web.bale.ai https://tapi.bale.ai; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://web.bale.ai https://tapi.bale.ai https://telegram.org; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https:; "
             "font-src 'self' data:; "
             "connect-src 'self' https://tapi.bale.ai; "
-            "frame-src https://*.bale.ai; "
-            "frame-ancestors https://*.bale.ai"
+            "frame-src https://*.bale.ai https://*.telegram.org; "
+            "frame-ancestors https://*.bale.ai https://*.telegram.org"
         )
 
         # Ensure X-Frame-Options is NOT set (it would block iframe embedding)
@@ -133,11 +138,16 @@ class BaleCSPMiddleware(BaseHTTPMiddleware):
         return response
 
 
-app.add_middleware(BaleCSPMiddleware)
+app.add_middleware(MiniAppCSPMiddleware)
+app.add_middleware(PrometheusMiddleware)
+
+# Backwards-compatible alias (pre-dual-platform name).
+BaleCSPMiddleware = MiniAppCSPMiddleware
 
 register_error_handlers(app)
 
 app.include_router(health_router)
+app.include_router(metrics_router)
 app.include_router(internal_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_auth_router, prefix=settings.api_v1_prefix)
 app.include_router(miniapp_billing_router, prefix=settings.api_v1_prefix)
@@ -146,3 +156,24 @@ app.include_router(bale_payment_router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
 app.include_router(transcriptions_router, prefix=settings.api_v1_prefix)
 app.include_router(uploads_router, prefix=settings.api_v1_prefix)
+
+# --------------------------------------------------------------------------- #
+# MiniApp static serving (built frontend copied to app/static by the image).
+# The SPA is mounted under /miniapp; unknown subpaths fall back to index.html
+# (client-side routing), real files are served directly. Path traversal
+# outside the static dir is rejected by resolving and prefix-checking.
+# --------------------------------------------------------------------------- #
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+@app.get("/miniapp", include_in_schema=False)
+@app.get("/miniapp/{path:path}", include_in_schema=False)
+async def serve_miniapp(path: str = "") -> FileResponse:
+    index = _STATIC_DIR / "index.html"
+    if not index.is_file():
+        raise HTTPException(status_code=404, detail="miniapp not built")
+    if path:
+        candidate = (_STATIC_DIR / path).resolve()
+        if candidate.is_relative_to(_STATIC_DIR.resolve()) and candidate.is_file():
+            return FileResponse(candidate)
+    return FileResponse(index)

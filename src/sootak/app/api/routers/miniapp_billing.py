@@ -393,7 +393,7 @@ async def get_balance(
         )
 
     # Usage summary for the current period, derived from the credit ledger so it
-    # always reconciles with recorded deductions (audit D2 — no more None TODO).
+    # always reconciles with recorded deductions (audit D2).
     settings = get_settings()
     usage_summary = await _compute_usage_summary(
         session, user_id, settings.billing_transcription_cost_per_minute
@@ -557,6 +557,8 @@ async def initiate_purchase(
             transaction_id=result["transaction_id"],
             payment_url=result["payment_url"],
             authority=result["authority"],
+            invoice_message_id=None,
+            status=None,
         )
 
     if request.payment_method == "bale_wallet":
@@ -598,6 +600,8 @@ async def initiate_purchase(
 
         return PurchaseInitiationResponse(
             transaction_id=result["transaction_id"],
+            payment_url=None,
+            authority=None,
             invoice_message_id=result.get("invoice_message_id"),
             status=result.get("status"),
         )
@@ -692,6 +696,36 @@ async def get_transactions(
         total=int(total or 0),
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get("/transactions/{transaction_id}", response_model=TransactionInfo)
+async def get_transaction(
+    transaction_id: str,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> TransactionInfo:
+    """Fetch one transaction owned by the caller (purchase-status polling)."""
+    transaction_repo = build_transaction_repository(session)
+    plan_repo = build_plan_repository(session)
+    txn = await transaction_repo.get_transaction(transaction_id)
+    if txn is None or txn.user_id != user_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="transaction not found")
+    plan_info = None
+    if txn.plan_id:
+        plan = await plan_repo.get_plan(txn.plan_id)
+        if plan:
+            plan_info = {"id": plan.id, "name": plan.name, "name_fa": plan.name_fa}
+    return TransactionInfo(
+        id=txn.id,
+        type=txn.type.value,
+        plan=plan_info,
+        amount_toman=txn.amount_toman,
+        credits_added=txn.credits_added,
+        payment_method=txn.payment_method.value,
+        status=txn.status.value,
+        completed_at=txn.completed_at,
+        created_at=txn.created_at,
     )
 
 

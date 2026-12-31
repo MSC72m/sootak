@@ -2,38 +2,57 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { apiClient } from '../services/apiClient';
-import { mockTranscripts, getStatusLabel, getStatusColor, getStatusBgColor, getTypeLabel, formatDuration, apiTranscriptToDisplay } from '../data/mockData';
+import { mockTranscripts } from '../data/mockData';
+import { getStatusLabel, getStatusColor, getStatusBgColor, getTypeLabel, formatDuration, apiTranscriptToDisplay, isNonTerminalStatus } from '../utils/transcriptDisplay';
+import { ErrorMessage } from '../components/ErrorMessage';
 import { formatDateTime, formatNumber } from '../utils/persian';
-import type { MockTranscript } from '../data/mockData';
+import type { DisplayTranscript } from '../utils/transcriptDisplay';
 
 export const HistoryView: React.FC = () => {
   const navigate = useNavigate();
   const { isDemo } = useAuth();
   const [filter, setFilter] = React.useState<'all' | 'completed' | 'processing'>('all');
-  const [transcripts, setTranscripts] = React.useState<MockTranscript[]>(mockTranscripts);
+  const [transcripts, setTranscripts] = React.useState<DisplayTranscript[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [totalCount, setTotalCount] = React.useState(mockTranscripts.length);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [totalCount, setTotalCount] = React.useState(0);
 
-  React.useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    apiClient.listTranscriptions()
-      .then(resp => {
-        if (cancelled) return;
-        const mapped = resp.transcriptions.map(apiTranscriptToDisplay);
-        setTranscripts(mapped);
-        setTotalCount(resp.total);
-      })
-      .catch(() => {
-        if (cancelled) return;
+  const load = React.useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true); else setLoading(true);
+    try {
+      const resp = await apiClient.listTranscriptions();
+      setTranscripts(resp.transcriptions.map(apiTranscriptToDisplay));
+      setTotalCount(resp.total);
+      setError(null);
+    } catch (err) {
+      if (isDemo) {
+        // Demo-gated fallback only (VITE_DEMO_MODE=true via AuthContext).
         setTranscripts(mockTranscripts);
         setTotalCount(mockTranscripts.length);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, []);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : 'خطا در بارگذاری تاریخچه رونویسی‌ها');
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [isDemo]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Auto-refresh while any item is still non-terminal.
+  const hasNonTerminal = transcripts.some(
+    (t) => isNonTerminalStatus(t.raw_status) || t.status === 'processing',
+  );
+  React.useEffect(() => {
+    if (!hasNonTerminal) return;
+    const timer = setInterval(() => { void load(true); }, 5000);
+    return () => clearInterval(timer);
+  }, [hasNonTerminal, load]);
 
   const items = filter === 'all'
     ? transcripts
@@ -49,9 +68,22 @@ export const HistoryView: React.FC = () => {
       )}
 
       <div style={styles.header}>
-        <h2 style={styles.title}>تاریخچه رونویسی‌ها</h2>
-        <p style={styles.subtitle}>{loading ? '...' : formatNumber(totalCount) + ' مورد'}</p>
+        <div style={styles.headerRow}>
+          <div>
+            <h2 style={styles.title}>تاریخچه رونویسی‌ها</h2>
+            <p style={styles.subtitle}>{loading ? '...' : formatNumber(totalCount) + ' مورد'}</p>
+          </div>
+          <button
+            onClick={() => void load()}
+            disabled={loading || refreshing}
+            style={styles.refreshButton}
+          >
+            {refreshing || loading ? 'در حال نوسازی...' : '🔄 نوسازی'}
+          </button>
+        </div>
       </div>
+
+      {error && <ErrorMessage message={error} onRetry={() => void load()} />}
 
       <div style={styles.filterRow}>
         {(['all', 'completed', 'processing'] as const).map((f) => (
@@ -71,6 +103,15 @@ export const HistoryView: React.FC = () => {
       <div style={styles.list}>
         {loading ? (
           <div style={styles.loadingState}>در حال بارگذاری...</div>
+        ) : items.length === 0 && transcripts.length === 0 && !error ? (
+          <div style={styles.emptyState}>
+            <p style={styles.emptyIcon}>🎙️</p>
+            <p style={styles.emptyTitle}>هنوز رونویسی‌ای ثبت نشده است</p>
+            <p style={styles.emptyText}>برای شروع، یک فایل صوتی یا ویدیویی آپلود کنید تا رونویسی شود.</p>
+            <button onClick={() => navigate('/upload')} style={styles.ctaButton}>
+              آپلود فایل صوتی
+            </button>
+          </div>
         ) : items.length === 0 ? (
           <div style={styles.emptyState}>هیچ رونویسی یافت نشد.</div>
         ) : items.map((t) => (
@@ -127,6 +168,49 @@ const styles: Record<string, React.CSSProperties> = {
   },
   header: {
     marginBottom: '1rem',
+  },
+  headerRow: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: '0.75rem',
+  },
+  refreshButton: {
+    backgroundColor: '#ffffff',
+    border: '1px solid #e0e0e0',
+    borderRadius: '8px',
+    padding: '0.4rem 0.85rem',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    color: '#646cff',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  emptyIcon: {
+    fontSize: '2.5rem',
+    margin: '0 0 0.75rem 0',
+  },
+  emptyTitle: {
+    fontSize: '1rem',
+    fontWeight: 600,
+    color: '#1a1a1a',
+    margin: '0 0 0.5rem 0',
+  },
+  emptyText: {
+    fontSize: '0.85rem',
+    color: '#666',
+    margin: '0 0 1.25rem 0',
+    lineHeight: 1.6,
+  },
+  ctaButton: {
+    padding: '0.6rem 1.5rem',
+    backgroundColor: '#646cff',
+    color: '#fff',
+    border: 'none',
+    borderRadius: '8px',
+    fontSize: '0.9rem',
+    fontWeight: 600,
+    cursor: 'pointer',
   },
   title: {
     fontSize: '1.25rem',
