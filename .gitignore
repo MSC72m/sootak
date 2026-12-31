@@ -44,3 +44,4 @@ src/sootak/app/static/
 .deployment_backups/
 deployment_report_*.txt
 *.mp3
+announcement-tweet.txt
