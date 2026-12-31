@@ -54,10 +54,21 @@ async def exchange_init_data(
         401: InitData signature verification failed
         403: InitData expired
     """
-    # Exchange credentials for token
+    # Exchange credentials for token, dispatched by platform (default: Bale).
+    platform = (request.platform or "bale").strip().lower()
+    if platform not in {"bale", "telegram"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "unsupported_platform",
+                "message": f"Unsupported platform: {request.platform}",
+                "message_fa": "پلتفرم پشتیبانی نمی‌شود",
+            },
+        )
     result = await auth_service.exchange_credentials_for_token(
         credentials=request.init_data,
         session=session,
+        provider_name=platform,
     )
 
     if not result.success:
@@ -103,10 +114,23 @@ async def exchange_init_data(
         f"provider_user_id={result.provider_user_id}"
     )
 
+    # WebApp-only users never pressed bot /start (the historical welcome-grant
+    # trigger), so grant welcome credits here too. Idempotent via the
+    # deterministic ``welcome:{user_id}`` ledger key; best-effort so a billing
+    # hiccup never blocks authentication.
+    try:
+        from sootak.platform.container.billing_adapters import build_billing_service
+
+        await build_billing_service(session).grant_welcome_credits(user_id)
+    except Exception as exc:
+        logger.warning(f"welcome credit grant skipped for user_id={user_id}: {exc}")
+
     return AuthExchangeResponse(
         token=token,
         user_id=user_id,
         bale_user_id=result.provider_user_id or "",
+        provider=user_data.get("provider") or platform,
+        provider_user_id=result.provider_user_id or "",
         username=user_data.get("username"),
         first_name=user_data.get("first_name"),
         last_name=user_data.get("last_name"),

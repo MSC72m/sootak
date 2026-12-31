@@ -2,7 +2,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query, status
 
-from sootak.app.api.dependencies import get_asr_limit_provider, get_db_metrics_store, get_db_session
+from sootak.app.api.dependencies import (
+    get_asr_limit_provider,
+    get_db_metrics_store,
+    get_db_session,
+    require_internal_admin,
+)
 from sootak.app.api.schemas_admin import (
     AsrLimitResponse,
     CostAggregationListResponse,
@@ -23,7 +28,11 @@ from sootak.platform.db.session import AsyncSession
 from sootak.platform.metrics.store import DbMetricsStore
 
 
-router = APIRouter(prefix="/internal/admin", tags=["admin"])
+router = APIRouter(
+    prefix="/internal/admin",
+    tags=["admin"],
+    dependencies=[Depends(require_internal_admin)],
+)
 settings = get_settings()
 
 def _coerce_metric_count(value: object) -> int:
@@ -121,8 +130,9 @@ async def list_usage_cost(
     offset: int = 0,
 ) -> UsageCostListResponse:
     from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
+    from sootak.platform.container.billing_adapters import billing_id_generator
 
-    repo = UsageCostRepository(session, id_generator=lambda p: f"{p}{id(session)}")
+    repo = UsageCostRepository(session, id_generator=billing_id_generator())
     if user_id:
         records = await repo.get_by_user(user_id=user_id, feature_type=feature_type, limit=limit, offset=offset)
     else:
@@ -142,11 +152,12 @@ async def aggregate_usage_cost(
     from datetime import datetime
 
     from sootak.modules.billing.infrastructure.repositories import UsageCostRepository
+    from sootak.platform.container.billing_adapters import billing_id_generator
 
     start = datetime.fromisoformat(start_date) if start_date else None
     end = datetime.fromisoformat(end_date) if end_date else None
 
-    repo = UsageCostRepository(session, id_generator=lambda p: f"{p}{id(session)}")
+    repo = UsageCostRepository(session, id_generator=billing_id_generator())
     aggregates = await repo.aggregate_cost_by_feature(start_date=start, end_date=end)
     return CostAggregationListResponse(
         items=[

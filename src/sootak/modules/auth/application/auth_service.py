@@ -37,20 +37,40 @@ class AuthService:
         adapter: AuthAdapterPort,
         jwt_secret: str,
         jwt_expiration_hours: int,
+        *,
+        adapters: dict[str, AuthAdapterPort] | None = None,
     ):
         """Initialize auth service.
 
         Args:
-            adapter: Authentication adapter for provider-specific operations
+            adapter: Default authentication adapter (Bale when unset per-call)
             jwt_secret: Secret key for JWT signing
             jwt_expiration_hours: JWT token expiration in hours
+            adapters: Optional provider-name -> adapter map used when
+                ``exchange_credentials_for_token(..., provider_name=...)``
+                selects a non-default provider (e.g. ``"telegram"``).
         """
         self._adapter = adapter
+        self._adapters = dict(adapters or {})
         self._jwt_secret = jwt_secret
         self._jwt_expiration_hours = jwt_expiration_hours
 
+    def _select_adapter(self, provider_name: str | None) -> AuthAdapterPort | None:
+        if provider_name is None:
+            return self._adapter
+        selected = self._adapters.get(provider_name)
+        if selected is not None:
+            return selected
+        if provider_name == self._adapter.get_provider_name():
+            return self._adapter
+        return None
+
     async def exchange_credentials_for_token(
-        self, credentials: str, session: AsyncSession
+        self,
+        credentials: str,
+        session: AsyncSession,
+        *,
+        provider_name: str | None = None,
     ) -> TokenExchangeResult:
         """Exchange platform credentials for session token.
 
@@ -68,9 +88,21 @@ class AuthService:
         Returns:
             Token exchange result with token and user info
         """
-        # Validate credentials using adapter
+        # Validate credentials using the provider-selected adapter. The
+        # default (provider_name=None) preserves the legacy Bale behavior.
+        adapter = self._select_adapter(provider_name)
+        if adapter is None:
+            logger.warning(f"Unknown auth provider requested: {provider_name}")
+            return TokenExchangeResult(
+                success=False,
+                provider_user_id=None,
+                user_data=None,
+                error_message="Unknown auth provider",
+            )
+        resolved_provider = adapter.get_provider_name()
+
         validation_request = CredentialValidationRequest(credentials=credentials)
-        validation_result = await self._adapter.validate_credentials(validation_request)
+        validation_result = await adapter.validate_credentials(validation_request)
 
         if not validation_result.valid:
             logger.warning(
@@ -97,11 +129,11 @@ class AuthService:
 
         # Get or create user
         user_id = await self._get_or_create_user(
-            provider_user_id, user_data, session
+            provider_user_id, user_data, session, provider_name=resolved_provider
         )
 
         # Generate JWT token
-        provider_name = self._adapter.get_provider_name()
+        provider_name = resolved_provider
         token = self._generate_jwt(user_id, provider_user_id, provider_name)
 
         # Store token hash
@@ -127,6 +159,8 @@ class AuthService:
             **user_data,
             "token": token,
             "user_id": user_id,
+            "provider": provider_name,
+            "provider_user_id": provider_user_id,
         }
 
         return TokenExchangeResult(
@@ -253,7 +287,12 @@ class AuthService:
 
 
     async def _get_or_create_user(
-        self, provider_user_id: str, user_data: dict[str, Any], session: AsyncSession
+        self,
+        provider_user_id: str,
+        user_data: dict[str, Any],
+        session: AsyncSession,
+        *,
+        provider_name: str | None = None,
     ) -> str:
         """Get or create user from provider data.
 
@@ -267,8 +306,8 @@ class AuthService:
         Returns:
             Internal user ID
         """
-        provider_name = self._adapter.get_provider_name()
-        user_id = f"{provider_name}:{provider_user_id}"
+        resolved_provider = provider_name or self._adapter.get_provider_name()
+        user_id = f"{resolved_provider}:{provider_user_id}"
 
         if user := await session.get(UserModel, user_id):
             return user.id

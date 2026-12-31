@@ -34,6 +34,7 @@ def _settings(**overrides) -> Settings:
         "rabbitmq_url": "amqp://admin:admin@localhost:5672/",
         "s3_access_key_id": "minioadmin",
         "s3_secret_access_key": "minioadmin",
+        "internal_admin_secret": "",
     }
     base.update(overrides)
     return Settings(_env_file=None, **base)
@@ -50,6 +51,7 @@ def _secure_prod(**overrides) -> Settings:
         "zarinpal_merchant_id": "real-merchant",
         "zarinpal_callback_url": "https://api.example.com/v1/bale/payment/callback",
         "bale_payment_provider_token": "real-provider-token",
+        "internal_admin_secret": "a-very-strong-internal-admin-secret-value",
     }
     base.update(overrides)
     return _settings(**base)
@@ -74,6 +76,7 @@ def test_startup_config_validation_fails_fast_with_insecure_defaults() -> None:
     assert "rabbitmq_url" in message
     assert "minioadmin" in message
     assert "bale_bot_token" in message
+    assert "internal_admin_secret" in message
 
 
 def test_config_validation_reports_all_default_problems() -> None:
@@ -88,6 +91,7 @@ def test_config_validation_reports_all_default_problems() -> None:
         "postgres_dsn",
         "rabbitmq_url",
         "minioadmin",
+        "internal_admin_secret",
     ):
         assert needle in joined, f"missing problem for {needle!r}: {problems}"
 
@@ -113,3 +117,14 @@ def test_zarinpal_payment_credentials_required_even_in_sandbox() -> None:
     assert any("bale_payment_provider_token" in p for p in collect_critical_config_problems(
         _secure_prod(bale_payment_provider_token="")
     ))
+
+
+def test_internal_admin_secret_required_in_prod() -> None:
+    """Empty/weak INTERNAL_ADMIN_SECRET is fatal in prod (admin fails closed)."""
+    for weak in ("", "   ", "short", "change-me-in-production"):
+        problems = collect_critical_config_problems(_secure_prod(internal_admin_secret=weak))
+        assert any("internal_admin_secret" in p for p in problems), weak
+
+    # A strong secret clears the check, and dev tolerates an unset one.
+    assert collect_critical_config_problems(_secure_prod()) == []
+    assert collect_critical_config_problems(_settings(app_env="dev")) == []

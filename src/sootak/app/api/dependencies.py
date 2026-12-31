@@ -1,13 +1,15 @@
 from functools import lru_cache
+import hmac
 from typing import Annotated, Any
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Header, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sootak.common.config import get_settings
+from sootak.common.config import Settings, get_settings
 from sootak.modules.auth.application.auth_service import AuthService
 from sootak.modules.auth.infrastructure.adapters.bale_adapter import BaleAuthAdapter
+from sootak.modules.auth.infrastructure.adapters.telegram_adapter import TelegramAuthAdapter
 from sootak.modules.intelligence.application.services import (
     ChaptersService,
     SummaryService,
@@ -41,6 +43,29 @@ from sootak.platform.metrics.store import DbMetricsStore, get_metrics_store
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+async def require_internal_admin(
+    settings: Annotated[Settings, Depends(get_settings)],
+    internal_admin_token: Annotated[str | None, Header(alias="X-Internal-Admin-Token")] = None,
+) -> None:
+    """Authorize a caller of ``/v1/internal/admin/*`` by shared secret.
+
+    Fails closed: an unset/empty ``internal_admin_secret`` authenticates no
+    one, and a missing/empty header is rejected. The comparison is
+    constant-time (``hmac.compare_digest``), mirroring the internal
+    bale-token gate in ``routers/internal_auth.py``.
+    """
+    expected = (settings.internal_admin_secret or "").strip()
+    provided = internal_admin_token or ""
+    if not expected or not provided or not hmac.compare_digest(
+        provided.encode("utf-8"),
+        expected.encode("utf-8"),
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid internal admin token",
+        )
+
+
 @lru_cache(maxsize=1)
 def get_db_metrics_store() -> DbMetricsStore:
     return get_metrics_store()
@@ -56,6 +81,7 @@ def get_transcription_service(
 ) -> TranscriptionService:
     repository = SqlAlchemyTranscriptionRepository(session)
     settings = get_settings()
+    billing: TranscriptionBillingAdapter | NoopTranscriptionBilling
     if settings.billing_enabled:
         from sootak.platform.container.billing_adapters import build_entitlement_service
         from sootak.platform.container.providers import get_billing_event_publisher
@@ -150,13 +176,30 @@ def get_bale_auth_adapter() -> BaleAuthAdapter:
     )
 
 
+@lru_cache(maxsize=1)
+def get_telegram_auth_adapter() -> TelegramAuthAdapter:
+    """Get Telegram authentication adapter instance.
+
+    Returns:
+        Singleton TelegramAuthAdapter instance
+    """
+    settings = get_settings()
+    return TelegramAuthAdapter(
+        bot_token=settings.telegram_bot_token,
+        max_init_data_age=settings.miniapp_init_data_max_age_sec,
+    )
+
+
 def get_auth_service(
     adapter: BaleAuthAdapter = Depends(get_bale_auth_adapter),
+    telegram_adapter: TelegramAuthAdapter = Depends(get_telegram_auth_adapter),
 ) -> AuthService:
     """Get authentication service instance.
 
     Args:
-        adapter: Bale auth adapter
+        adapter: Bale auth adapter (default provider, preserving legacy behavior)
+        telegram_adapter: Telegram auth adapter selectable via
+            ``exchange_credentials_for_token(..., provider_name="telegram")``
 
     Returns:
         AuthService instance
@@ -166,6 +209,10 @@ def get_auth_service(
         adapter=adapter,
         jwt_secret=settings.jwt_secret,
         jwt_expiration_hours=settings.jwt_expiration_hours,
+        adapters={
+            adapter.get_provider_name(): adapter,
+            telegram_adapter.get_provider_name(): telegram_adapter,
+        },
     )
 
 

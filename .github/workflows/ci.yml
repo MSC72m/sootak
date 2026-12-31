@@ -40,28 +40,29 @@ jobs:
         run: uv run mypy src
 
       - name: Tests
-        run: uv run pytest -q tests --ignore=tests/integration -n auto --cov=src --cov-report=term-missing --cov-report=html --cov-report=xml --cov-report=json
+        run: uv run pytest -q tests -n auto --cov=src --cov-report=term-missing --cov-report=html --cov-report=xml --cov-report=json
 
       - name: Check coverage thresholds
         run: |
           uv run coverage report --fail-under=60
-          # Check module-specific thresholds
-          AUTH_COVERAGE=$(uv run coverage report | grep -E "sootak/modules/auth" | awk '{print $NF}' | sed 's/%//')
-          BILLING_COVERAGE=$(uv run coverage report | grep -E "sootak/modules/billing" | awk '{print $NF}' | sed 's/%//')
-          API_COVERAGE=$(uv run coverage report | grep -E "sootak/app/api" | awk '{print $NF}' | sed 's/%//')
-          
-          if (( $(echo "$AUTH_COVERAGE < 80" | bc -l) )); then
-            echo "Auth module coverage ($AUTH_COVERAGE%) is below 80% threshold"
-            exit 1
-          fi
-          if (( $(echo "$BILLING_COVERAGE < 80" | bc -l) )); then
-            echo "Billing module coverage ($BILLING_COVERAGE%) is below 80% threshold"
-            exit 1
-          fi
-          if (( $(echo "$API_COVERAGE < 70" | bc -l) )); then
-            echo "API module coverage ($API_COVERAGE%) is below 70% threshold"
-            exit 1
-          fi
+          # Per-module gates computed from the JSON report (line-weighted).
+          python3 - <<'PY'
+          import json, sys
+          data = json.load(open("coverage.json"))
+          gates = {"modules/auth": 80, "modules/billing": 80, "app/api": 70}
+          failed = False
+          for prefix, threshold in gates.items():
+              covered = missing = 0
+              for path, info in data["files"].items():
+                  if prefix in path:
+                      covered += info["summary"]["covered_lines"]
+                      missing += info["summary"]["missing_lines"]
+              pct = 100 * covered / (covered + missing) if covered + missing else 100.0
+              print(f"{prefix}: {pct:.1f}% (gate {threshold}%)")
+              if pct < threshold:
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
@@ -81,6 +82,21 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           MINIMUM_GREEN: 80
           MINIMUM_ORANGE: 60
+
+  secret-scan:
+    name: Secret Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   frontend-tests:
     name: Frontend Tests
@@ -107,6 +123,10 @@ jobs:
 
       - name: Run frontend linting
         run: npm run lint
+        working-directory: src/sootak/modules/miniapp/frontend
+
+      - name: Run frontend tests
+        run: npm test
         working-directory: src/sootak/modules/miniapp/frontend
 
       - name: Upload build artifacts

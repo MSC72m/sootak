@@ -89,8 +89,10 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.e2e, pytest.mark.billing]
 
-# A real, valid bot token whose HMAC the auth adapter is configured to trust.
-TEST_BOT_TOKEN = "REMOVED-LIVE-TOKEN"
+# Clearly-fake test bot token (never a real credential): the auth adapter
+# override and the init-data factory in this file both use this same constant,
+# so the HMAC-signed journeys keep passing against it.
+TEST_BOT_TOKEN = "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
 
 # Unique numeric Bale user ids per journey so committed rows never collide across
 # tests sharing the ephemeral Postgres (auth exchange / billing writes are real).
@@ -457,7 +459,7 @@ async def test_zarinpal_purchase_journey_credits_exactly_once(journey: _Journey)
             )
         ).scalars().all()
     assert len(ledger) == 1
-    assert ledger[0].amount == 1000  # basic plan credits
+    assert ledger[0].amount == 1000  # basic plan credits (ledger filtered by purchase txn)
 
     # A duplicate callback (Zarinpal retry) must NOT credit again.
     dup = await journey.client.get(
@@ -468,7 +470,7 @@ async def test_zarinpal_purchase_journey_credits_exactly_once(journey: _Journey)
     assert "payment=already_completed" in dup.headers["location"]
 
     bal = await journey.balance_row(user_id)
-    assert bal.total_credits == 1000  # still credited once
+    assert bal.total_credits == 1100  # welcome 100 + purchase 1000, credited once
 
     # Receipt surfaces the gateway-issued reference id.
     receipt = await journey.client.get(
@@ -508,7 +510,9 @@ async def test_zarinpal_cancel_journey_credits_nothing(journey: _Journey) -> Non
                 select(CreditLedgerModel).where(CreditLedgerModel.user_id == user_id)
             )
         ).scalars().all()
-    assert ledger == []
+    # Only the exchange-time welcome grant exists; the cancelled payment credited nothing.
+    assert len(ledger) == 1
+    assert ledger[0].amount == 100
 
 
 # --------------------------------------------------------------------------- #
@@ -552,7 +556,7 @@ async def test_transcription_create_reserves_and_cancel_releases(journey: _Journ
 
     # Reservation is held against available balance.
     bal = await journey.balance_row(user_id)
-    assert bal.total_credits == 100
+    assert bal.total_credits == 200  # seeded 100 + welcome 100
     assert bal.reserved_credits == 30
 
     # Owner can read status over HTTP.
@@ -569,7 +573,7 @@ async def test_transcription_create_reserves_and_cancel_releases(journey: _Journ
     assert cancel.status_code == 202, cancel.text
 
     bal = await journey.balance_row(user_id)
-    assert bal.total_credits == 100
+    assert bal.total_credits == 200
     assert bal.reserved_credits == 0
     async with journey.session_maker() as session:
         state = (
@@ -588,6 +592,13 @@ async def test_insufficient_balance_blocks_transcription_over_http(journey: _Jou
     uid = _next_uid()
     token, user_id = await journey.authenticate(uid)
     await journey.credit(uid, user_id, 5)  # < 30 estimate
+    # Exchange granted 100 welcome credits; drain them so only the seeded 5 remain.
+    async with journey.session_maker() as session:
+        bal_row = await session.get(CreditBalanceModel, user_id)
+        assert bal_row is not None
+        bal_row.total_credits = 5
+        bal_row.reserved_credits = 0
+        await session.commit()
     upload_id = await journey.seed_uploaded_session(user_id, 720_000)
 
     create = await journey.client.post(

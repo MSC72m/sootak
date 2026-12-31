@@ -24,6 +24,17 @@ class IssueBaleTokenResponse(BaseModel):
     token: str
 
 
+class IssueTelegramTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    telegram_user_id: str
+
+
+class IssueTelegramTokenResponse(BaseModel):
+    user_id: str
+    token: str
+
+
 def _verify_internal_token(provided: str | None, expected: str | None) -> bool:
     """Verify the internal shared secret in constant time, failing closed.
 
@@ -65,3 +76,28 @@ async def issue_bale_token(
         session=session,
     )
     return IssueBaleTokenResponse(user_id=user_id, token=token)
+
+
+@router.post("/telegram-token", response_model=IssueTelegramTokenResponse)
+async def issue_telegram_token(
+    request: IssueTelegramTokenRequest,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    internal_token: Annotated[str | None, Header(alias="X-Internal-Telegram-Token")] = None,
+) -> IssueTelegramTokenResponse:
+    # Dedicated internal secret when configured, else fall back to the bot
+    # token (mirrors Bale, where the bot token is the shared secret).
+    # ``_verify_internal_token`` is constant-time and fail-closed.
+    expected_secret = settings.telegram_internal_secret or settings.telegram_bot_token
+    if not _verify_internal_token(internal_token, expected_secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid internal token",
+        )
+    user_id, token = await auth_service.issue_token_for_user(
+        provider_user_id=request.telegram_user_id,
+        provider_name="telegram",
+        session=session,
+    )
+    return IssueTelegramTokenResponse(user_id=user_id, token=token)

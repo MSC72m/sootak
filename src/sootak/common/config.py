@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     queue_name_adapter_bale_orchestrate: str = "q.adapter.bale.orchestrate"
     queue_name_adapter_bale_delivery: str = "q.adapter.bale.delivery"
     queue_name_adapter_bale_media_ingest: str = "q.adapter.bale.media.ingest"
+    queue_name_adapter_telegram_orchestrate: str = "q.adapter.telegram.orchestrate"
+    queue_name_adapter_telegram_delivery: str = "q.adapter.telegram.delivery"
+    queue_name_adapter_telegram_media_ingest: str = "q.adapter.telegram.media.ingest"
     queue_name_maintenance: str = "q.maintenance"
     queue_broker_qos: int = 100
 
@@ -82,7 +85,7 @@ class Settings(BaseSettings):
 
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
-    asr_model: str = "scribe_v2"
+    asr_model: str = "whisper-1"
     # Generous enough for a max-size chunk under degraded-gateway latency
     # (observed up to ~95s for 40s audio at 4-way concurrency); a timeout here
     # triggers the retry path which AMPLIFIES load exactly when the gateway is
@@ -228,6 +231,19 @@ class Settings(BaseSettings):
     # oversized/abusive upload. ``0`` disables the ceiling. Default 100 MiB.
     bale_max_upload_bytes: int = 100 * 1024 * 1024
 
+    telegram_bot_token: str = ""
+    telegram_api_base_url: str = "https://api.telegram.org"
+    telegram_api_file_base_url: str | None = None
+    telegram_backend_api_base_url: str = "http://app:8000"
+    telegram_backend_api_timeout_sec: float = 60.0
+    telegram_ingress_poll_timeout_sec: int = 30
+    telegram_ingress_update_batch_limit: int = 100
+    telegram_orchestrate_poll_interval_sec: float = 2.5
+    telegram_status_min_edit_interval_sec: float = 0.75
+    telegram_miniapp_url: str = ""
+    telegram_max_upload_bytes: int = 20 * 1024 * 1024
+    telegram_internal_secret: str = ""
+
     # Billing configuration
     billing_enabled: bool = True
     billing_welcome_credits: int = 100
@@ -296,6 +312,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-production"
     jwt_expiration_hours: int = 24
     miniapp_init_data_max_age_sec: int = 300
+    # Shared secret required by /v1/internal/admin/* (X-Internal-Admin-Token).
+    # Empty (the default) fails closed: every admin request is rejected.
+    internal_admin_secret: str = ""
 
     # Queue configuration for billing
     queue_name_billing_notifications: str = "q.billing.notifications"
@@ -305,6 +324,8 @@ class Settings(BaseSettings):
     billing_worker_retry_delay_sec: float = 1.0
 
     metrics_db_enabled: bool = True
+    # Optional bearer for GET /metrics scrapes (X-Prometheus-Token header).
+    prometheus_token: str = ""
     metrics_flush_interval_sec: int = 10
     metrics_queue_maxsize: int = 10000
 
@@ -372,6 +393,18 @@ def collect_critical_config_problems(settings: Settings) -> list[str]:
         problems.append(
             "jwt_secret uses the insecure default 'change-me-in-production' "
             "(or is empty); set a strong JWT_SECRET — sessions are forgeable otherwise."
+        )
+
+    admin_secret = settings.internal_admin_secret.strip()
+    if (
+        not admin_secret
+        or len(admin_secret) < 16
+        or admin_secret.lower() == INSECURE_JWT_SECRET
+    ):
+        problems.append(
+            "internal_admin_secret is empty or too short/weak; set a strong "
+            "INTERNAL_ADMIN_SECRET (at least 16 characters) — /v1/internal/admin/* "
+            "fails closed without it and would otherwise be forgeable."
         )
 
     if not settings.bale_bot_token.strip():

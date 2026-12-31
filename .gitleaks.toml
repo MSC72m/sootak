@@ -1,0 +1,16 @@
+# gitleaks configuration for sootak.
+#
+# Allowlisted: the env template (placeholders only) and the clearly-fake
+# bot-token literals used across the test suite. Everything else is scanned
+# at full history depth in CI (see .github/workflows/ci.yml).
+title = "sootak gitleaks config"
+
+[allowlist]
+description = "Env template placeholders and clearly-fake test tokens"
+paths = [
+    '''\.env\.example$''',
+]
+regexes = [
+    '''1234567890:ABCdefGHIjklMNOpqrsTUVwxyz''',
+    '''2077700068:test-token''',
+]

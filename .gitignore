@@ -39,3 +39,8 @@ src/sootak/app/static/
 # local native-run artifacts
 .run/
 *.log
+
+# Local deployment artifacts / personal media (never commit)
+.deployment_backups/
+deployment_report_*.txt
+*.mp3

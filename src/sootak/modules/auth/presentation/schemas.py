@@ -12,12 +12,17 @@ class AuthExchangeRequest(BaseModel):
 
     Attributes:
         init_data: Platform-specific initialization data string
+        platform: Optional provider selector ("bale" default / "telegram")
     """
 
     init_data: str = Field(
         ...,
         description="Platform-specific initialization data (e.g., Bale InitData)",
         min_length=1,
+    )
+    platform: str | None = Field(
+        None,
+        description="Auth provider: 'telegram' for Telegram, defaults to Bale",
     )
 
 
@@ -35,7 +40,9 @@ class AuthExchangeResponse(BaseModel):
 
     token: str = Field(..., description="JWT session token")
     user_id: str = Field(..., description="Internal user ID")
-    bale_user_id: str = Field(..., description="Bale user ID")
+    bale_user_id: str = Field(..., description="Bale user ID (kept for backward compat)")
+    provider: str = Field("bale", description="Auth provider name")
+    provider_user_id: str = Field("", description="Provider-specific user ID")
     username: str | None = Field(None, description="User's username")
     first_name: str | None = Field(None, description="User's first name")
     last_name: str | None = Field(None, description="User's last name")
