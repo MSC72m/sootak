@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 
 _LABEL_ESCAPE = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n"})
@@ -111,24 +111,24 @@ class PrometheusRegistry:
         self._lock = threading.Lock()
         self._families: list[_Counter | _Gauge | _Histogram] = []
 
-    def _family(self, name: str, kind: type, make) -> object:
+    def _family[T](self, name: str, kind: type[T], make: Callable[[], T]) -> T:
         with self._lock:
             for fam in self._families:
                 if fam.name == name:
                     assert isinstance(fam, kind)
                     return fam
-            fam = make()
-            self._families.append(fam)
-            return fam
+            created: T = make()
+            self._families.append(created)  # type: ignore[arg-type]
+            return created
 
     def counter(self, name: str, help: str) -> _Counter:
-        return self._family(name, _Counter, lambda: _Counter(name, help))  # type: ignore[return-value]
+        return self._family(name, _Counter, lambda: _Counter(name, help))
 
     def gauge(self, name: str, help: str) -> _Gauge:
-        return self._family(name, _Gauge, lambda: _Gauge(name, help))  # type: ignore[return-value]
+        return self._family(name, _Gauge, lambda: _Gauge(name, help))
 
     def histogram(self, name: str, help: str, buckets: Iterable[float]) -> _Histogram:
-        return self._family(name, _Histogram, lambda: _Histogram(name, help, buckets))  # type: ignore[return-value]
+        return self._family(name, _Histogram, lambda: _Histogram(name, help, buckets))
 
     def render(self, extra_lines: Iterable[str] = ()) -> str:
         lines: list[str] = []
