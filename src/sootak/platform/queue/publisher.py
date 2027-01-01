@@ -1,4 +1,5 @@
-from typing import Any
+from collections.abc import Callable
+from typing import Any, ParamSpec
 
 from taskiq.kicker import AsyncKicker
 
@@ -8,6 +9,7 @@ from sootak.modules.intelligence.domain.enums import IntelligenceOutputType
 from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.platform.queue.broker import broker
 from sootak.platform.queue.contracts import (
+    MessageEnvelope,
     MessageType,
     build_adapter_bale_delivery_message,
     build_adapter_bale_media_ingest_message,
@@ -20,6 +22,9 @@ from sootak.platform.queue.contracts import (
     build_intelligence_run_message,
     build_prepare_message,
 )
+
+
+_P = ParamSpec("_P")
 
 
 class QueuePublisher:
@@ -44,6 +49,16 @@ class QueuePublisher:
             labels={"queue_name": queue_name},
         )
         await kicker.kiq(payload)
+
+    async def _publish_message(
+        self,
+        builder: Callable[_P, MessageEnvelope],
+        task_name: MessageType,
+        queue_name: str,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> None:
+        await self._publish(task_name, queue_name, builder(*args, **kwargs))
 
     async def publish_prepare(
         self,
@@ -112,16 +127,14 @@ class QueuePublisher:
         trace_id: str,
         force: bool = False,
     ) -> None:
-        message = build_adapter_bale_orchestrate_message(
+        await self._publish_message(
+            build_adapter_bale_orchestrate_message,
+            MessageType.ADAPTER_BALE_ORCHESTRATE_V1,
+            self._settings.queue_name_adapter_bale_orchestrate,
             transcription_id=transcription_id,
             chat_id=chat_id,
             trace_id=trace_id,
             force=force,
-        )
-        await self._publish(
-            MessageType.ADAPTER_BALE_ORCHESTRATE_V1,
-            self._settings.queue_name_adapter_bale_orchestrate,
-            message,
         )
 
     async def publish_adapter_bale_delivery(
@@ -139,7 +152,10 @@ class QueuePublisher:
         trace_id: str,
         force: bool = False,
     ) -> None:
-        message = build_adapter_bale_delivery_message(
+        await self._publish_message(
+            build_adapter_bale_delivery_message,
+            MessageType.ADAPTER_BALE_DELIVERY_V1,
+            self._settings.queue_name_adapter_bale_delivery,
             transcription_id=transcription_id,
             chat_id=chat_id,
             stage=stage,
@@ -152,11 +168,6 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        await self._publish(
-            MessageType.ADAPTER_BALE_DELIVERY_V1,
-            self._settings.queue_name_adapter_bale_delivery,
-            message,
-        )
 
     async def publish_adapter_bale_media_ingest(
         self,
@@ -167,17 +178,15 @@ class QueuePublisher:
         file_size_bytes: int,
         trace_id: str,
     ) -> None:
-        message = build_adapter_bale_media_ingest_message(
+        await self._publish_message(
+            build_adapter_bale_media_ingest_message,
+            MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
+            self._settings.queue_name_adapter_bale_media_ingest,
             chat_id=chat_id,
             file_id=file_id,
             filename=filename,
             file_size_bytes=file_size_bytes,
             trace_id=trace_id,
-        )
-        await self._publish(
-            MessageType.ADAPTER_BALE_MEDIA_INGEST_V1,
-            self._settings.queue_name_adapter_bale_media_ingest,
-            message,
         )
 
     async def publish_adapter_telegram_orchestrate(
@@ -188,16 +197,14 @@ class QueuePublisher:
         trace_id: str,
         force: bool = False,
     ) -> None:
-        message = build_adapter_telegram_orchestrate_message(
+        await self._publish_message(
+            build_adapter_telegram_orchestrate_message,
+            MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1,
+            self._settings.queue_name_adapter_telegram_orchestrate,
             transcription_id=transcription_id,
             chat_id=chat_id,
             trace_id=trace_id,
             force=force,
-        )
-        await self._publish(
-            MessageType.ADAPTER_TELEGRAM_ORCHESTRATE_V1,
-            self._settings.queue_name_adapter_telegram_orchestrate,
-            message,
         )
 
     async def publish_adapter_telegram_delivery(
@@ -215,7 +222,10 @@ class QueuePublisher:
         trace_id: str,
         force: bool = False,
     ) -> None:
-        message = build_adapter_telegram_delivery_message(
+        await self._publish_message(
+            build_adapter_telegram_delivery_message,
+            MessageType.ADAPTER_TELEGRAM_DELIVERY_V1,
+            self._settings.queue_name_adapter_telegram_delivery,
             transcription_id=transcription_id,
             chat_id=chat_id,
             stage=stage,
@@ -228,11 +238,6 @@ class QueuePublisher:
             trace_id=trace_id,
             force=force,
         )
-        await self._publish(
-            MessageType.ADAPTER_TELEGRAM_DELIVERY_V1,
-            self._settings.queue_name_adapter_telegram_delivery,
-            message,
-        )
 
     async def publish_adapter_telegram_media_ingest(
         self,
@@ -243,17 +248,15 @@ class QueuePublisher:
         file_size_bytes: int,
         trace_id: str,
     ) -> None:
-        message = build_adapter_telegram_media_ingest_message(
+        await self._publish_message(
+            build_adapter_telegram_media_ingest_message,
+            MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1,
+            self._settings.queue_name_adapter_telegram_media_ingest,
             chat_id=chat_id,
             file_id=file_id,
             filename=filename,
             file_size_bytes=file_size_bytes,
             trace_id=trace_id,
-        )
-        await self._publish(
-            MessageType.ADAPTER_TELEGRAM_MEDIA_INGEST_V1,
-            self._settings.queue_name_adapter_telegram_media_ingest,
-            message,
         )
 
     async def publish_intelligence_run(
