@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from datetime import datetime
 
+    from sootak.modules.billing.domain.entities import Plan
     from sootak.modules.billing.domain.ports import (
         ClockPort,
         EventPublisherPort,
@@ -133,43 +134,14 @@ class PaymentService:
         Returns:
             dict with transaction_id, authority, and payment_url
         """
-        # Get plan
-        plan = await self._plan_repo.get_plan(plan_id)
-        if plan is None:
-            raise ValueError(f"Plan not found: {plan_id}")
-
-        existing = await self._pending_or_allowed_plan_purchase(user_id, plan)
-        if existing is not None:
-            return {
-                "transaction_id": existing.id,
-                "status": "reused",
-                "reused": True,
-                "authority": existing.payment_gateway_id,
-                "payment_url": None,
-            }
-
-        # Create transaction (guarded against a concurrent initiate winning the
-        # partial-unique index race — see 0025_active_plan_purchase_unique).
-        transaction_id = self._ids.new_id("txn")
-        transaction = Transaction(
-            id=transaction_id,
-            user_id=user_id,
-            type=TransactionType.SUBSCRIPTION,
-            plan_id=plan_id,
-            amount_toman=plan.price.amount,
-            credits_added=plan.credits,
-            payment_method=PaymentMethod.ZARINPAL,
-            status=TransactionStatus.INITIATED,
+        transaction, plan, reused = await self._prepare_plan_purchase(
+            user_id, plan_id, PaymentMethod.ZARINPAL
         )
-        raced = await self._insert_transaction_or_fetch_winner(transaction)
-        if raced is not None:
-            return {
-                "transaction_id": raced.id,
-                "status": "reused",
-                "reused": True,
-                "authority": raced.payment_gateway_id,
-                "payment_url": None,
-            }
+        if reused is not None:
+            return reused
+        assert transaction is not None
+        assert plan is not None
+        transaction_id = transaction.id
 
         # Request payment from Zarinpal using abstract interface.
         # Create callback URL (join safely whether or not the configured base
@@ -469,43 +441,14 @@ class PaymentService:
         except ValueError:
             raise ValueError("Bale Wallet adapter not configured")
 
-        # Get plan
-        plan = await self._plan_repo.get_plan(plan_id)
-        if plan is None:
-            raise ValueError(f"Plan not found: {plan_id}")
-
-        existing = await self._pending_or_allowed_plan_purchase(user_id, plan)
-        if existing is not None:
-            return {
-                "transaction_id": existing.id,
-                "status": "reused",
-                "reused": True,
-                "authority": existing.payment_gateway_id,
-                "payment_url": None,
-            }
-
-        # Create transaction (guarded against a concurrent initiate winning the
-        # partial-unique index race — see 0025_active_plan_purchase_unique).
-        transaction_id = self._ids.new_id("txn")
-        transaction = Transaction(
-            id=transaction_id,
-            user_id=user_id,
-            type=TransactionType.SUBSCRIPTION,
-            plan_id=plan_id,
-            amount_toman=plan.price.amount,
-            credits_added=plan.credits,
-            payment_method=PaymentMethod.BALE_WALLET,
-            status=TransactionStatus.INITIATED,
+        transaction, plan, reused = await self._prepare_plan_purchase(
+            user_id, plan_id, PaymentMethod.BALE_WALLET
         )
-        raced = await self._insert_transaction_or_fetch_winner(transaction)
-        if raced is not None:
-            return {
-                "transaction_id": raced.id,
-                "status": "reused",
-                "reused": True,
-                "authority": raced.payment_gateway_id,
-                "payment_url": None,
-            }
+        if reused is not None:
+            return reused
+        assert transaction is not None
+        assert plan is not None
+        transaction_id = transaction.id
 
         # Send invoice via Bale using abstract interface
         try:
@@ -1100,6 +1043,49 @@ class PaymentService:
         if subscription is None or not subscription.is_active_or_in_grace():
             raise SubscriptionRequiredError("An active or grace subscription is required")
         return subscription
+
+    @staticmethod
+    def _reused_plan_purchase_result(txn: Transaction) -> dict[str, Any]:
+        return {
+            "transaction_id": txn.id,
+            "status": "reused",
+            "reused": True,
+            "authority": txn.payment_gateway_id,
+            "payment_url": None,
+        }
+
+    async def _prepare_plan_purchase(
+        self, user_id: str, plan_id: str, payment_method: PaymentMethod
+    ) -> tuple[Transaction | None, Plan | None, dict[str, Any] | None]:
+        """Plan lookup + pending-reuse gate + INITIATED insert (race-guarded).
+
+        Returns ``(transaction, plan, None)`` on the fresh path, or
+        ``(None, None, reused_dict)`` when an existing/raced purchase is reused.
+        """
+        plan = await self._plan_repo.get_plan(plan_id)
+        if plan is None:
+            raise ValueError(f"Plan not found: {plan_id}")
+
+        existing = await self._pending_or_allowed_plan_purchase(user_id, plan)
+        if existing is not None:
+            return None, None, self._reused_plan_purchase_result(existing)
+
+        # Create transaction (guarded against a concurrent initiate winning the
+        # partial-unique index race — see 0025_active_plan_purchase_unique).
+        transaction = Transaction(
+            id=self._ids.new_id("txn"),
+            user_id=user_id,
+            type=TransactionType.SUBSCRIPTION,
+            plan_id=plan_id,
+            amount_toman=plan.price.amount,
+            credits_added=plan.credits,
+            payment_method=payment_method,
+            status=TransactionStatus.INITIATED,
+        )
+        raced = await self._insert_transaction_or_fetch_winner(transaction)
+        if raced is not None:
+            return None, None, self._reused_plan_purchase_result(raced)
+        return transaction, plan, None
 
     async def _pending_or_allowed_plan_purchase(
         self, user_id: str, plan: Any
