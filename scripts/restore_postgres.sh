@@ -19,5 +19,6 @@ if [ "${CONFIRM_RESTORE:-}" != "1" ]; then
   exit 2
 fi
 
-docker compose exec -T postgres pg_restore -U postgres -d sootak --clean --if-exists < "$dump"
-echo "restored ${dump}"
+target_db="${TARGET_DB:-sootak}"
+docker compose exec -T postgres pg_restore -U postgres -d "$target_db" --clean --if-exists < "$dump"
+echo "restored ${dump} into ${target_db}"

@@ -1,5 +1,6 @@
 rule_files:
   - /etc/prometheus/alerts.yml
+  - /etc/prometheus/recording-rules.yml
 
 global:
   scrape_interval: 15s

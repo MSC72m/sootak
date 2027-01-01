@@ -27,6 +27,7 @@ from sootak.app.bootstrap.db import init_database
 from sootak.app.bootstrap.providers import get_bale_backend_http_client
 from sootak.common.config import get_settings, validate_critical_config
 from sootak.common.logging_setup import configure_logging
+from sootak.common.tracing import TracingMiddleware, configure_tracing
 from sootak.platform.asr.dependencies import validate_asr_runtime_dependencies
 from sootak.platform.db.session import engine
 from sootak.platform.queue.broker import broker
@@ -35,6 +36,7 @@ from sootak.platform.storage.s3 import S3Storage
 
 settings = get_settings()
 configure_logging()
+configure_tracing("sootak-api")
 metrics_store = get_db_metrics_store()
 logger = logging.getLogger(__name__)
 
@@ -139,6 +141,7 @@ class MiniAppCSPMiddleware(BaseHTTPMiddleware):
         return response
 
 
+app.add_middleware(TracingMiddleware)
 app.add_middleware(MiniAppCSPMiddleware)
 app.add_middleware(PrometheusMiddleware)
 

@@ -278,14 +278,32 @@ class TranscriptionService:
 
         trace_id = new_id("trc")
         await self._reserve_billing(entity=entity, upload_context=upload_context, trace_id=trace_id)
-        await self._publish_created(
-            entity=entity,
-            upload_context=upload_context,
-            session_source_channel=session_source_channel,
-            language_hint=language_hint,
-            trace_id=trace_id,
-            upload_id=upload_id,
-        )
+        try:
+            await self._publish_created(
+                entity=entity,
+                upload_context=upload_context,
+                session_source_channel=session_source_channel,
+                language_hint=language_hint,
+                trace_id=trace_id,
+                upload_id=upload_id,
+            )
+        except Exception:
+            # Publish failed after reserving: compensate so the user is not
+            # charged for a job that will never run (no outbox exists yet).
+            try:
+                await self._repository.cancel_transcription(
+                    transcription_id=entity.id,
+                    trace_id=trace_id,
+                    source="api",
+                    reason="publish_failed",
+                )
+                await self._billing.release(transcription_id=entity.id)
+            except Exception:
+                logger.exception(
+                    "publish-failure compensation failed",
+                    extra={"transcription_id": entity.id, "trace_id": trace_id},
+                )
+            raise
         return self._create_response(entity_id=entity.id, status=entity.status, created_at=entity.created_at)
 
     async def get_status(self, transcription_id: str) -> GetTranscriptionResponse:

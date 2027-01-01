@@ -9,6 +9,7 @@ import httpx
 
 from sootak.common.config import get_settings
 from sootak.common.errors import ValidationError
+from sootak.common.tracing import get_tracer
 from sootak.platform.asr.contracts import AsrTranscriptionResult, base_language_code
 from sootak.platform.asr.dictionary import build_dictionary_prompt
 from sootak.platform.asr.segments import segments_from_dicts
@@ -25,6 +26,22 @@ class WhisperCppAsrAdapter:
         self._client = client
 
     async def transcribe_file(
+        self,
+        *,
+        file_path: str,
+        language_hint: str | None,
+        dictionary_terms: tuple[str, ...] = (),
+    ) -> AsrTranscriptionResult:
+        with get_tracer("sootak.asr").start_as_current_span("asr.transcribe") as span:
+            span.set_attribute("asr.provider", self.provider)
+            span.set_attribute("asr.model", self.model)
+            return await self._transcribe_file_impl(
+                file_path=file_path,
+                language_hint=language_hint,
+                dictionary_terms=dictionary_terms,
+            )
+
+    async def _transcribe_file_impl(
         self,
         *,
         file_path: str,

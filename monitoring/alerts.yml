@@ -61,3 +61,31 @@ groups:
         annotations:
           summary: "Operational alerts spiking"
           description: "Workers raised more than 20 operational alerts in the latest minute (permanent delivery rejections, stale-claim reclaims). See the Grafana operational alerts panel."
+
+  - name: sootak-slo
+    rules:
+      - alert: SLOFastBurn
+        expr: (1 - sootak:http_availability:ratio1h) / 0.001 > 14.4
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API error budget burning fast (1h burn > 14.4)"
+          description: "Availability burn over the last hour exceeds 14.4x the 99.9% SLO budget. Page now; check the HTTP 5xx panel and recent deploys."
+      - alert: SLOSlowBurn
+        expr: (1 - sootak:http_availability:ratio6h) / 0.001 > 6
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API error budget burning slowly (6h burn > 6)"
+          description: "Availability burn over 6 hours exceeds 6x budget. Prioritize a reliability fix today."
+      - alert: SLOLatencyBurn
+        expr: sootak:http_latency_burn:ratio1h > 14.4
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP latency error budget burning fast"
+          description: "More than 5% of requests are exceeding 1s at >14.4x the allowed rate over the last hour."
+

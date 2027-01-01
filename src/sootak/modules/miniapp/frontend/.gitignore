@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local DB dumps from scripts/backup_postgres.sh
+backups/

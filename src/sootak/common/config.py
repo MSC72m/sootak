@@ -22,6 +22,8 @@ class _AppSettingsMixin(_SettingsMixinRoot):
     app_debug: bool = True
     log_level: str = "INFO"
     log_format: Literal["text", "json"] = "text"
+    otel_exporter_otlp_endpoint: str = ""
+    otel_traces_sampler_ratio: float = 1.0
     api_v1_prefix: str = "/v1"
 
 

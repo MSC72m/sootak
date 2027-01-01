@@ -62,8 +62,10 @@ async def run_polling(
 ) -> None:
     """Long-polling loop with broker lifecycle and transient-failure backoff."""
     from sootak.common.logging_setup import configure_logging
+    from sootak.common.tracing import configure_tracing
 
     configure_logging()
+    configure_tracing("sootak-bot-ingress")
     # httpx INFO logs include full request URLs; presigned S3 URLs in them are
     # bearer-like credentials, so keep transport logging out of service logs.
     logging.getLogger("httpx").setLevel(logging.WARNING)

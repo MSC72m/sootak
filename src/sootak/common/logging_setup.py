@@ -32,6 +32,8 @@ class JsonFormatter(logging.Formatter):
     """Render each record as a single JSON object on one line."""
 
     def format(self, record: logging.LogRecord) -> str:
+        from sootak.common.tracing import current_trace_id
+
         payload: dict[str, Any] = {
             "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
@@ -45,6 +47,9 @@ class JsonFormatter(logging.Formatter):
                 if key not in _STANDARD_RECORD_ATTRS and not key.startswith("_")
             }
         )
+        trace_id = current_trace_id.get()
+        if trace_id and "trace_id" not in payload:
+            payload["trace_id"] = trace_id
         if record.exc_info and record.exc_info[0] is not None:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False, default=str)

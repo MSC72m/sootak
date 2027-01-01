@@ -1,0 +1,22 @@
+groups:
+  - name: sootak-slo-recording
+    interval: 30s
+    rules:
+      # Availability: fraction of non-5xx responses (objective 99.9% over 30d).
+      - record: sootak:http_availability:ratio5m
+        expr: 1 - (sum(rate(http_requests_total{status="5xx"}[5m])) / sum(rate(http_requests_total[5m])))
+      - record: sootak:http_availability:ratio1h
+        expr: 1 - (sum(rate(http_requests_total{status="5xx"}[1h])) / sum(rate(http_requests_total[1h])))
+      - record: sootak:http_availability:ratio6h
+        expr: 1 - (sum(rate(http_requests_total{status="5xx"}[6h])) / sum(rate(http_requests_total[6h])))
+      - record: sootak:http_availability:ratio3d
+        expr: 1 - (sum(rate(http_requests_total{status="5xx"}[3d])) / sum(rate(http_requests_total[3d])))
+      # Latency burn: objective is 95% of requests within 1s (allowed bad
+      # ratio 0.05). Burn factor = observed bad ratio / 0.05.
+      - record: sootak:http_latency_burn:ratio1h
+        expr: (1 - (sum(rate(http_request_duration_seconds_bucket{le="1"}[1h])) / sum(rate(http_request_duration_seconds_count[1h])))) / 0.05
+      - record: sootak:http_latency_burn:ratio6h
+        expr: (1 - (sum(rate(http_request_duration_seconds_bucket{le="1"}[6h])) / sum(rate(http_request_duration_seconds_count[6h])))) / 0.05
+      # Queue lag smoothed max (objective aid, not a burn SLO by itself).
+      - record: sootak:queue_lag_seconds:max5m
+        expr: max by (queue) (max_over_time(queue_lag_seconds[5m]))

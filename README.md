@@ -180,6 +180,23 @@ add the matching `X-Prometheus-Token` http_header to
 backups, secret rotation, edge TLS, and log format are documented
 in [`docs/operations.md`](docs/operations.md).
 
+## Benchmarks
+
+Measured on an Apple M4 (CPU, faster-whisper `tiny` int8 for every method;
+reproduce with `scripts/benchmark.py`, details in
+[`docs/benchmarks.md`](docs/benchmarks.md)):
+
+| Audio | Single-pass RTF / peak RSS | Sootak chunked RTF / peak RSS |
+|---|---|---|
+| 18s clip | 0.032 / 411 MB | 0.041 / 392 MB |
+| 4 min | 0.022 / 642 MB | 0.042 / 517 MB |
+| 12 min | 0.028 / 1,282 MB | 0.040 / 520 MB (flat) |
+
+Chunking trades ~1.4–1.9× wall time for bounded memory (peak RSS stays
+~520 MB from 4→12 minutes while single-pass doubles), partial results,
+and resumable per-chunk retries — at 0.2–2.3% word disagreement vs the
+single-pass transcript of the same model.
+
 ## Testing
 
 ```bash

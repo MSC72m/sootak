@@ -10,6 +10,7 @@ from typing import Any
 from sootak.common.async_runtime import BaseLimiter, gather_with_fanout_limit
 from sootak.common.config import get_settings
 from sootak.common.ids import new_id
+from sootak.common.tracing import get_tracer
 from sootak.modules.audio_chunking.config import ChunkConfig
 from sootak.modules.audio_chunking.service import AudioChunkingService
 from sootak.modules.transcription.application.contracts import (
@@ -81,6 +82,52 @@ class ChunkTranscriptionOutcome:
     quality_metadata: dict[str, object]
 
 
+async def _claim_worker_message(
+    *,
+    repository: WorkerTranscriptionRepository,
+    envelope: MessageEnvelope,
+    payload: PreparePayload | ChunkPayload | CleanupPayload,
+) -> bool:
+    """Claim the internal message, reclaiming a stale claim when possible.
+
+    Returns True when the caller should run ``core_work`` and False when a
+    completed result already exists (idempotent no-op).
+    """
+    settings = get_settings()
+    if await repository.claim_internal_message(idempotency_key=envelope.idempotency_key):
+        return True
+    if await repository.find_internal_message_result(idempotency_key=envelope.idempotency_key):
+        return False
+    reclaimed = await repository.reclaim_stale_internal_message(
+        idempotency_key=envelope.idempotency_key,
+        older_than_seconds=settings.worker_internal_message_recovery_age_sec,
+    )
+    if not reclaimed:
+        raise RuntimeError("message is already being processed")
+    logger.warning(
+        "reclaimed stale internal message claim",
+        extra={
+            "trace_id": envelope.trace_id,
+            "transcription_id": getattr(payload, "transcription_id", "n/a"),
+            "message_id": envelope.message_id,
+            "idempotency_key": envelope.idempotency_key,
+        },
+    )
+    await metrics_store.record(
+        metric_name="operational_alert_total",
+        value=1.0,
+        tags={
+            "alert_type": "worker_internal_message_reclaimed",
+            "transcription_id": getattr(payload, "transcription_id", "n/a"),
+        },
+    )
+    if await repository.claim_internal_message(idempotency_key=envelope.idempotency_key):
+        return True
+    if await repository.find_internal_message_result(idempotency_key=envelope.idempotency_key):
+        return False
+    raise RuntimeError("message is already being processed")
+
+
 async def _run_idempotent_worker_job(
     *,
     repository: WorkerTranscriptionRepository,
@@ -96,52 +143,22 @@ async def _run_idempotent_worker_job(
     Returns (result_ref, metrics_tags)
     """
     started = time.monotonic()
-    settings = get_settings()
-    claimed = await repository.claim_internal_message(idempotency_key=envelope.idempotency_key)
-    if not claimed:
-        result_ref = await repository.find_internal_message_result(
-            idempotency_key=envelope.idempotency_key
-        )
-        if result_ref:
-            return
-        reclaimed = await repository.reclaim_stale_internal_message(
-            idempotency_key=envelope.idempotency_key,
-            older_than_seconds=settings.worker_internal_message_recovery_age_sec,
-        )
-        if reclaimed:
-            logger.warning(
-                "reclaimed stale internal message claim",
-                extra={
-                    "trace_id": envelope.trace_id,
-                    "transcription_id": getattr(payload, "transcription_id", "n/a"),
-                    "message_id": envelope.message_id,
-                    "idempotency_key": envelope.idempotency_key,
-                },
+    if not await _claim_worker_message(repository=repository, envelope=envelope, payload=payload):
+        return
+
+    async def _spanned_core() -> tuple[str, dict[str, Any]]:
+        with get_tracer("sootak.worker").start_as_current_span(
+            f"worker.{metric_name_prefix}"
+        ) as span:
+            span.set_attribute(
+                "transcription_id", str(getattr(payload, "transcription_id", ""))
             )
-            await metrics_store.record(
-                metric_name="operational_alert_total",
-                value=1.0,
-                tags={
-                    "alert_type": "worker_internal_message_reclaimed",
-                    "transcription_id": getattr(payload, "transcription_id", "n/a"),
-                },
-            )
-            claimed = await repository.claim_internal_message(
-                idempotency_key=envelope.idempotency_key
-            )
-            if claimed:
-                started = time.monotonic()
-            else:
-                result_ref = await repository.find_internal_message_result(
-                    idempotency_key=envelope.idempotency_key
-                )
-                if result_ref:
-                    return
-        if not claimed:
-            raise RuntimeError("message is already being processed")
+            span.set_attribute("message_id", envelope.message_id)
+            span.set_attribute("trace_id", envelope.trace_id)
+            return await core_work()
 
     try:
-        result_ref, extra_tags = await core_work()
+        result_ref, extra_tags = await _spanned_core()
         await repository.complete_internal_message(
             idempotency_key=envelope.idempotency_key,
             result_ref=result_ref,
