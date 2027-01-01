@@ -1,8 +1,13 @@
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
 from sootak.common.errors import ConflictError
+from sootak.modules.transcription.application.contracts import (
+    QueuePublisherPort,
+    TranscriptionRepository,
+)
 from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
@@ -86,8 +91,8 @@ class _FakePublisher:
 @pytest.mark.asyncio
 async def test_cancel_returns_accepted_for_canceled() -> None:
     service = TranscriptionService(
-        repository=_FakeRepository(status=TranscriptionStatus.CANCELED),
-        queue_publisher=_FakePublisher(),
+        repository=cast(TranscriptionRepository, _FakeRepository(status=TranscriptionStatus.CANCELED)),
+        queue_publisher=cast(QueuePublisherPort, _FakePublisher()),
     )
     response = await service.cancel_transcription(transcription_id="trn_1")
     assert response.status == TranscriptionStatus.CANCELED
@@ -96,8 +101,8 @@ async def test_cancel_returns_accepted_for_canceled() -> None:
 @pytest.mark.asyncio
 async def test_cancel_rejects_completed() -> None:
     service = TranscriptionService(
-        repository=_FakeRepository(status=TranscriptionStatus.COMPLETED),
-        queue_publisher=_FakePublisher(),
+        repository=cast(TranscriptionRepository, _FakeRepository(status=TranscriptionStatus.COMPLETED)),
+        queue_publisher=cast(QueuePublisherPort, _FakePublisher()),
     )
     with pytest.raises(ConflictError):
         await service.cancel_transcription(transcription_id="trn_1")

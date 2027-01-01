@@ -1,5 +1,8 @@
+from typing import cast
+
 import pytest
 
+from sootak.modules.transcription.application.contracts import TranscriptionRepository
 from sootak.modules.transcription.application.upload_contracts import InitiateUploadInput
 from sootak.modules.transcription.application.upload_service import UploadService
 from sootak.modules.transcription.domain.enums import SourceChannel, UploadStatus
@@ -177,7 +180,7 @@ class _FakeStorage:
 async def test_initiate_reuses_existing_session_without_new_side_effects() -> None:
     repo = _FakeRepository()
     storage = _FakeStorage()
-    service = UploadService(repository=repo, storage=storage)
+    service = UploadService(repository=cast(TranscriptionRepository, repo), storage=storage)
 
     repo.existing_by_key["idem-1"] = "upl-existing"
     repo.sessions_by_upload_id["upl-existing"] = UploadSession(
@@ -220,7 +223,7 @@ async def test_initiate_reuses_existing_session_without_new_side_effects() -> No
 async def test_initiate_aborts_new_multipart_when_create_reports_existing_session() -> None:
     repo = _FakeRepository()
     storage = _FakeStorage()
-    service = UploadService(repository=repo, storage=storage)
+    service = UploadService(repository=cast(TranscriptionRepository, repo), storage=storage)
 
     repo.return_existing_on_create = "upl-existing"
     repo.sessions_by_upload_id["upl-existing"] = UploadSession(

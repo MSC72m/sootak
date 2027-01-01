@@ -26,6 +26,7 @@ class _FakeAI(AIClient):
         tools: Sequence[ToolSpec] = (),
         response_format: Any | None = None,
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> AssistantTurn:
         self.calls += 1
         self.system_prompts.append(messages[0].content or "")

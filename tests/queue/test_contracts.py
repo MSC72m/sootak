@@ -1,5 +1,6 @@
 from sootak.modules.clients.base.contracts import RequestStage
 from sootak.modules.intelligence.domain.enums import IntelligenceOutputType
+from sootak.modules.transcription.domain.enums import SourceChannel
 from sootak.platform.queue.contracts import (
     build_adapter_bale_delivery_message,
     build_adapter_bale_media_ingest_message,
@@ -14,7 +15,7 @@ def test_build_prepare_message_contract_fields() -> None:
     message = build_prepare_message(
         transcription_id="trn_1",
         user_id="usr_1",
-        source_channel="web",
+        source_channel=SourceChannel.WEB,
         audio_object_key="raw/2026/04/trn_1/input.wav",
         language_hint="fa",
         trace_id="trc_1",

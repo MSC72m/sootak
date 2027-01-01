@@ -53,17 +53,21 @@ async def test_user(db_session: AsyncSession) -> UserModel:
 @pytest.fixture
 async def basic_plan(db_session: AsyncSession) -> PlanModel:
     """Create a basic plan."""
-    return await db_session.scalar(
+    plan = await db_session.scalar(
         select(PlanModel).where(PlanModel.id == "plan_basic")
     )
+    assert plan is not None
+    return plan
 
 
 @pytest.fixture
 async def pro_plan(db_session: AsyncSession) -> PlanModel:
     """Create a pro plan."""
-    return await db_session.scalar(
+    plan = await db_session.scalar(
         select(PlanModel).where(PlanModel.id == "plan_pro")
     )
+    assert plan is not None
+    return plan
 
 
 @pytest.fixture
@@ -353,6 +357,7 @@ class TestTransactionStatusUpdates:
             )
 
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.status == TransactionStatus.PENDING
         assert transaction.payment_gateway_id == "A00000000000000000000000000123456"
 
@@ -373,6 +378,7 @@ class TestTransactionStatusUpdates:
             )
 
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
 
@@ -402,6 +408,7 @@ class TestTransactionStatusUpdates:
         )
 
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.status == TransactionStatus.PENDING
 
         # Step 2: Complete payment - status should be COMPLETED
@@ -414,6 +421,7 @@ class TestTransactionStatusUpdates:
         await payment_service.handle_successful_payment(payment)
 
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
 
@@ -462,6 +470,7 @@ class TestPaymentFailureHandling:
 
         # Verify transaction is marked as failed
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.status == TransactionStatus.FAILED
 
         # Verify no credits were added
@@ -783,6 +792,7 @@ class TestTransactionCompletionWithGatewayResponse:
 
         # Verify gateway response is stored
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.payment_gateway_response is not None
         assert "ref_id" in transaction.payment_gateway_response or "authority" in transaction.payment_gateway_response
 
@@ -821,6 +831,7 @@ class TestTransactionCompletionWithGatewayResponse:
 
         # Verify gateway response is stored
         transaction = await transaction_repo.get_transaction(init_result["transaction_id"])
+        assert transaction is not None
         assert transaction.payment_gateway_response is not None
         assert "telegram_payment_charge_id" in transaction.payment_gateway_response
         assert "provider_payment_charge_id" in transaction.payment_gateway_response

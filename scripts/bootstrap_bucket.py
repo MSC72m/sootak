@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import aioboto3
 from botocore.exceptions import ClientError
@@ -91,13 +91,13 @@ async def main(recreate: bool) -> None:
     target_bucket = settings.s3_bucket_name
 
     session = aioboto3.Session()
-    async with session.client(
+    async with cast(Any, session.client(
         "s3",
         endpoint_url=settings.s3_endpoint_url,
         region_name=settings.s3_region,
         aws_access_key_id=settings.s3_access_key_id,
         aws_secret_access_key=settings.s3_secret_access_key,
-    ) as client:
+    )) as client:
         if settings.s3_bucket_name != target_bucket:
             print(
                 "Warning: S3_BUCKET_NAME is set to "

@@ -2,18 +2,37 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.modules.clients.bale.commands import balance, plans
 
 
+if TYPE_CHECKING:
+    from sootak.modules.clients.base.contracts import DeliveryMarkup
+
+
 class Delivery:
     def __init__(self) -> None:
-        self.message: dict | None = None
+        self.sent: dict[str, Any] | None = None
 
-    async def send_message(self, **kwargs) -> None:
-        self.message = kwargs
+    @property
+    def message(self) -> dict[str, Any]:
+        assert self.sent is not None
+        return self.sent
+
+    async def send_message(
+        self, *, chat_id: str, text: str, markup: DeliveryMarkup | None = None
+    ) -> str:
+        self.sent = {"chat_id": chat_id, "text": text, "markup": markup}
+        return "1"
+
+    async def edit_message(
+        self, *, chat_id: str, message_id: str, text: str, markup: DeliveryMarkup | None = None
+    ) -> None:
+        self.sent = {"chat_id": chat_id, "message_id": message_id, "text": text, "markup": markup}
 
 
 def _plan(id: str, tier: str, credits: int) -> SimpleNamespace:
@@ -44,7 +63,7 @@ async def test_plans_pro_subscription_blocks_basic_and_labels_renewal_upgrade(mo
     monkeypatch.setattr(plans, "get_settings", lambda: SimpleNamespace(billing_transcription_cost_per_minute=1))
     delivery = Delivery()
 
-    await plans.handle_plans_command(chat_id="1", user_id="u", delivery=delivery, session=object())
+    await plans.handle_plans_command(chat_id="1", user_id="u", delivery=delivery, session=cast(AsyncSession, object()))
 
     assert "پایین\u200cتر از پلن فعلی شماست" in delivery.message["text"]
     buttons = [button for row in delivery.message["markup"].rows for button in row]
@@ -61,7 +80,7 @@ async def test_plans_without_current_subscription_offers_basic_and_pro_buys(monk
     monkeypatch.setattr(plans, "get_settings", lambda: SimpleNamespace(billing_transcription_cost_per_minute=1))
     delivery = Delivery()
 
-    await plans.handle_plans_command(chat_id="1", user_id="u", delivery=delivery, session=object())
+    await plans.handle_plans_command(chat_id="1", user_id="u", delivery=delivery, session=cast(AsyncSession, object()))
 
     assert {button.label for row in delivery.message["markup"].rows for button in row} >= {"خرید پایه", "خرید حرفه‌ای"}
 
@@ -71,7 +90,7 @@ async def test_balance_active_shows_tier_expiry_and_spendability(monkeypatch) ->
     expiry = datetime.now(UTC) + timedelta(days=2)
     _patch_balance(monkeypatch, _subscription("pro", current=True, expires_at=expiry), _plan("pro", "pro", 2000))
     delivery = Delivery()
-    await balance.handle_balance_command(chat_id="1", user_id="u", delivery=delivery, session=object())
+    await balance.handle_balance_command(chat_id="1", user_id="u", delivery=delivery, session=cast(AsyncSession, object()))
     assert "حرفه‌ای" in delivery.message["text"]
     assert expiry.strftime("%Y/%m/%d") in delivery.message["text"]
     assert "قابل استفاده است" in delivery.message["text"]
@@ -83,7 +102,7 @@ async def test_balance_active_shows_tier_expiry_and_spendability(monkeypatch) ->
 async def test_balance_without_current_subscription_freezes_preserved_credits(monkeypatch) -> None:
     _patch_balance(monkeypatch, None, None)
     delivery = Delivery()
-    await balance.handle_balance_command(chat_id="1", user_id="u", delivery=delivery, session=object())
+    await balance.handle_balance_command(chat_id="1", user_id="u", delivery=delivery, session=cast(AsyncSession, object()))
     assert "اعتبار شما محفوظ است اما تا فعال‌سازی/تمدید پلن قابل استفاده نیست" in delivery.message["text"]
     labels = [button.label for row in delivery.message["markup"].rows for button in row]
     assert labels == ["مشاهده پلن‌ها", "📊 داشبورد"]

@@ -1,8 +1,11 @@
 import logging
+from typing import cast
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import String
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sootak.app.api.error_handlers import register_error_handlers
 from sootak.app.bootstrap.db import init_database
@@ -78,7 +81,7 @@ class _FakeStorage(S3Storage):
 async def test_init_database_pings_database() -> None:
     engine = _FakeEngine()
 
-    await init_database(engine)
+    await init_database(cast(AsyncEngine, engine))
 
     assert engine.connection.executed == ["SELECT 1"]
 
@@ -111,4 +114,6 @@ def test_unexpected_error_handler_logs_exception(caplog: pytest.LogCaptureFixtur
 
 
 def test_upload_session_model_allows_long_hosted_s3_multipart_ids() -> None:
-    assert UploadSessionModel.__table__.c.multipart_upload_id.type.length == 1024
+    column_type = UploadSessionModel.__table__.c.multipart_upload_id.type
+    assert isinstance(column_type, String)
+    assert column_type.length == 1024

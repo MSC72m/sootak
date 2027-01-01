@@ -21,7 +21,7 @@ behavior — the real broker journey is covered by the e2e suite).
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -39,6 +39,7 @@ from sootak.modules.billing.infrastructure.models import (
     CreditLedgerModel,
     CreditReservationModel,
 )
+from sootak.modules.transcription.application.contracts import WorkerStoragePort
 from sootak.modules.transcription.application.errors import InsufficientCreditsError
 from sootak.modules.transcription.application.schemas import CreateTranscriptionRequest
 from sootak.modules.transcription.application.transcription_service import TranscriptionService
@@ -58,6 +59,7 @@ from sootak.modules.transcription.infrastructure.billing_adapter import (
 from sootak.modules.transcription.infrastructure.repositories import (
     SqlAlchemyTranscriptionRepository,
 )
+from sootak.platform.asr.contracts import AsrAdapter
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration]
@@ -312,8 +314,8 @@ async def test_successful_transcription_settles_actual_duration(session_maker) -
         ) == pytest.approx(60.0)
         worker = TranscribeChunkWorkerService(
             repository=repo,
-            storage=None,  # unused by settlement
-            asr_adapter=None,  # unused by settlement
+            storage=cast(WorkerStoragePort, None),  # unused by settlement
+            asr_adapter=cast(AsrAdapter, None),  # unused by settlement
             billing=TranscriptionBillingAdapter(
                 build_billing_service(session), cost_per_minute=COST_PER_MINUTE
             ),
@@ -389,8 +391,8 @@ async def test_failed_transcription_releases_reservation(session_maker) -> None:
         assert entity.status == TranscriptionStatus.FAILED
         worker = TranscribeChunkWorkerService(
             repository=repo,
-            storage=None,
-            asr_adapter=None,
+            storage=cast(WorkerStoragePort, None),
+            asr_adapter=cast(AsrAdapter, None),
             billing=TranscriptionBillingAdapter(
                 build_billing_service(session), cost_per_minute=COST_PER_MINUTE
             ),

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from sootak.modules.clients.bale.service import BaleAdapterService
+from sootak.modules.clients.base.contracts import AdapterDeliveryPort
 
 
 if TYPE_CHECKING:
@@ -150,14 +151,14 @@ def _make(platform: str):
     if platform == "bale":
         adapter = BaleAdapterService(
             state_store=store,
-            delivery=delivery,
+            delivery=cast(AdapterDeliveryPort, delivery),
             backend_api=backend,  # type: ignore[arg-type]
         )
         service = BaleCommandService(adapter=adapter, publisher=RecordingPublisher())
     else:
         adapter = TelegramAdapterService(
             state_store=store,
-            delivery=delivery,
+            delivery=cast(AdapterDeliveryPort, delivery),
             backend_api=backend,  # type: ignore[arg-type]
         )
         service = TelegramCommandService(adapter=adapter, publisher=RecordingPublisher())

@@ -21,9 +21,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from sootak.common.clock import SystemClock
 from sootak.modules.billing.domain.enums import (
@@ -390,7 +391,7 @@ async def test_reconcile_job_is_gated_by_billing_enabled() -> None:
     class _Settings:
         billing_enabled = False
 
-    result = await reconcile_pending_payments_job(session=None, settings=_Settings())
+    result = await reconcile_pending_payments_job(session=cast(AsyncSession, None), settings=_Settings())
     assert result == {"status": "skipped", "reason": "billing_disabled"}
 
 

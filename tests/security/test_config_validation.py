@@ -37,7 +37,7 @@ def _settings(**overrides) -> Settings:
         "internal_admin_secret": "",
     }
     base.update(overrides)
-    return Settings(_env_file=None, **base)
+    return Settings.model_validate(base)
 
 
 def _secure_prod(**overrides) -> Settings:

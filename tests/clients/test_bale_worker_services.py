@@ -1,12 +1,15 @@
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
+from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import (
     BaleDeliveryWorkerService,
     BaleOrchestrateWorkerService,
 )
 from sootak.modules.clients.base.contracts import RequestStage
+from sootak.modules.transcription.application.contracts import TranscriptionRepository
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 
@@ -62,7 +65,7 @@ class _FakeAdapter:
 @pytest.mark.asyncio
 async def test_bale_orchestrate_worker_publishes_delivery_intent() -> None:
     publisher = _FakePublisher()
-    service = BaleOrchestrateWorkerService(repository=_FakeRepository(), publisher=publisher)
+    service = BaleOrchestrateWorkerService(repository=cast(TranscriptionRepository, _FakeRepository()), publisher=publisher)
 
     await service.handle(transcription_id="trn_1", chat_id="chat_9", force=False)
 
@@ -74,7 +77,7 @@ async def test_bale_orchestrate_worker_publishes_delivery_intent() -> None:
 
 @pytest.mark.asyncio
 async def test_bale_delivery_worker_calls_adapter() -> None:
-    service = BaleDeliveryWorkerService(adapter=_FakeAdapter())
+    service = BaleDeliveryWorkerService(adapter=cast(BaleAdapterService, _FakeAdapter()))
     message_id = await service.handle(
         chat_id="chat_1",
         transcription_id="trn_1",

@@ -87,7 +87,7 @@ async def test_empty_plan_is_terminal_no_audio_and_releases_reservation() -> Non
         storage=_Storage(),  # type: ignore[arg-type]
         chunking=_Chunking(),  # type: ignore[arg-type]
         publisher=_Publisher(),  # type: ignore[arg-type]
-        billing=billing,
+        billing=billing,  # type: ignore[arg-type]
     )
     payload = PreparePayload(
         transcription_id="trn_empty",

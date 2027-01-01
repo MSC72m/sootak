@@ -63,9 +63,12 @@ async def _fake_asr_app() -> web.Application:
         text = "seg" + hashlib.sha256(data).hexdigest()[:10]
         return web.json_response({"text": text})
 
+    async def health(_request: web.Request) -> web.Response:
+        return web.json_response({"status": "ok"})
+
     app = web.Application(client_max_size=0)
     app.router.add_post("/v1/audio/transcriptions", transcribe)
-    app.router.add_get("/health", lambda r: web.json_response({"status": "ok"}))
+    app.router.add_get("/health", health)
     return app
 
 
@@ -75,7 +78,7 @@ async def _start_fake_asr() -> tuple[web.AppRunner, int]:
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     return runner, port
 
 

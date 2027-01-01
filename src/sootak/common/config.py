@@ -1,24 +1,35 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class _AppSettingsMixin(BaseModel):
+class _SettingsMixinRoot(BaseSettings):
+    """Shared root for the per-domain settings mixins (one model_config)."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+
+class _AppSettingsMixin(_SettingsMixinRoot):
     app_name: str = "sootak"
     app_env: Literal["dev", "test", "prod"] = "dev"
     app_debug: bool = True
     api_v1_prefix: str = "/v1"
 
 
-class _DatabaseSettingsMixin(BaseModel):
+class _DatabaseSettingsMixin(_SettingsMixinRoot):
     postgres_dsn: str = Field(
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/sootak",
     )
 
 
-class _QueueSettingsMixin(BaseModel):
+class _QueueSettingsMixin(_SettingsMixinRoot):
     rabbitmq_url: str = "amqp://admin:admin@localhost:5672/"
     queue_name_prepare: str = "q.transcription.prepare"
     queue_name_chunk: str = "q.transcription.chunk"
@@ -33,7 +44,7 @@ class _QueueSettingsMixin(BaseModel):
     queue_broker_qos: int = 100
 
 
-class _WorkerSettingsMixin(BaseModel):
+class _WorkerSettingsMixin(_SettingsMixinRoot):
     worker_processes: int = 8
     worker_max_async_tasks: int = 50
     worker_max_prefetch: int = 200
@@ -51,7 +62,7 @@ class _WorkerSettingsMixin(BaseModel):
     task_retry_cleanup_max: int = 3
 
 
-class _AsrLimiterSettingsMixin(BaseModel):
+class _AsrLimiterSettingsMixin(_SettingsMixinRoot):
     asr_max_concurrent_requests: int = 2
     asr_rate_limit_enabled: bool = True
     asr_rate_limit_refresh_sec: int = 3
@@ -61,7 +72,7 @@ class _AsrLimiterSettingsMixin(BaseModel):
     asr_global_rate_limit_enabled: bool = True
 
 
-class _StorageSettingsMixin(BaseModel):
+class _StorageSettingsMixin(_SettingsMixinRoot):
     s3_bucket_name: str = "voice-messages"
     s3_region: str = "us-east-1"
     s3_access_key_id: str = "minioadmin"
@@ -79,14 +90,14 @@ class _StorageSettingsMixin(BaseModel):
     s3_bootstrap_bucket_on_startup: bool = False
 
 
-class _ChunkSettingsMixin(BaseModel):
+class _ChunkSettingsMixin(_SettingsMixinRoot):
     chunk_min_sec: float = 12.0
     chunk_target_sec: float = 30.0
     chunk_max_sec: float = 60.0
     chunk_search_radius_sec: float = 7.0
 
 
-class _AsrCoreSettingsMixin(BaseModel):
+class _AsrCoreSettingsMixin(_SettingsMixinRoot):
     asr_api_base_url: str = "https://api.openai.com/v1"
     asr_api_key: str = ""
     asr_model: str = "whisper-1"
@@ -98,7 +109,7 @@ class _AsrCoreSettingsMixin(BaseModel):
     asr_ffprobe_binary: str = "ffprobe"
 
 
-class _AsrFallbackSettingsMixin(BaseModel):
+class _AsrFallbackSettingsMixin(_SettingsMixinRoot):
     asr_fallback_on_error: bool = False
     asr_secondary_provider: Literal["openai_whisper", "scribe_v2", "whisper_cpp", "none"] = (
         "openai_whisper"
@@ -110,7 +121,7 @@ class _AsrFallbackSettingsMixin(BaseModel):
     asr_whisper_cpp_timeout_sec: float = 300.0
 
 
-class _AsrRetrySettingsMixin(BaseModel):
+class _AsrRetrySettingsMixin(_SettingsMixinRoot):
     asr_transport_retry_attempts: int = 3
     asr_low_text_retry_enabled: bool = True
     asr_low_text_retry_attempts: int = 2
@@ -118,7 +129,7 @@ class _AsrRetrySettingsMixin(BaseModel):
     asr_low_text_min_chars: int = 1
 
 
-class _AsrPipelineSettingsMixin(BaseModel):
+class _AsrPipelineSettingsMixin(_SettingsMixinRoot):
     asr_normalize_enabled: bool = True
     asr_ffmpeg_binary: str = "ffmpeg"
     asr_normalize_sample_rate: int = 16000
@@ -141,14 +152,14 @@ class _AsrPipelineSettingsMixin(BaseModel):
     asr_forced_split_overlap_sec: float = 0.75
 
 
-class _AsrCleanupSettingsMixin(BaseModel):
+class _AsrCleanupSettingsMixin(_SettingsMixinRoot):
     asr_cleanup_enabled: bool = True
     asr_cleanup_model: str = ""
     asr_cleanup_temperature: float = 0.2
     asr_cleanup_language_policy: Literal["auto", "fa", "en"] = "auto"
 
 
-class _AsrTextGenSettingsMixin(BaseModel):
+class _AsrTextGenSettingsMixin(_SettingsMixinRoot):
     asr_dictionary_terms: str = ""
     asr_dictionary_prompt_max_chars: int = 900
     asr_snippets_json: str = "{}"
@@ -156,7 +167,7 @@ class _AsrTextGenSettingsMixin(BaseModel):
     asr_agent_name: str = ""
 
 
-class _TextSettingsMixin(BaseModel):
+class _TextSettingsMixin(_SettingsMixinRoot):
     text_token_counter: Literal["tiktoken", "heuristic"] = "tiktoken"
     text_tiktoken_encoding: str = "cl100k_base"
     text_section_max_tokens: int = 12000
@@ -164,7 +175,7 @@ class _TextSettingsMixin(BaseModel):
     text_heuristic_chars_per_token: float = 4.0
 
 
-class _RedisSettingsMixin(BaseModel):
+class _RedisSettingsMixin(_SettingsMixinRoot):
     redis_enabled: bool = False
     redis_host: str = "localhost"
     redis_port: int = 6379
@@ -172,7 +183,7 @@ class _RedisSettingsMixin(BaseModel):
     redis_password: str = ""
 
 
-class _BaleSettingsMixin(BaseModel):
+class _BaleSettingsMixin(_SettingsMixinRoot):
     bale_bot_token: str = ""
     bale_api_base_url: str = "https://tapi.bale.ai"
     bale_api_file_base_url: str | None = None
@@ -200,7 +211,7 @@ class _BaleSettingsMixin(BaseModel):
     bale_max_upload_bytes: int = 100 * 1024 * 1024
 
 
-class _TelegramSettingsMixin(BaseModel):
+class _TelegramSettingsMixin(_SettingsMixinRoot):
     telegram_bot_token: str = ""
     telegram_api_base_url: str = "https://api.telegram.org"
     telegram_api_file_base_url: str | None = None
@@ -215,7 +226,7 @@ class _TelegramSettingsMixin(BaseModel):
     telegram_internal_secret: str = ""
 
 
-class _BillingSettingsMixin(BaseModel):
+class _BillingSettingsMixin(_SettingsMixinRoot):
     billing_enabled: bool = True
     billing_welcome_credits: int = 100
     billing_low_balance_threshold: int = 50
@@ -239,7 +250,7 @@ class _BillingSettingsMixin(BaseModel):
     billing_reconcile_pending_cron: str = "*/5 * * * *"
 
 
-class _PaymentSettingsMixin(BaseModel):
+class _PaymentSettingsMixin(_SettingsMixinRoot):
     zarinpal_merchant_id: str = ""
     zarinpal_sandbox: bool = True
     zarinpal_callback_url: str = ""
@@ -251,14 +262,14 @@ class _PaymentSettingsMixin(BaseModel):
     payment_gateway_fee_percent: float = 0.0
 
 
-class _AuthSettingsMixin(BaseModel):
+class _AuthSettingsMixin(_SettingsMixinRoot):
     jwt_secret: str = "change-me-in-production"
     jwt_expiration_hours: int = 24
     miniapp_init_data_max_age_sec: int = 300
     internal_admin_secret: str = ""
 
 
-class _BillingWorkerSettingsMixin(BaseModel):
+class _BillingWorkerSettingsMixin(_SettingsMixinRoot):
     queue_name_billing_notifications: str = "q.billing.notifications"
     queue_name_intelligence_run: str = "q.intelligence.run"
     billing_worker_concurrency: int = 10
@@ -266,14 +277,14 @@ class _BillingWorkerSettingsMixin(BaseModel):
     billing_worker_retry_delay_sec: float = 1.0
 
 
-class _MetricsSettingsMixin(BaseModel):
+class _MetricsSettingsMixin(_SettingsMixinRoot):
     metrics_db_enabled: bool = True
     prometheus_token: str = ""
     metrics_flush_interval_sec: int = 10
     metrics_queue_maxsize: int = 10000
 
 
-class _RetentionSettingsMixin(BaseModel):
+class _RetentionSettingsMixin(_SettingsMixinRoot):
     download_temp_dir: str = "/tmp"
     retention_raw_audio_days: int = 7
     retention_chunks_days: int = 3
@@ -281,7 +292,7 @@ class _RetentionSettingsMixin(BaseModel):
     ffmpeg_binary: str = "ffmpeg"
 
 
-class _AiSettingsMixin(BaseModel):
+class _AiSettingsMixin(_SettingsMixinRoot):
     ai_api_key: str = ""
     ai_api_base_url: str = "https://api.openai.com/v1"
     ai_model: str = "gpt-4o-mini"
@@ -290,6 +301,8 @@ class _AiSettingsMixin(BaseModel):
     ai_max_tool_turns: int = 8
 
 class Settings(_AppSettingsMixin, _DatabaseSettingsMixin, _QueueSettingsMixin, _WorkerSettingsMixin, _AsrLimiterSettingsMixin, _StorageSettingsMixin, _ChunkSettingsMixin, _AsrCoreSettingsMixin, _AsrFallbackSettingsMixin, _AsrRetrySettingsMixin, _AsrPipelineSettingsMixin, _AsrCleanupSettingsMixin, _AsrTextGenSettingsMixin, _TextSettingsMixin, _RedisSettingsMixin, _BaleSettingsMixin, _TelegramSettingsMixin, _BillingSettingsMixin, _PaymentSettingsMixin, _AuthSettingsMixin, _BillingWorkerSettingsMixin, _MetricsSettingsMixin, _RetentionSettingsMixin, _AiSettingsMixin, BaseSettings):
+    """All settings fields, grouped by domain in the mixins above."""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

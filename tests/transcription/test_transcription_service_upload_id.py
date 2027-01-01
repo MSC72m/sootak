@@ -1,7 +1,12 @@
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
+from sootak.modules.transcription.application.contracts import (
+    QueuePublisherPort,
+    TranscriptionRepository,
+)
 from sootak.modules.transcription.application.schemas import CreateTranscriptionRequest
 from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
@@ -160,7 +165,7 @@ class _FakePublisher:
 @pytest.mark.asyncio
 async def test_create_transcription_from_upload_id_only() -> None:
     repository = _FakeRepository()
-    service = TranscriptionService(repository=repository, queue_publisher=_FakePublisher())
+    service = TranscriptionService(repository=cast(TranscriptionRepository, repository), queue_publisher=cast(QueuePublisherPort, _FakePublisher()))
 
     response = await service.create_transcription(
         data=CreateTranscriptionRequest(

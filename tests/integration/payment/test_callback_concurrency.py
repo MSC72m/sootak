@@ -16,6 +16,7 @@ UPDATE`` row-lock contention. Skips cleanly when Docker is unavailable.
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 import uuid
 
 import pytest
@@ -145,6 +146,7 @@ async def test_concurrent_duplicate_callbacks_complete_once_and_credit_once(
 
         # Neither concurrent callback may raise.
         assert all(not isinstance(r, Exception) for r in results), results
+        results = cast(list[dict[str, Any]], results)
         # Exactly one performed the completion; the other observed the completed
         # row under the FOR UPDATE lock and no-op'd.
         statuses = sorted(r["status"] for r in results)

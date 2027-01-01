@@ -168,17 +168,14 @@ async def _assert_invariants(
             )
         ).scalar_one()
 
-        state_counts = dict(
-            (
-                await session.execute(
-                    select(
-                        CreditReservationModel.state, func.count()
-                    )
-                    .where(CreditReservationModel.user_id == user_id)
-                    .group_by(CreditReservationModel.state)
-                )
-            ).all()
-        )
+        state_rows = (
+            await session.execute(
+                select(CreditReservationModel.state, func.count())
+                .where(CreditReservationModel.user_id == user_id)
+                .group_by(CreditReservationModel.state)
+            )
+        ).all()
+        state_counts = {str(state): int(count) for state, count in state_rows}
 
         ledger_ids = (
             (

@@ -1,8 +1,13 @@
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
 from sootak.common.errors import ConflictError, NotFoundError
+from sootak.modules.transcription.application.contracts import (
+    QueuePublisherPort,
+    TranscriptionRepository,
+)
 from sootak.modules.transcription.application.transcription_service import TranscriptionService
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
@@ -100,8 +105,8 @@ class _QueuePublisher:
 @pytest.mark.asyncio
 async def test_cancel_raises_not_found_when_transcription_missing() -> None:
     service = TranscriptionService(
-        repository=_CancelRepository(status=None),
-        queue_publisher=_QueuePublisher(),
+        repository=cast(TranscriptionRepository, _CancelRepository(status=None)),
+        queue_publisher=cast(QueuePublisherPort, _QueuePublisher()),
     )
     with pytest.raises(NotFoundError):
         await service.cancel_transcription(transcription_id="trn_missing")
@@ -110,8 +115,8 @@ async def test_cancel_raises_not_found_when_transcription_missing() -> None:
 @pytest.mark.asyncio
 async def test_cancel_accepts_canceled_idempotently() -> None:
     service = TranscriptionService(
-        repository=_CancelRepository(status=TranscriptionStatus.CANCELED),
-        queue_publisher=_QueuePublisher(),
+        repository=cast(TranscriptionRepository, _CancelRepository(status=TranscriptionStatus.CANCELED)),
+        queue_publisher=cast(QueuePublisherPort, _QueuePublisher()),
     )
     response = await service.cancel_transcription(transcription_id="trn_1")
     assert response.status == TranscriptionStatus.CANCELED
@@ -121,8 +126,8 @@ async def test_cancel_accepts_canceled_idempotently() -> None:
 @pytest.mark.asyncio
 async def test_cancel_rejects_terminal_failed() -> None:
     service = TranscriptionService(
-        repository=_CancelRepository(status=TranscriptionStatus.FAILED),
-        queue_publisher=_QueuePublisher(),
+        repository=cast(TranscriptionRepository, _CancelRepository(status=TranscriptionStatus.FAILED)),
+        queue_publisher=cast(QueuePublisherPort, _QueuePublisher()),
     )
     with pytest.raises(ConflictError):
         await service.cancel_transcription(transcription_id="trn_1")
@@ -131,8 +136,8 @@ async def test_cancel_rejects_terminal_failed() -> None:
 @pytest.mark.asyncio
 async def test_cancel_requires_backend_state_to_be_canceled() -> None:
     service = TranscriptionService(
-        repository=_CancelRepository(status=TranscriptionStatus.PROCESSING),
-        queue_publisher=_QueuePublisher(),
+        repository=cast(TranscriptionRepository, _CancelRepository(status=TranscriptionStatus.PROCESSING)),
+        queue_publisher=cast(QueuePublisherPort, _QueuePublisher()),
     )
     with pytest.raises(ConflictError):
         await service.cancel_transcription(transcription_id="trn_1")
@@ -142,11 +147,11 @@ async def test_cancel_requires_backend_state_to_be_canceled() -> None:
 async def test_cancel_triggers_bale_status_refresh_when_bale_channel() -> None:
     publisher = _QueuePublisher()
     service = TranscriptionService(
-        repository=_CancelRepository(
+        repository=cast(TranscriptionRepository, _CancelRepository(
             status=TranscriptionStatus.CANCELED,
             source_channel=SourceChannel.BALE,
-        ),
-        queue_publisher=publisher,
+        )),
+        queue_publisher=cast(QueuePublisherPort, publisher),
     )
     await service.cancel_transcription(transcription_id="trn_1")
     assert len(publisher.orchestrate_calls) == 1
@@ -157,11 +162,11 @@ async def test_cancel_triggers_bale_status_refresh_when_bale_channel() -> None:
 async def test_cancel_does_not_trigger_bale_refresh_for_non_bale_channel() -> None:
     publisher = _QueuePublisher()
     service = TranscriptionService(
-        repository=_CancelRepository(
+        repository=cast(TranscriptionRepository, _CancelRepository(
             status=TranscriptionStatus.CANCELED,
             source_channel=SourceChannel.WEB,
-        ),
-        queue_publisher=publisher,
+        )),
+        queue_publisher=cast(QueuePublisherPort, publisher),
     )
     await service.cancel_transcription(transcription_id="trn_1")
     assert publisher.orchestrate_calls == []

@@ -1,5 +1,7 @@
 from types import SimpleNamespace
+from typing import cast
 
+from aiogram import Bot
 import pytest
 
 from sootak.modules.clients.bale.delivery import BaleDelivery, BaleRetryPolicy
@@ -39,7 +41,7 @@ class _FakeBot:
 async def test_bale_delivery_send_retries_then_succeeds() -> None:
     bot = _FakeBot(send_failures=1)
     delivery = BaleDelivery(
-        bot=bot,
+        bot=cast(Bot, bot),
         retry_policy=BaleRetryPolicy(max_attempts=3, base_delay_sec=0.001, max_delay_sec=0.005),
     )
 
@@ -53,7 +55,7 @@ async def test_bale_delivery_send_retries_then_succeeds() -> None:
 async def test_bale_delivery_edit_retries_then_succeeds() -> None:
     bot = _FakeBot(edit_failures=2)
     delivery = BaleDelivery(
-        bot=bot,
+        bot=cast(Bot, bot),
         retry_policy=BaleRetryPolicy(max_attempts=4, base_delay_sec=0.001, max_delay_sec=0.005),
     )
 
@@ -78,7 +80,7 @@ async def test_bale_delivery_handles_message_not_modified() -> None:
             raise RuntimeError("Message is not modified")
 
     bot = _NotModifiedBot()
-    delivery = BaleDelivery(bot=bot)
+    delivery = BaleDelivery(bot=cast(Bot, bot))
 
     await delivery.edit_message(
         chat_id="100",
@@ -98,7 +100,7 @@ async def test_bale_delivery_send_raises_permanent_error() -> None:
             del chat_id, text, reply_markup
             raise TelegramForbiddenError("bot was blocked")
 
-    delivery = BaleDelivery(bot=_PermanentBot())
+    delivery = BaleDelivery(bot=cast(Bot, _PermanentBot()))
 
     with pytest.raises(AdapterDeliveryPermanentError):
         await delivery.send_message(chat_id="100", text="hello")
@@ -120,7 +122,7 @@ async def test_bale_delivery_edit_raises_permanent_error() -> None:
             del chat_id, message_id, text, reply_markup
             raise TelegramBadRequest("message to edit not found")
 
-    delivery = BaleDelivery(bot=_PermanentEditBot())
+    delivery = BaleDelivery(bot=cast(Bot, _PermanentEditBot()))
 
     with pytest.raises(AdapterDeliveryPermanentError):
         await delivery.edit_message(chat_id="100", message_id="7", text="updated")

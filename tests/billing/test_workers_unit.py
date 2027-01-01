@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sootak.modules.billing.domain.ports import BillingConfig
 from sootak.modules.billing.workers import payment_worker, scheduled_jobs
 from sootak.modules.billing.workers.notification_worker import (
     _acquire_cooldown,
@@ -202,8 +203,8 @@ class _FakeCooldown:
             self.acquired.remove(key)
 
 
-def _config(enabled: bool = True):
-    return SimpleNamespace(billing_enabled=enabled)
+def _config(enabled: bool = True) -> BillingConfig:
+    return BillingConfig(billing_enabled=enabled)
 
 
 @pytest.mark.asyncio

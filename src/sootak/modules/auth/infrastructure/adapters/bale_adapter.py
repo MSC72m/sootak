@@ -20,6 +20,15 @@ from sootak.modules.auth.domain.ports import (
 logger = logging.getLogger(__name__)
 
 
+def _invalid(message: str) -> CredentialValidationResult:
+    return CredentialValidationResult(
+        valid=False,
+        provider_user_id=None,
+        user_data=None,
+        error_message=message,
+    )
+
+
 class BaleAuthAdapter:
     """Authentication adapter for Bale messenger platform.
 
@@ -45,6 +54,64 @@ class BaleAuthAdapter:
         """
         return "bale"
 
+    def _signature_error(self, parsed: dict) -> CredentialValidationResult | None:
+        """Validate the HMAC signature; ``None`` means valid."""
+        received_hash = parsed.get("hash", [None])[0]
+        if not received_hash:
+            logger.warning("Missing hash in InitData")
+            return _invalid("Missing hash in InitData")
+        data_check_items = []
+        for key, values in sorted(parsed.items()):
+            if key != "hash":
+                value = values[0] if values else ""
+                data_check_items.append(f"{key}={value}")
+        data_check_string = "\n".join(data_check_items)
+        secret_key = hmac.new(b"WebAppData", self._bot_token.encode(), hashlib.sha256).digest()
+        expected_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(received_hash, expected_hash):
+            logger.warning("Invalid InitData hash")
+            return _invalid("Invalid InitData signature")
+        return None
+
+    def _auth_date_or_error(self, parsed: dict) -> int | None | CredentialValidationResult:
+        """Return the auth_date epoch (``None`` when absent), or an expired-result.
+
+        A malformed (non-numeric) auth_date raises ``ValueError`` through to
+        the caller's catch-all, preserving the established error message.
+        """
+        auth_date_str = parsed.get("auth_date", [None])[0]
+        if not auth_date_str:
+            return None
+        auth_date = int(auth_date_str)
+        current_time = int(datetime.now(UTC).timestamp())
+        if current_time - auth_date > self._max_init_data_age:
+            logger.warning(f"InitData too old: {current_time - auth_date}s")
+            return _invalid("InitData expired")
+        return auth_date
+
+    def _user_result(self, parsed: dict, auth_date: int | None) -> CredentialValidationResult:
+        """Build the success result from the ``user`` payload (or an error result)."""
+        user_json = parsed.get("user", [None])[0]
+        if not user_json:
+            logger.warning("Missing user in InitData")
+            return _invalid("Missing user data in InitData")
+        user_data = json.loads(unquote(user_json))
+        raw_user_id = user_data.get("id") if isinstance(user_data, dict) else None
+        if raw_user_id is None or str(raw_user_id) in ("", "None"):
+            logger.warning("Missing user ID in InitData")
+            return _invalid("Missing user ID in InitData")
+        bale_user_id = str(raw_user_id)
+        user_data["auth_date"] = auth_date
+        user_data["query_id"] = parsed.get("query_id", [None])[0]
+        user_data["start_param"] = parsed.get("start_param", [None])[0]
+        logger.info(f"InitData validated successfully: user_id={bale_user_id}")
+        return CredentialValidationResult(
+            valid=True,
+            provider_user_id=bale_user_id,
+            user_data=user_data,
+            error_message=None,
+        )
+
     async def validate_credentials(
         self, request: CredentialValidationRequest
     ) -> CredentialValidationResult:
@@ -66,116 +133,17 @@ class BaleAuthAdapter:
         Returns:
             Validation result with user data if valid
         """
-        init_data = request.credentials
-
         try:
-            # Parse init_data
-            parsed = parse_qs(init_data)
-
-            # Extract hash
-            received_hash = parsed.get("hash", [None])[0]
-            if not received_hash:
-                logger.warning("Missing hash in InitData")
-                return CredentialValidationResult(
-                    valid=False,
-                    provider_user_id=None,
-                    user_data=None,
-                    error_message="Missing hash in InitData",
-                )
-
-            # Remove hash from data for validation
-            data_check_items = []
-            for key, values in sorted(parsed.items()):
-                if key != "hash":
-                    value = values[0] if values else ""
-                    data_check_items.append(f"{key}={value}")
-
-            data_check_string = "\n".join(data_check_items)
-
-            # Calculate secret key
-            secret_key = hmac.new(
-                b"WebAppData",
-                self._bot_token.encode(),
-                hashlib.sha256,
-            ).digest()
-
-            # Calculate expected hash
-            expected_hash = hmac.new(
-                secret_key,
-                data_check_string.encode(),
-                hashlib.sha256,
-            ).hexdigest()
-
-            # Verify hash using constant-time comparison
-            if not hmac.compare_digest(received_hash, expected_hash):
-                logger.warning("Invalid InitData hash")
-                return CredentialValidationResult(
-                    valid=False,
-                    provider_user_id=None,
-                    user_data=None,
-                    error_message="Invalid InitData signature",
-                )
-
-            # Check auth_date (max age)
-            auth_date_str = parsed.get("auth_date", [None])[0]
-            if auth_date_str:
-                auth_date = int(auth_date_str)
-                current_time = int(datetime.now(UTC).timestamp())
-
-                if current_time - auth_date > self._max_init_data_age:
-                    logger.warning(f"InitData too old: {current_time - auth_date}s")
-                    return CredentialValidationResult(
-                        valid=False,
-                        provider_user_id=None,
-                        user_data=None,
-                        error_message="InitData expired",
-                    )
-
-            # Parse user data
-            user_json = parsed.get("user", [None])[0]
-            if not user_json:
-                logger.warning("Missing user in InitData")
-                return CredentialValidationResult(
-                    valid=False,
-                    provider_user_id=None,
-                    user_data=None,
-                    error_message="Missing user data in InitData",
-                )
-
-            user_data = json.loads(unquote(user_json))
-            bale_user_id = str(user_data.get("id"))
-
-            if not bale_user_id:
-                logger.warning("Missing user ID in InitData")
-                return CredentialValidationResult(
-                    valid=False,
-                    provider_user_id=None,
-                    user_data=None,
-                    error_message="Missing user ID in InitData",
-                )
-
-            # Add additional parsed fields to user_data
-            user_data["auth_date"] = auth_date if auth_date_str else None
-            user_data["query_id"] = parsed.get("query_id", [None])[0]
-            user_data["start_param"] = parsed.get("start_param", [None])[0]
-
-            logger.info(f"InitData validated successfully: user_id={bale_user_id}")
-
-            return CredentialValidationResult(
-                valid=True,
-                provider_user_id=bale_user_id,
-                user_data=user_data,
-                error_message=None,
-            )
-
+            parsed = parse_qs(request.credentials)
+            if (error := self._signature_error(parsed)) is not None:
+                return error
+            auth_date = self._auth_date_or_error(parsed)
+            if isinstance(auth_date, CredentialValidationResult):
+                return auth_date
+            return self._user_result(parsed, auth_date)
         except Exception as exc:
             logger.error(f"Error validating InitData: {exc}")
-            return CredentialValidationResult(
-                valid=False,
-                provider_user_id=None,
-                user_data=None,
-                error_message=f"InitData validation error: {exc!s}",
-            )
+            return _invalid(f"InitData validation error: {exc!s}")
 
     async def validate_webhook(
         self, headers: dict[str, str], body: bytes

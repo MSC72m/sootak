@@ -283,7 +283,7 @@ class TestTokenHashStorage:
         # Create valid InitData
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -313,7 +313,7 @@ class TestTokenHashStorage:
         # Create valid InitData
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -350,7 +350,7 @@ class TestUserCreationAndManagement:
         # Create valid InitData
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -379,7 +379,7 @@ class TestUserCreationAndManagement:
         # Create user first
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -387,6 +387,7 @@ class TestUserCreationAndManagement:
             init_data_str, db_session
         )
         assert result1.success is True
+        assert result1.user_data is not None
         user_id1 = result1.user_data["user_id"]
 
         # Exchange credentials again with same user
@@ -394,6 +395,7 @@ class TestUserCreationAndManagement:
             init_data_str, db_session
         )
         assert result2.success is True
+        assert result2.user_data is not None
         user_id2 = result2.user_data["user_id"]
 
         # Should return same user ID
@@ -412,7 +414,7 @@ class TestUserCreationAndManagement:
         # Create valid InitData
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -431,6 +433,9 @@ class TestUserCreationAndManagement:
         assert result1.success is True
         assert result2.success is True
         assert result3.success is True
+        assert result1.user_data is not None
+        assert result2.user_data is not None
+        assert result3.user_data is not None
         assert result1.user_data["user_id"] == result2.user_data["user_id"]
         assert result2.user_data["user_id"] == result3.user_data["user_id"]
 
@@ -445,7 +450,7 @@ class TestCompleteAuthFlow:
         # Create valid InitData
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -486,7 +491,7 @@ class TestCompleteAuthFlow:
         # Create user first
         init_data_str = create_valid_bale_init_data(
             bot_token=TEST_BOT_TOKEN,
-            user_id="123456",
+            user_id=123456,
             username="testuser",
         )
 
@@ -494,6 +499,7 @@ class TestCompleteAuthFlow:
             init_data_str, db_session
         )
         assert result1.success is True
+        assert result1.user_data is not None
         user_id1 = result1.user_data["user_id"]
 
         # Exchange credentials again
@@ -503,6 +509,7 @@ class TestCompleteAuthFlow:
 
         # Should succeed with same user ID but different token
         assert result2.success is True
+        assert result2.user_data is not None
         assert result2.user_data["user_id"] == user_id1
         assert result2.user_data["token"] != result1.user_data["token"]
 

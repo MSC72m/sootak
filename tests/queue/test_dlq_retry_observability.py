@@ -9,6 +9,7 @@ Behavior asserted:
 """
 
 import json
+from typing import Any, cast
 
 import pytest
 from taskiq.message import TaskiqMessage
@@ -107,7 +108,7 @@ async def test_poison_message_dead_lettered_when_retries_exhausted() -> None:
     assert len(published) == 1
     routing_key, message = published[0]
     assert routing_key == DEFAULT_DEAD_LETTER_QUEUE
-    body = json.loads(message.body)
+    body = json.loads(cast(Any, message).body)
     assert body["task_name"] == BILLING_TASK
     assert body["queue"] == BILLING_QUEUE
 
@@ -158,6 +159,7 @@ async def test_poisoned_payment_message_lands_in_dlq_with_metric_real_broker(
                 queue=DEFAULT_DEAD_LETTER_QUEUE, auto_ack=True
             )
             assert method is not None, "no message found in dead-letter queue"
+            assert body is not None
             payload = json.loads(body)
             assert payload["task_name"] == BILLING_TASK
             assert payload["error"].startswith("RuntimeError")

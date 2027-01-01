@@ -18,7 +18,9 @@ under test is exercised directly.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import cast
 
+from aiogram.types import CallbackQuery, Message
 import httpx
 import pytest
 
@@ -31,6 +33,7 @@ from sootak.modules.clients.bale.ingress import (
     _oversized_media_message,
     _process_media,
 )
+from sootak.modules.clients.base.command_service import PlatformCommandService
 
 
 pytestmark = pytest.mark.security
@@ -111,7 +114,7 @@ class TestIngestUploadSizeCeiling:
         max_bytes = 10 * 1024 * 1024
         message = _voice_message(file_size=max_bytes + 1)
 
-        await _process_media(svc, message, max_upload_bytes=max_bytes)
+        await _process_media(cast(PlatformCommandService, svc), cast(Message, message), max_upload_bytes=max_bytes)
 
         # Rejected before enqueue: no job queued, one Persian error delivered.
         assert svc.enqueued == []
@@ -124,7 +127,7 @@ class TestIngestUploadSizeCeiling:
         max_bytes = 10 * 1024 * 1024
         message = _voice_message(file_size=max_bytes - 1)
 
-        await _process_media(svc, message, max_upload_bytes=max_bytes)
+        await _process_media(cast(PlatformCommandService, svc), cast(Message, message), max_upload_bytes=max_bytes)
 
         assert svc.errors == []
         assert len(svc.enqueued) == 1
@@ -135,7 +138,7 @@ class TestIngestUploadSizeCeiling:
         max_bytes = 10 * 1024 * 1024
         message = _voice_message(file_size=max_bytes)
 
-        await _process_media(svc, message, max_upload_bytes=max_bytes)
+        await _process_media(cast(PlatformCommandService, svc), cast(Message, message), max_upload_bytes=max_bytes)
 
         assert svc.errors == []
         assert len(svc.enqueued) == 1
@@ -144,7 +147,7 @@ class TestIngestUploadSizeCeiling:
         svc = _FakeCommandService()
         message = _voice_message(file_size=5 * 1024 * 1024 * 1024)  # 5 GiB
 
-        await _process_media(svc, message, max_upload_bytes=0)
+        await _process_media(cast(PlatformCommandService, svc), cast(Message, message), max_upload_bytes=0)
 
         assert svc.errors == []
         assert len(svc.enqueued) == 1
@@ -221,8 +224,8 @@ class TestAiCallbackErrorDelivery:
         callback = _FakeCallback()
 
         await _handle_ai_callback_error(
-            svc,
-            callback,
+            cast(PlatformCommandService, svc),
+            cast(CallbackQuery, callback),
             _http_error(402),
             feature_label="خلاصه",
             log_message="test",
@@ -238,8 +241,8 @@ class TestAiCallbackErrorDelivery:
         callback = _FakeCallback()
 
         await _handle_ai_callback_error(
-            svc,
-            callback,
+            cast(PlatformCommandService, svc),
+            cast(CallbackQuery, callback),
             _http_error(403),
             feature_label="استخراج وظایف",
             log_message="test",
@@ -252,8 +255,8 @@ class TestAiCallbackErrorDelivery:
         callback = _FakeCallback()
 
         await _handle_ai_callback_error(
-            svc,
-            callback,
+            cast(PlatformCommandService, svc),
+            cast(CallbackQuery, callback),
             _http_error(429),
             feature_label="ترجمه",
             log_message="test",
@@ -267,8 +270,8 @@ class TestAiCallbackErrorDelivery:
         callback = _FakeCallback()
 
         await _handle_ai_callback_error(
-            svc,
-            callback,
+            cast(PlatformCommandService, svc),
+            cast(CallbackQuery, callback),
             RuntimeError("provider timeout"),
             feature_label="خلاصه",
             log_message="test",

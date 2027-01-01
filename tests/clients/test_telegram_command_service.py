@@ -11,7 +11,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -29,6 +29,10 @@ from sootak.modules.clients.telegram.delivery import TelegramDelivery
 from sootak.modules.clients.telegram.ingress import _dispatcher
 from sootak.modules.clients.telegram.service import TelegramAdapterService
 from sootak.modules.clients.telegram.worker_services import TelegramCommandService
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 TOKEN = "1234567890:test-token"
@@ -72,7 +76,7 @@ class FakeTelegramRuntime:
 
 
 @asynccontextmanager
-async def run_fake_telegram_runtime() -> Any:
+async def run_fake_telegram_runtime() -> AsyncIterator[FakeTelegramRuntime]:
     sent_messages: list[dict[str, str]] = []
     file_payload = b"real-voice-bytes-for-telegram-test"
 
@@ -124,7 +128,7 @@ async def run_fake_telegram_runtime() -> Any:
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base_url = f"http://127.0.0.1:{port}"
     server = TelegramAPIServer(
         base=f"{base_url}/bot{{token}}/{{method}}",
@@ -147,7 +151,7 @@ class FakeBackendRuntime:
 
 
 @asynccontextmanager
-async def run_fake_backend_runtime() -> Any:
+async def run_fake_backend_runtime() -> AsyncIterator[FakeBackendRuntime]:
     uploaded_parts: list[bytes] = []
     base_url_box: dict[str, str] = {"value": ""}
     bearer_token = "test-telegram-jwt-555111"
@@ -222,15 +226,16 @@ async def run_fake_backend_runtime() -> Any:
     app.router.add_post("/v1/uploads/{upload_id}/complete", upload_complete)
     app.router.add_post("/v1/transcriptions", create_transcription)
     app.router.add_get("/v1/transcriptions/{transcription_id}", get_transcription)
-    app.router.add_get(
-        "/v1/transcriptions/{transcription_id}/partial", lambda r: web.Response(status=204)
-    )
+    async def partial_no_content(_request: web.Request) -> web.Response:
+        return web.Response(status=204)
+
+    app.router.add_get("/v1/transcriptions/{transcription_id}/partial", partial_no_content)
 
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base_url = f"http://127.0.0.1:{port}"
     base_url_box["value"] = base_url
     try:

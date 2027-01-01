@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -23,6 +23,10 @@ from sootak.modules.clients.bale.worker_services import (
     BaleMediaIngestWorkerService,
 )
 from sootak.modules.clients.base.state_store import BaseAdapterStateStore
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 TOKEN = "2077700068:test-token"
@@ -82,7 +86,7 @@ class FakeBaleRuntime:
 
 
 @asynccontextmanager
-async def run_fake_bale_runtime() -> Any:
+async def run_fake_bale_runtime() -> AsyncIterator[FakeBaleRuntime]:
     sent_messages: list[dict[str, str]] = []
     file_payload = b"real-voice-bytes-for-integration-test"
 
@@ -128,7 +132,7 @@ async def run_fake_bale_runtime() -> Any:
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base_url = f"http://127.0.0.1:{port}"
     server = TelegramAPIServer(
         base=f"{base_url}/bot{{token}}/{{method}}",
@@ -154,7 +158,7 @@ class FakeBackendRuntime:
 
 
 @asynccontextmanager
-async def run_fake_backend_runtime() -> Any:
+async def run_fake_backend_runtime() -> AsyncIterator[FakeBackendRuntime]:
     uploaded_parts: list[bytes] = []
     base_url_box: dict[str, str] = {"value": ""}
     expected_internal_token = get_settings().bale_bot_token
@@ -241,7 +245,7 @@ async def run_fake_backend_runtime() -> Any:
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base_url = f"http://127.0.0.1:{port}"
     base_url_box["value"] = base_url
     try:

@@ -8,6 +8,7 @@ Tests verify security best practices:
 - Rate limiting (if implemented)
 """
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 import hashlib
 import hmac
@@ -33,7 +34,7 @@ TEST_BOT_TOKEN = "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
 
 
 @pytest_asyncio.fixture
-async def client(db_session: AsyncSession, auth_service: AuthService) -> AsyncClient:
+async def client(db_session: AsyncSession, auth_service: AuthService) -> AsyncIterator[AsyncClient]:
     """Create an async ASGI client bound to this test's DB event loop."""
 
     async def _override_db() -> AsyncSession:

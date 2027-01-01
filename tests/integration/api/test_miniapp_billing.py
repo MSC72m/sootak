@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import itertools
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from httpx import ASGITransport, AsyncClient
 import pytest
@@ -36,7 +36,7 @@ from sootak.app.bootstrap.billing_adapters import (
     build_payment_service,
 )
 from sootak.modules.billing.domain.enums import CreditSource, DeductionReason
-from sootak.modules.billing.domain.ports import PaymentInitiationResult
+from sootak.modules.billing.domain.ports import PaymentGatewayPort, PaymentInitiationResult
 from sootak.modules.billing.infrastructure.models import SubscriptionModel, TransactionModel
 from sootak.modules.transcription.infrastructure.models import UserModel
 from tests.factories.billing_factories import (
@@ -157,8 +157,8 @@ async def ctx(
     def _payment_service_factory(session: AsyncSession):
         return build_payment_service(
             session,
-            zarinpal_adapter=zarinpal,
-            bale_wallet_adapter=bale_wallet,
+            zarinpal_adapter=cast(PaymentGatewayPort, zarinpal),
+            bale_wallet_adapter=cast(PaymentGatewayPort, bale_wallet),
         )
 
     monkeypatch.setattr(miniapp_billing, "build_payment_service", _payment_service_factory)
@@ -364,6 +364,7 @@ async def test_bale_wallet_initiate_uses_real_chat_id(ctx: _Ctx) -> None:
 
     # The invoice request carried the caller's REAL chat id, not 0.
     assert len(ctx.bale_wallet.requests) == 1
+    assert ctx.bale_wallet.requests[0].metadata is not None
     assert ctx.bale_wallet.requests[0].metadata["chat_id"] == int(ctx.bale_uid)
 
 

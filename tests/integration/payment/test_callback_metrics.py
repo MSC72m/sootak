@@ -5,6 +5,8 @@ no longer silently swallows exceptions: an error emits an ``outcome=error``
 metric and surfaces a trace id, rather than a generic silent redirect.
 """
 
+from typing import Any, cast
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
@@ -30,10 +32,10 @@ class _FakePaymentService:
         self._result = result
         self._exc = exc
 
-    async def verify_zarinpal_callback(self, *, authority: str, status: str) -> dict:
+    async def verify_zarinpal_callback(self, *, authority: str, status: str) -> dict[str, Any]:
         if self._exc is not None:
             raise self._exc
-        return self._result
+        return cast(dict[str, Any], self._result)
 
 
 def _client(monkeypatch, *, service: _FakePaymentService) -> tuple[TestClient, _FakeMetricsStore]:

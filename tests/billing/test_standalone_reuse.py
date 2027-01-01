@@ -21,11 +21,14 @@ event publisher, and the un-owned payment gateway) — behavior over mocks.
 from __future__ import annotations
 
 import asyncio
+
+# The ENTIRE dependency on billing is this single public-surface import.
 from datetime import UTC, datetime
 import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 import uuid
 
@@ -34,7 +37,6 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-# The ENTIRE dependency on billing is this single public-surface import.
 from sootak.modules.billing import (
     BillingConfig,
     BillingService,
@@ -46,6 +48,10 @@ from sootak.modules.billing import (
     PaymentService,
     PaymentVerificationResult,
 )
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Iterator
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration]
@@ -141,7 +147,7 @@ async def _run_maintenance(admin_dsn: str, statement: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def standalone_billing_dsn(postgres_container) -> str:
+def standalone_billing_dsn(postgres_container) -> Iterator[str]:
     """Create a brand-new DB and migrate it with the billing module's own env.
 
     Returns the asyncpg DSN of a database whose ONLY schema comes from
@@ -189,7 +195,7 @@ def standalone_billing_dsn(postgres_container) -> str:
 
 
 @pytest_asyncio.fixture
-async def reuse_session_maker(standalone_billing_dsn: str):
+async def reuse_session_maker(standalone_billing_dsn: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_async_engine(standalone_billing_dsn, pool_size=5, max_overflow=5)
     try:
         yield async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)

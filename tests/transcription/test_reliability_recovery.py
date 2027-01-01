@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
+from sootak.modules.transcription.application.contracts import (
+    QueuePublisherPort,
+    TranscriptionRepository,
+    WorkerStoragePort,
+    WorkerTranscriptionRepository,
+)
 from sootak.modules.transcription.application.errors import RetryableWorkerError
 from sootak.modules.transcription.application.schemas import GetTranscriptionResponse
 from sootak.modules.transcription.application.transcription_service import TranscriptionService
@@ -12,6 +19,7 @@ from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.failures import FailureCause
 from sootak.modules.transcription.domain.value_objects import RecoverableChunk
+from sootak.platform.asr.contracts import AsrAdapter
 from sootak.platform.queue.contracts import ChunkPayload, MessageEnvelope, MessageType
 
 
@@ -96,7 +104,7 @@ class _Publisher:
 async def test_get_status_requeues_stale_chunks_when_queue_work_is_missing() -> None:
     repository = _RecoveryRepo()
     publisher = _Publisher()
-    service = TranscriptionService(repository=repository, queue_publisher=publisher, cache=None)
+    service = TranscriptionService(repository=cast(TranscriptionRepository, repository), queue_publisher=cast(QueuePublisherPort, publisher), cache=None)
 
     response = await service.get_status("trn_1")
 
@@ -193,9 +201,9 @@ class _Storage:
 async def test_chunk_worker_keeps_retryable_failures_out_of_terminal_state() -> None:
     repository = _RetryableChunkRepo()
     service = TranscribeChunkWorkerService(
-        repository=repository,
-        storage=_Storage(),
-        asr_adapter=_TimeoutAsr(),
+        repository=cast(WorkerTranscriptionRepository, repository),
+        storage=cast(WorkerStoragePort, _Storage()),
+        asr_adapter=cast(AsrAdapter, _TimeoutAsr()),
         publisher=None,
     )
     envelope = MessageEnvelope(

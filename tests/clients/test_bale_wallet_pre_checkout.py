@@ -233,7 +233,7 @@ async def _fake_bale_runtime() -> AsyncIterator[tuple[Bot, dict[str, list]]]:
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base_url = f"http://127.0.0.1:{port}"
     server = TelegramAPIServer(
         base=f"{base_url}/bot{{token}}/{{method}}",

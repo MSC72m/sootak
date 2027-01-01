@@ -25,6 +25,7 @@ follows the same entitlement + reservation path as the other AI features.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 import pytest_asyncio
@@ -45,6 +46,7 @@ from sootak.modules.billing.infrastructure.models import (
     PlanModel,
     SubscriptionModel,
 )
+from sootak.modules.intelligence.application.generators import ChaptersGenerator, SummaryGenerator
 from sootak.modules.intelligence.application.schemas import (
     ChapterItem,
     ChaptersModelOutput,
@@ -275,10 +277,10 @@ def _worker(session: AsyncSession, *, generator_kind: str, failing: bool = False
     return IntelligenceRunWorkerService(
         intelligence_repository=SqlAlchemyIntelligenceRepository(session),
         transcription_repository=SqlAlchemyTranscriptionRepository(session),
-        summary_generator=summary,
+        summary_generator=cast(SummaryGenerator, summary),
         tasks_generator=tasks,
         translation_generator=translation,
-        chapters_generator=chapters,
+        chapters_generator=cast(ChaptersGenerator, chapters),
         billing_service=build_billing_service(session),
     )
 

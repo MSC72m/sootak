@@ -447,6 +447,7 @@ async def test_zarinpal_purchase_journey_credits_exactly_once(journey: _Journey)
     # Credits landed exactly once and the transaction is COMPLETED with a ref_id.
     async with journey.session_maker() as session:
         txn = await session.get(TransactionModel, transaction_id)
+        assert txn is not None
         assert txn.status == TransactionStatus.COMPLETED.value
         assert txn.ref_id == f"REF-{authority}"
         ledger = (
@@ -503,6 +504,7 @@ async def test_zarinpal_cancel_journey_credits_nothing(journey: _Journey) -> Non
 
     async with journey.session_maker() as session:
         txn = await session.get(TransactionModel, body["transaction_id"])
+        assert txn is not None
         assert txn.status == TransactionStatus.FAILED.value
         ledger = (
             await session.execute(
@@ -531,7 +533,9 @@ async def test_bale_wallet_invoice_uses_real_chat_id(journey: _Journey) -> None:
     assert resp.json()["status"] == "invoice_sent"
 
     assert len(journey.bale_wallet.initiations) == 1
-    assert journey.bale_wallet.initiations[0].metadata["chat_id"] == uid
+    initiation_metadata = journey.bale_wallet.initiations[0].metadata
+    assert initiation_metadata is not None
+    assert initiation_metadata["chat_id"] == uid
 
 
 # --------------------------------------------------------------------------- #

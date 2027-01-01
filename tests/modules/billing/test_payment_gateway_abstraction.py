@@ -11,8 +11,13 @@ When the fix is implemented, this same test will PASS, confirming the expected b
 """
 
 import inspect
+from typing import TYPE_CHECKING, cast
 
 import pytest
+
+
+if TYPE_CHECKING:
+    from sootak.modules.billing.domain.ports import PaymentGatewayPort
 
 
 class TestBugCondition:
@@ -141,7 +146,6 @@ class TestBugCondition:
         # Try to create a mock adapter that implements the protocol
         # without inheriting from concrete adapter classes
         try:
-            from sootak.modules.billing.domain.ports import PaymentGatewayPort
 
             # Create a simple mock adapter
             class MockPaymentAdapter:
@@ -189,7 +193,7 @@ class TestBugCondition:
                     # Fixed code path - should work
                     PaymentService(
                         session=None,  # type: ignore
-                        payment_gateways={"mock_gateway": mock_adapter},
+                        payment_gateways=cast("dict[str, PaymentGatewayPort]", {"mock_gateway": mock_adapter}),
                         config=billing_config(),
                         clock=billing_clock(),
                         id_generator=billing_id_generator(),

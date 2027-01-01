@@ -419,7 +419,7 @@ def create_expired_subscription(
 
 def create_completed_transaction(
     user_id: str = "bale:123456",
-    plan_id: str = "plan_basic",
+    plan_id: str | None = "plan_basic",
     amount_toman: int = 50000,
     credits_added: int = 1000,
 ) -> TransactionModel:

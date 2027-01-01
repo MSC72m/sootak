@@ -734,10 +734,9 @@ class SqlAlchemyTranscriptionRepository:
                 transcription.progress_percentage = transcription_progress_for_status(
                     TranscriptionStatus.FAILED
                 )
-                transcription.failure_cause = _empty_transcript_failure_cause(chunks)
-                transcription.failure_message = _empty_transcript_failure_message(
-                    transcription.failure_cause
-                )
+                failure_cause = _empty_transcript_failure_cause(chunks)
+                transcription.failure_cause = failure_cause
+                transcription.failure_message = _empty_transcript_failure_message(failure_cause)
                 transcription.raw_complete_text = None
                 transcription.completed_at = utcnow()
                 return
@@ -1109,11 +1108,9 @@ def _empty_transcript_failure_cause(
     for chunk in chunks:
         if not chunk.quality_metadata:
             continue
-        try:
-            metadata = json.loads(chunk.quality_metadata)
-            decision = metadata.get("speech_gate", {}).get("decision")
-        except (AttributeError, TypeError, json.JSONDecodeError):
-            continue
+        metadata = parse_json_object(chunk.quality_metadata)
+        speech_gate = metadata.get("speech_gate")
+        decision = speech_gate.get("decision") if isinstance(speech_gate, dict) else None
         if isinstance(decision, str):
             decisions.append(decision)
     if decisions and all(decision == "insufficient_speech" for decision in decisions):

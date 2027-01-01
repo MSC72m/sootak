@@ -721,6 +721,8 @@ async def _rebuild_outputs(
             )
             if "txt" in fmts:
                 write_txt(existing_fa, fa_full)
+        assert srt_path is not None
+        assert vtt_path is not None
         fa_srt = srt_path.with_name(f"{stem}.{target}.srt") if "srt" in fmts else None
         fa_vtt = vtt_path.with_name(f"{stem}.{target}.vtt") if "vtt" in fmts else None
         fa_json = out_dir / f"{stem}.{target}.json" if "json" in fmts else None
@@ -1400,6 +1402,8 @@ async def amain(args: argparse.Namespace) -> int:
             )
             if "txt" in fmts:
                 write_txt(existing_fa, fa_full)
+        assert srt_path is not None
+        assert vtt_path is not None
         fa_srt = srt_path.with_name(f"{stem}.{target}.srt") if "srt" in fmts else None
         fa_vtt = vtt_path.with_name(f"{stem}.{target}.vtt") if "vtt" in fmts else None
         fa_json = out_dir / f"{stem}.{target}.json" if "json" in fmts else None

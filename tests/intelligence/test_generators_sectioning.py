@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -12,19 +12,33 @@ from sootak.modules.intelligence.application.generators import (
     TranslationGenerator,
 )
 from sootak.modules.intelligence.domain.enums import SummaryMode
-from sootak.platform.ai_client import AssistantTurn
+from sootak.platform.ai_client import AIClient, AssistantTurn
 from sootak.platform.text import TranscriptSectioner
 from sootak.platform.text.tokenization import HeuristicTokenCounter
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Sequence
+
+    from sootak.platform.ai_client import ChatMessage, StreamChunk, ToolSpec
 
 
 _MARKERS = ("SECTION_A", "SECTION_B", "SECTION_C")
 
 
-class _SectionAwareAiClient:
+class _SectionAwareAiClient(AIClient):
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    async def run(self, *, messages: tuple[Any, ...], response_format: type, **_: object) -> AssistantTurn:
+    async def run(
+        self,
+        *,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec] = (),
+        response_format: Any | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> AssistantTurn:
         system = messages[0].content or ""
         user = messages[1].content or ""
         self.calls.append((system, user))
@@ -35,19 +49,29 @@ class _SectionAwareAiClient:
             return AssistantTurn(
                 content=json.dumps({"text": f"reduced {' '.join(reduced_markers)}"})
             )
-        if response_format.__name__ == "SummaryModelOutput":
+        if getattr(response_format, "__name__", "") == "SummaryModelOutput":
             return AssistantTurn(content=json.dumps({"text": f"summary {marker}"}))
-        if response_format.__name__ == "TasksModelOutput":
+        if getattr(response_format, "__name__", "") == "TasksModelOutput":
             return AssistantTurn(content=json.dumps({"tasks": [{"title": f"task {marker}"}]}))
-        if response_format.__name__ == "TranslationModelOutput":
+        if getattr(response_format, "__name__", "") == "TranslationModelOutput":
             return AssistantTurn(content=json.dumps({"text": f"translation {marker}"}))
-        if response_format.__name__ == "ChaptersModelOutput":
+        if getattr(response_format, "__name__", "") == "ChaptersModelOutput":
             return AssistantTurn(
                 content=json.dumps(
                     {"chapters": [{"title": f"chapter {marker}", "content": marker}]}
                 )
             )
         raise AssertionError(f"unexpected response model {response_format!r}")
+
+    async def stream(
+        self,
+        *,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec] = (),
+        response_format: Any | None = None,
+    ) -> AsyncIterator[StreamChunk]:
+        raise NotImplementedError
+        yield  # pragma: no cover
 
 
 def _sectioner() -> TranscriptSectioner:

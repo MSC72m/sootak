@@ -1,10 +1,13 @@
 from types import SimpleNamespace
+from typing import Any, cast
 
 from aiogram.exceptions import TelegramNetworkError
+from aiogram.types import Message
 import pytest
 
 from sootak.modules.clients.bale import ingress as bale_ingress
 from sootak.modules.clients.bale.ingress import _dispatcher, _resolve_filename
+from sootak.modules.clients.bale.worker_services import BaleCommandService
 
 
 class _FakeCommandService:
@@ -33,7 +36,7 @@ class _FakeCommandService:
 
 
 def test_dispatcher_registers_handlers() -> None:
-    dp = _dispatcher(_FakeCommandService())
+    dp = _dispatcher(cast(BaleCommandService, _FakeCommandService()))
     assert len(dp.message.handlers) >= 5
     assert len(dp.callback_query.handlers) >= 2
 
@@ -55,9 +58,9 @@ def test_resolve_filename_prefers_voice_then_audio_document() -> None:
         document=SimpleNamespace(file_name="d.bin", file_unique_id="d1"),
     )
 
-    assert _resolve_filename(voice_msg) == "voice_v1.ogg"
-    assert _resolve_filename(audio_msg) == "a.ogg"
-    assert _resolve_filename(doc_msg) == "d.bin"
+    assert _resolve_filename(cast(Message, voice_msg)) == "voice_v1.ogg"
+    assert _resolve_filename(cast(Message, audio_msg)) == "a.ogg"
+    assert _resolve_filename(cast(Message, doc_msg)) == "d.bin"
 
 
 @pytest.mark.asyncio
@@ -81,7 +84,7 @@ async def test_run_ingress_retries_after_transient_network_failure(
             del bot, kwargs
             self.__class__.calls += 1
             if self.__class__.calls == 1:
-                raise TelegramNetworkError(method="getMe", message="boom")
+                raise TelegramNetworkError(method=cast(Any, "getMe"), message="boom")
             events.append("polling_success")
 
     class _FakeBroker:

@@ -49,6 +49,8 @@ class _FakeClient(AIClient):
         messages: Sequence[ChatMessage],
         tools: Sequence[ToolSpec] = (),
         response_format: Any | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> AssistantTurn:
         self.calls.append(_CallRecord(messages=list(messages), tools=list(tools)))
         return self.responses.pop(0)

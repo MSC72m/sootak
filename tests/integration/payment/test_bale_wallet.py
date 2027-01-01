@@ -55,17 +55,21 @@ async def test_user(db_session: AsyncSession) -> UserModel:
 @pytest.fixture
 async def basic_plan(db_session: AsyncSession) -> PlanModel:
     """Create a basic plan."""
-    return await db_session.scalar(
+    plan = await db_session.scalar(
         select(PlanModel).where(PlanModel.id == "plan_basic")
     )
+    assert plan is not None
+    return plan
 
 
 @pytest.fixture
 async def pro_plan(db_session: AsyncSession) -> PlanModel:
     """Create a pro plan."""
-    return await db_session.scalar(
+    plan = await db_session.scalar(
         select(PlanModel).where(PlanModel.id == "plan_pro")
     )
+    assert plan is not None
+    return plan
 
 
 @pytest.fixture
@@ -116,6 +120,7 @@ class TestBaleWalletInvoiceCreation:
         # Verify transaction was created
         transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(result["transaction_id"])
+        assert transaction is not None
         assert transaction is not None
         assert transaction.user_id == test_user.id
         assert transaction.plan_id == basic_plan.id
@@ -255,6 +260,7 @@ class TestBaleWalletSuccessfulPayment:
         # Verify transaction was completed
         transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(transaction_id)
+        assert transaction is not None
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
 
@@ -313,6 +319,7 @@ class TestBaleWalletPaymentIdempotency:
         # Verify only one completion occurred
         transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(transaction_id)
+        assert transaction is not None
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
 
@@ -429,6 +436,7 @@ class TestBaleWalletPaymentIntegration:
         # Step 4: Verify transaction is completed
         transaction_repo = build_transaction_repository(db_session)
         transaction = await transaction_repo.get_transaction(transaction_id)
+        assert transaction is not None
         assert transaction.status == TransactionStatus.COMPLETED
         assert transaction.completed_at is not None
 
@@ -467,6 +475,7 @@ class TestBaleWalletPaymentIntegration:
             # Verify transaction has correct plan
             transaction_repo = build_transaction_repository(db_session)
             transaction = await transaction_repo.get_transaction(transaction_id)
+            assert transaction is not None
             assert transaction.plan_id == plan.id
             assert transaction.amount_toman == plan.price_toman
 

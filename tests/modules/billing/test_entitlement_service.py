@@ -373,6 +373,7 @@ class TestEntitlementServiceGetUserPlan:
 
                 plan = await service.get_user_plan("user_123")
 
+                assert plan is not None
                 assert plan['tier'] == PlanTier.BASIC.value
                 assert plan['credits'] == 500
                 assert plan['features']["ai_summary"] is False

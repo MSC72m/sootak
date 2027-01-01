@@ -114,6 +114,7 @@ class TestConstantTimeComparison:
         request_bad = CredentialValidationRequest(credentials=init_data_bad)
         result_bad = await bale_adapter.validate_credentials(request_bad)
         assert result_bad.valid is False
+        assert result_bad.error_message is not None
         assert "signature" in result_bad.error_message.lower()
 
     @pytest.mark.security
@@ -192,6 +193,7 @@ class TestTokenHashing:
         )
 
         assert result.success is True
+        assert result.user_data is not None
         token = result.user_data.get("token")
         assert token is not None
 
@@ -270,9 +272,11 @@ class TestJWTSignatureVerification:
         )
 
         assert result.success is True
+        assert result.user_data is not None
         token = result.user_data.get("token")
 
         # Try to decode with wrong secret
+        assert token is not None
         with pytest.raises(jwt.InvalidSignatureError):
             jwt.decode(
                 token,
@@ -324,9 +328,11 @@ class TestJWTSignatureVerification:
         )
 
         assert result.success is True
+        assert result.user_data is not None
         token = result.user_data.get("token")
 
         # Tamper with token (change a character in the payload)
+        assert token is not None
         parts = token.split(".")
         assert len(parts) == 3
 
@@ -392,6 +398,7 @@ class TestExpiredTokenRejection:
         )
 
         assert result.success is True
+        assert result.user_data is not None
         result.user_data.get("token")
 
         # Create an expired token manually
@@ -449,6 +456,7 @@ class TestInvalidSignatureRejection:
         result = await bale_adapter.validate_credentials(request)
 
         assert result.valid is False
+        assert result.error_message is not None
         assert "signature" in result.error_message.lower()
 
     @pytest.mark.security
@@ -516,6 +524,7 @@ class TestReplayAttackPrevention:
         result = await bale_adapter.validate_credentials(request)
 
         assert result.valid is False
+        assert result.error_message is not None
         assert "expired" in result.error_message.lower()
 
     @pytest.mark.security

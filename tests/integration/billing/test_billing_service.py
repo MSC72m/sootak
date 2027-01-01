@@ -327,6 +327,7 @@ class TestTransactionOperations:
         stmt = select(TransactionModel).where(TransactionModel.id == transaction.id)
         result = await db_session.execute(stmt)
         updated = result.scalar_one_or_none()
+        assert updated is not None
 
         assert updated.status == "completed"
 
@@ -445,6 +446,7 @@ class TestPlanAndSubscriptionOperations:
         stmt = select(SubscriptionModel).where(SubscriptionModel.id == subscription.id)
         result = await db_session.execute(stmt)
         updated = result.scalar_one_or_none()
+        assert updated is not None
 
         assert updated.status == "expired"
 
