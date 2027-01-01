@@ -22,9 +22,7 @@ if TYPE_CHECKING:
     from sootak.platform.text import TranscriptSectioner
 
 
-ResultMerger = Callable[
-    [type[BaseModel], list[BaseModel], dict[str, object]], Awaitable[BaseModel]
-]
+ResultMerger = Callable[[type[BaseModel], list[BaseModel], dict[str, object]], Awaitable[BaseModel]]
 
 
 class FeatureGenerator:
@@ -87,7 +85,6 @@ class FeatureGenerator:
                     prompt_key=prompt_key,
                     response_model=response_model,
                     transcript=section.text,
-                    section_index=section.index,
                     leading_context=section.leading_context,
                     template_vars=dict(template_vars),
                 )
@@ -100,11 +97,9 @@ class FeatureGenerator:
         prompt_key: str,
         response_model: type[BaseModel],
         transcript: str,
-        section_index: int | None = None,
         leading_context: str | None = None,
         template_vars: dict[str, object],
     ) -> BaseModel:
-        del section_index
         system = self._prompts.get_system(prompt_key)
         user_transcript = transcript
         if leading_context:
@@ -192,7 +187,9 @@ class SummaryGenerator:
         # through the same effective token budget, so even 18-hour transcripts
         # never create an unbounded final prompt.
         for _ in range(8):
-            summary_text = "\n\n".join(result.text.strip() for result in current if result.text.strip())
+            summary_text = "\n\n".join(
+                result.text.strip() for result in current if result.text.strip()
+            )
             if not summary_text:
                 return SummaryModelOutput(text="")
             section_texts = (
@@ -296,7 +293,9 @@ class TranslationGenerator:
         del template_vars
         if response_model is not TranslationModelOutput:
             raise ValueError("translation merger received an unexpected response model")
-        translations = [result.text for result in results if isinstance(result, TranslationModelOutput)]
+        translations = [
+            result.text for result in results if isinstance(result, TranslationModelOutput)
+        ]
         if len(translations) != len(results):
             raise ValueError("translation merger received an unexpected result")
         text = self._sectioner.merge(translations) if self._sectioner else "\n\n".join(translations)
@@ -369,7 +368,11 @@ async def _merge_chapters(
         if not isinstance(result, ChaptersModelOutput):
             raise ValueError("chapter merger received an unexpected result")
         for chapter in result.chapters:
-            key = (chapter.title.casefold().strip(), chapter.content.casefold().strip(), chapter.timestamp_sec)
+            key = (
+                chapter.title.casefold().strip(),
+                chapter.content.casefold().strip(),
+                chapter.timestamp_sec,
+            )
             if key not in seen:
                 seen.add(key)
                 # Keep provider timestamps unchanged: section-local timestamps

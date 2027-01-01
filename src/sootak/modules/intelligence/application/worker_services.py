@@ -1,5 +1,4 @@
 import logging
-from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
@@ -17,7 +16,9 @@ from sootak.modules.intelligence.application.generators import (
     TasksGenerator,
     TranslationGenerator,
 )
+from sootak.modules.intelligence.domain.entities import IntelligenceRun
 from sootak.modules.intelligence.domain.enums import (
+    TRANSLATION_LANGUAGES,
     IntelligenceOutputType,
     IntelligenceRunStatus,
     SummaryMode,
@@ -57,7 +58,7 @@ class IntelligenceRunWorkerService:
 
     async def _load_processing_run(
         self, envelope: MessageEnvelope, payload: IntelligenceRunPayload
-    ) -> Any | None:
+    ) -> IntelligenceRun | None:
         """Fetch the run and claim it for processing (``None`` = caller returns)."""
         run = await self._intelligence_repository.get_run(payload.ai_run_id)
         if run is None:
@@ -73,7 +74,9 @@ class IntelligenceRunWorkerService:
             return None
         return run
 
-    async def _reserve_or_fail(self, run: Any, reservation_id: str) -> tuple[bool, bool]:
+    async def _reserve_or_fail(
+        self, run: IntelligenceRun, reservation_id: str
+    ) -> tuple[bool, bool]:
         """Reserve estimated credits. Returns ``(proceed, reserved)``.
 
         ``proceed`` is False when insufficient credits already marked the run
@@ -97,7 +100,9 @@ class IntelligenceRunWorkerService:
             return False, False
         return True, True
 
-    async def _release_reservation(self, reservation_id: str, reserved: bool, *, suppress_errors: bool = False) -> None:
+    async def _release_reservation(
+        self, reservation_id: str, reserved: bool, *, suppress_errors: bool = False
+    ) -> None:
         if not reserved:
             return
         if suppress_errors:
@@ -166,13 +171,19 @@ class IntelligenceRunWorkerService:
             raise ValueError("transcript text is empty")
         return transcript
 
-    async def _gen_summary(self, transcript: str, payload: IntelligenceRunPayload) -> tuple[str, dict[str, object]]:
+    async def _gen_summary(
+        self, transcript: str, payload: IntelligenceRunPayload
+    ) -> tuple[str, dict[str, object]]:
         if self._summary_generator is None:
             raise ValueError("summary generator not configured")
-        output = await self._summary_generator.generate(transcript=transcript, mode=SummaryMode(payload.mode))
+        output = await self._summary_generator.generate(
+            transcript=transcript, mode=SummaryMode(payload.mode)
+        )
         return output.text.strip(), {}
 
-    async def _gen_tasks(self, transcript: str, _payload: IntelligenceRunPayload) -> tuple[str, dict[str, object]]:
+    async def _gen_tasks(
+        self, transcript: str, _payload: IntelligenceRunPayload
+    ) -> tuple[str, dict[str, object]]:
         if self._tasks_generator is None:
             raise ValueError("tasks generator not configured")
         output = await self._tasks_generator.generate(transcript=transcript)
@@ -180,13 +191,13 @@ class IntelligenceRunWorkerService:
         text = "\n".join(f"- {task}" for task in flat)
         return text, {"tasks": flat, "structured_tasks": structured}
 
-    async def _gen_translation(self, transcript: str, payload: IntelligenceRunPayload) -> tuple[str, dict[str, object]]:
+    async def _gen_translation(
+        self, transcript: str, payload: IntelligenceRunPayload
+    ) -> tuple[str, dict[str, object]]:
         if self._translation_generator is None:
             raise ValueError("translation generator not configured")
         # Pass the human language name, not the bare code: «Translate into
         # tr» is ambiguous garbage-in for the model.
-        from sootak.modules.intelligence import TRANSLATION_LANGUAGES
-
         output = await self._translation_generator.generate(
             transcript=transcript,
             target_language=payload.mode,
@@ -194,7 +205,9 @@ class IntelligenceRunWorkerService:
         )
         return output.text.strip(), {}
 
-    async def _gen_chapters(self, transcript: str, _payload: IntelligenceRunPayload) -> tuple[str, dict[str, object]]:
+    async def _gen_chapters(
+        self, transcript: str, _payload: IntelligenceRunPayload
+    ) -> tuple[str, dict[str, object]]:
         if self._chapters_generator is None:
             raise ValueError("chapters generator not configured")
         output = await self._chapters_generator.generate(transcript=transcript)
@@ -219,7 +232,7 @@ class IntelligenceRunWorkerService:
         if handler is None:
             raise ValueError(f"unsupported intelligence output type: {payload.output_type}")
         text, extra_meta = await handler(transcript, payload)
-        metadata: dict[str, Any] = {
+        metadata: dict[str, object] = {
             "schema_version": 2,
             "output_type": payload.output_type.value,
             "mode": payload.mode,
