@@ -109,56 +109,71 @@ class AsrCallLimiter(BaseLimiter):
 
             await self._record_global_reserve("fallback_local")
 
-            rpm = max(1, int(limits.requests_per_minute * self._settings.asr_rate_limit_safety_factor))
-            tpm = max(1, int(limits.tokens_per_minute * self._settings.asr_rate_limit_safety_factor))
-            burst_requests = max(1, limits.burst_requests)
-
-            wait_seconds = 0.0
-            async with self._state_lock:
-                now = time.monotonic()
-                elapsed = max(0.0, now - self._last_refill_at)
-
-                request_refill_per_sec = rpm / 60.0
-                token_refill_per_sec = tpm / 60.0
-
-                if not self._initialized:
-                    self._request_balance = float(burst_requests)
-                    self._token_balance = float(tpm)
-                    self._initialized = True
-
-                self._request_balance = min(
-                    float(burst_requests),
-                    self._request_balance + elapsed * request_refill_per_sec,
-                )
-                self._token_balance = min(float(tpm), self._token_balance + elapsed * token_refill_per_sec)
-                self._last_refill_at = now
-
-                needed_tokens = float(max(1, min(estimated_tokens, tpm)))
-                has_request = self._request_balance >= 1.0
-                has_tokens = self._token_balance >= needed_tokens
-                if has_request and has_tokens:
-                    self._request_balance -= 1.0
-                    self._token_balance -= needed_tokens
-                    return
-
-                wait_for_request = (
-                    (1.0 - self._request_balance) / request_refill_per_sec
-                    if not has_request
-                    else 0.0
-                )
-                wait_for_tokens = (
-                    (needed_tokens - self._token_balance) / token_refill_per_sec
-                    if not has_tokens
-                    else 0.0
-                )
-                wait_seconds = max(wait_for_request, wait_for_tokens, 0.05)
-                await self._metrics_store.record(
-                    metric_name="asr_local_wait_s",
-                    value=wait_seconds,
-                    tags={"provider": self._provider},
-                )
+            wait_seconds = await self._consume_local_budget(
+                limits=limits, estimated_tokens=estimated_tokens
+            )
+            if wait_seconds is None:
+                return
 
             await asyncio.sleep(wait_seconds)
+
+    async def _consume_local_budget(
+        self, *, limits: AsrProviderLimits, estimated_tokens: int
+    ) -> float | None:
+        """Try to consume local budget under the state lock.
+
+        Returns ``None`` when budget was consumed (caller returns), otherwise
+        the seconds to wait before retrying (caller sleeps outside the lock).
+        The ``asr_local_wait_s`` metric is recorded inside the lock, as before.
+        """
+        rpm = max(1, int(limits.requests_per_minute * self._settings.asr_rate_limit_safety_factor))
+        tpm = max(1, int(limits.tokens_per_minute * self._settings.asr_rate_limit_safety_factor))
+        burst_requests = max(1, limits.burst_requests)
+
+        async with self._state_lock:
+            now = time.monotonic()
+            elapsed = max(0.0, now - self._last_refill_at)
+
+            request_refill_per_sec = rpm / 60.0
+            token_refill_per_sec = tpm / 60.0
+
+            if not self._initialized:
+                self._request_balance = float(burst_requests)
+                self._token_balance = float(tpm)
+                self._initialized = True
+
+            self._request_balance = min(
+                float(burst_requests),
+                self._request_balance + elapsed * request_refill_per_sec,
+            )
+            self._token_balance = min(float(tpm), self._token_balance + elapsed * token_refill_per_sec)
+            self._last_refill_at = now
+
+            needed_tokens = float(max(1, min(estimated_tokens, tpm)))
+            has_request = self._request_balance >= 1.0
+            has_tokens = self._token_balance >= needed_tokens
+            if has_request and has_tokens:
+                self._request_balance -= 1.0
+                self._token_balance -= needed_tokens
+                return None
+
+            wait_for_request = (
+                (1.0 - self._request_balance) / request_refill_per_sec
+                if not has_request
+                else 0.0
+            )
+            wait_for_tokens = (
+                (needed_tokens - self._token_balance) / token_refill_per_sec
+                if not has_tokens
+                else 0.0
+            )
+            wait_seconds = max(wait_for_request, wait_for_tokens, 0.05)
+            await self._metrics_store.record(
+                metric_name="asr_local_wait_s",
+                value=wait_seconds,
+                tags={"provider": self._provider},
+            )
+            return wait_seconds
 
     async def _reserve_global_budget(
         self,

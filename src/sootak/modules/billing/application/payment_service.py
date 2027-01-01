@@ -1016,7 +1016,7 @@ class PaymentService:
 
     async def _require_active_or_grace_subscription(self, user_id: str) -> Subscription:
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if subscription is None or not subscription.is_active_or_in_grace():
+        if subscription is None or not subscription.is_active_or_in_grace(now=self._clock.now()):
             raise SubscriptionRequiredError("An active or grace subscription is required")
         return subscription
 
@@ -1085,7 +1085,7 @@ class PaymentService:
                 existing.id,
             )
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if subscription and subscription.is_active_or_in_grace():
+        if subscription and subscription.is_active_or_in_grace(now=self._clock.now()):
             current = await self._plan_repo.get_plan(subscription.plan_id)
             if current and _PLAN_TIER_RANK[plan.tier] < _PLAN_TIER_RANK[current.tier]:
                 raise DowngradeNotAllowedError(current.tier, plan.tier)
@@ -1112,7 +1112,7 @@ class PaymentService:
             return "activated", expires_at
         current = await self._plan_repo.get_plan(existing.plan_id)
         same_tier = current is not None and current.tier == plan.tier
-        if same_tier and existing.is_active():
+        if same_tier and existing.is_active(now=self._clock.now()):
             expires_at = max(existing.expires_at or now, now) + validity
             action = "renewed"
         elif (
