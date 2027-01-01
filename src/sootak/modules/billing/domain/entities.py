@@ -117,6 +117,9 @@ class Subscription:
             return False
         return datetime.now(UTC) < self.grace_period_until
 
+    def is_active_or_in_grace(self) -> bool:
+        return self.is_active() or self.is_in_grace_period()
+
     def should_expire(self) -> bool:
         """Check if subscription should be expired."""
         if self.expires_at is None:

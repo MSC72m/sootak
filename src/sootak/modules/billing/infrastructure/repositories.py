@@ -1,6 +1,6 @@
 """Repositories for billing module."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 import logging
 from typing import Any
 
@@ -45,6 +45,17 @@ from sootak.modules.billing.infrastructure.models import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_updates(
+    row: Any, updates: dict[str, Any], *, status_type: type[Any] | None = None
+) -> None:
+    for key, value in updates.items():
+        if hasattr(row, key):
+            if status_type is not None and key == "status" and isinstance(value, status_type):
+                setattr(row, key, value.value)
+            else:
+                setattr(row, key, value)
 
 
 class BillingRepository:
@@ -132,6 +143,12 @@ class BillingRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def _lock_balance_row_or_raise(self, user_id: str) -> CreditBalanceModel:
+        row = await self._lock_balance_row(user_id)
+        if row is None:
+            raise ValueError(f"User {user_id} has no credit balance")
+        return row
+
     async def add_credits(
         self,
         user_id: str,
@@ -162,9 +179,7 @@ class BillingRepository:
 
         # Ensure the row exists, then lock it for the duration of the mutation.
         await self._ensure_balance_row(user_id)
-        row = await self._lock_balance_row(user_id)
-        if row is None:  # pragma: no cover - row was just ensured above
-            raise ValueError(f"User {user_id} has no credit balance")
+        row = await self._lock_balance_row_or_raise(user_id)
 
         # Idempotency: under the row lock, a duplicate key is a no-op.
         if await self.event_already_processed(effective_idempotency_key):
@@ -238,9 +253,7 @@ class BillingRepository:
           ledger/balance/bucket sums stay reconciled.
         * A repeated ``idempotency_key`` applies the deduction exactly once.
         """
-        row = await self._lock_balance_row(user_id)
-        if row is None:
-            raise ValueError(f"User {user_id} has no credit balance")
+        row = await self._lock_balance_row_or_raise(user_id)
 
         # Idempotency: under the row lock, a duplicate key is a no-op.
         if await self.event_already_processed(idempotency_key):
@@ -396,17 +409,6 @@ class BillingRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_reservation(self, reservation_id: str) -> CreditReservation | None:
-        """Return a reservation by its id (idempotency key), or ``None``."""
-        stmt = select(CreditReservationModel).where(
-            CreditReservationModel.idempotency_key == reservation_id
-        )
-        result = await self._session.execute(stmt)
-        row = result.scalar_one_or_none()
-        if row is None:
-            return None
-        return _credit_reservation_to_entity(row)
-
     async def get_stale_held_reservations(self, *, cutoff: datetime) -> list[CreditReservation]:
         """List HELD reservations created before ``cutoff`` (stale-hold sweeper).
 
@@ -458,9 +460,7 @@ class BillingRepository:
             return await self._get_balance_or_raise(user_id)
 
         await self._ensure_balance_row(user_id)
-        row = await self._lock_balance_row(user_id)
-        if row is None:  # pragma: no cover - row was just ensured above
-            raise ValueError(f"User {user_id} has no credit balance")
+        row = await self._lock_balance_row_or_raise(user_id)
 
         available = row.total_credits - row.reserved_credits
         if available < amount:
@@ -523,9 +523,7 @@ class BillingRepository:
         if resv is None:
             raise ValueError(f"Reservation {reservation_id} not found")
 
-        row = await self._lock_balance_row(resv.user_id)
-        if row is None:  # pragma: no cover - reservation implies a balance row
-            raise ValueError(f"User {resv.user_id} has no credit balance")
+        row = await self._lock_balance_row_or_raise(resv.user_id)
 
         # Idempotency: only a held reservation transitions; otherwise no-op.
         if resv.state != ReservationState.HELD.value:
@@ -611,9 +609,7 @@ class BillingRepository:
         if resv is None:
             raise ValueError(f"Reservation {reservation_id} not found")
 
-        row = await self._lock_balance_row(resv.user_id)
-        if row is None:  # pragma: no cover - reservation implies a balance row
-            raise ValueError(f"User {resv.user_id} has no credit balance")
+        row = await self._lock_balance_row_or_raise(resv.user_id)
 
         # Idempotency: only a held reservation transitions; otherwise no-op.
         if resv.state != ReservationState.HELD.value:
@@ -672,22 +668,6 @@ class PlanRepository:
         await self._session.refresh(row)
         return _plan_to_entity(row)
 
-    async def update_plan(self, plan_id: str, updates: dict[str, Any]) -> Plan | None:
-        """Update a plan (admin only)."""
-        row = await self._session.get(PlanModel, plan_id)
-        if row is None:
-            return None
-
-        for key, value in updates.items():
-            if hasattr(row, key):
-                setattr(row, key, value)
-
-        row.updated_at = self._clock.now()
-        await self._session.commit()
-        await self._session.refresh(row)
-        return _plan_to_entity(row)
-
-
 class SubscriptionRepository:
     """Repository for subscription operations."""
 
@@ -741,12 +721,7 @@ class SubscriptionRepository:
         if row is None:
             return None
 
-        for key, value in updates.items():
-            if hasattr(row, key):
-                if key == "status" and isinstance(value, SubscriptionStatus):
-                    setattr(row, key, value.value)
-                else:
-                    setattr(row, key, value)
+        _apply_updates(row, updates, status_type=SubscriptionStatus)
 
         row.updated_at = self._clock.now()
         await self._session.commit()
@@ -768,37 +743,6 @@ class SubscriptionRepository:
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _subscription_to_entity(row) if row is not None else None
-
-    async def get_expiring_subscriptions(self, days_until_expiry: int) -> list[Subscription]:
-        """Get subscriptions expiring within specified days."""
-        cutoff = self._clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        target = cutoff + timedelta(days=days_until_expiry)
-
-        stmt = (
-            select(SubscriptionModel)
-            .where(
-                and_(
-                    SubscriptionModel.status == SubscriptionStatus.ACTIVE.value,
-                    SubscriptionModel.expires_at.isnot(None),
-                    SubscriptionModel.expires_at <= target,
-                    SubscriptionModel.expires_at >= cutoff,
-                )
-            )
-            .order_by(SubscriptionModel.expires_at)
-        )
-        result = await self._session.execute(stmt)
-        rows = result.scalars().all()
-        return [_subscription_to_entity(row) for row in rows]
-
-    async def get_grace_period_subscriptions(self) -> list[Subscription]:
-        """Get subscriptions in grace period."""
-        stmt = select(SubscriptionModel).where(
-            SubscriptionModel.status == SubscriptionStatus.GRACE_PERIOD.value
-        )
-        result = await self._session.execute(stmt)
-        rows = result.scalars().all()
-        return [_subscription_to_entity(row) for row in rows]
-
 
 class TransactionRepository:
     """Repository for payment transaction operations."""
@@ -869,12 +813,7 @@ class TransactionRepository:
         if row is None:
             return None
 
-        for key, value in updates.items():
-            if hasattr(row, key):
-                if key == "status" and isinstance(value, TransactionStatus):
-                    setattr(row, key, value.value)
-                else:
-                    setattr(row, key, value)
+        _apply_updates(row, updates, status_type=TransactionStatus)
 
         row.updated_at = self._clock.now()
         await self._session.commit()
@@ -1136,21 +1075,6 @@ class UsageCostRepository:
         self._session.add(row)
         await self._session.commit()
 
-    async def get_by_reference(
-        self,
-        reference_id: str,
-        feature_type: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Get usage-cost records by reference_id (e.g., transcription_id)."""
-        stmt = select(UsageCostRecordModel).where(
-            UsageCostRecordModel.reference_id == reference_id
-        )
-        if feature_type:
-            stmt = stmt.where(UsageCostRecordModel.feature_type == feature_type)
-        result = await self._session.execute(stmt)
-        rows = result.scalars().all()
-        return [_usage_cost_to_dict(row) for row in rows]
-
     async def get_by_user(
         self,
         user_id: str,
@@ -1202,11 +1126,6 @@ class FxRateRepository:
 
     def __init__(self, session: AsyncSession):
         self._session = session
-
-    async def get_rate(self, currency_code: str) -> float | None:
-        """Get FX rate for a currency (returns rate_to_irr)."""
-        row = await self._session.get(FxRateModel, currency_code)
-        return float(row.rate_to_irr) if row else None
 
     async def set_rate(
         self,

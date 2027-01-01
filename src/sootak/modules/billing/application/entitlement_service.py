@@ -112,15 +112,14 @@ class EntitlementService:
         balance = await self._billing_repo.get_or_create_credit_balance(user_id)
         available_credits = balance.available_credits
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        active_or_grace = subscription is not None and (
-            subscription.is_active() or subscription.is_in_grace_period()
-        )
+        active_or_grace = subscription is not None and subscription.is_active_or_in_grace()
         if not active_or_grace:
-            welcome_can_cover = await self._has_spendable_welcome_credits(
-                user_id, required_credits, available_credits
+            welcome_credits = await self._sum_live_welcome_credits(user_id)
+            welcome_can_cover = self._has_spendable_welcome_credits(
+                welcome_credits, required_credits, available_credits
             )
-            if not welcome_can_cover and await self._balance_is_welcome_only(
-                user_id, available_credits
+            if not welcome_can_cover and self._balance_is_welcome_only(
+                welcome_credits, available_credits
             ):
                 # Pure-trial user whose free credit simply doesn't cover this
                 # file: that's an INSUFFICIENT CREDITS problem (402), not a
@@ -134,7 +133,7 @@ class EntitlementService:
                         "minutes_required": round(duration_minutes, 2),
                     },
                 )
-            if not active_or_grace and not welcome_can_cover:
+            if not welcome_can_cover:
                 raise SubscriptionRequiredError("An active or grace subscription is required")
             # Welcome covers it -> allowed to proceed below.
 
@@ -320,20 +319,18 @@ class EntitlementService:
 
     async def _require_active_or_grace_subscription(self, user_id: str) -> None:
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if subscription is None or not (
-            subscription.is_active() or subscription.is_in_grace_period()
-        ):
+        if subscription is None or not subscription.is_active_or_in_grace():
             raise SubscriptionRequiredError("An active or grace subscription is required")
 
-    async def _has_spendable_welcome_credits(
-        self, user_id: str, required_credits: int, available_credits: int
+    @staticmethod
+    def _has_spendable_welcome_credits(
+        welcome_credits: int, required_credits: int, available_credits: int
     ) -> bool:
         """Whether unexpired welcome buckets can cover this transcription.
 
         ``available_credits`` accounts for active reservations; the source
         buckets establish that this no-subscription spend is welcome-only.
         """
-        welcome_credits = await self._sum_live_welcome_credits(user_id)
         # A trial is valid only while the entire spendable balance is welcome
         # credit. This keeps the later atomic reservation/settlement source-
         # agnostic without ever allowing a mixed paid+welcome balance to spend
@@ -343,11 +340,12 @@ class EntitlementService:
             and available_credits >= required_credits
         )
 
-    async def _balance_is_welcome_only(self, user_id: str, available_credits: int) -> bool:
+    @staticmethod
+    def _balance_is_welcome_only(welcome_credits: int, available_credits: int) -> bool:
         """Whether the whole spendable balance is unexpired welcome credit."""
         if available_credits <= 0:
             return True
-        return int(await self._sum_live_welcome_credits(user_id)) == available_credits
+        return int(welcome_credits) == available_credits
 
     async def _sum_live_welcome_credits(self, user_id: str) -> int:
         return int(

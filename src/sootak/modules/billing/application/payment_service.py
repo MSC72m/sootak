@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any
@@ -54,6 +54,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_PLAN_TIER_RANK = {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}
+
 
 @dataclass(frozen=True)
 class PaymentCompletion:
@@ -66,15 +68,7 @@ class PaymentCompletion:
     action: str | None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "tier": self.tier,
-            "credits_added": self.credits_added,
-            "new_total_balance": self.new_total_balance,
-            "new_available_balance": self.new_available_balance,
-            "expires_at": self.expires_at,
-            "action": self.action,
-        }
+        return asdict(self)
 
 
 class PaymentService:
@@ -368,13 +362,9 @@ class PaymentService:
                 # expected amount (in Rial) before crediting. Fail closed on any
                 # mismatch so a tampered/mismatched callback cannot credit a plan
                 # the user did not fully pay for (Req 6.4).
-                from sootak.modules.billing.infrastructure.payment_adapters import (
-                    TOMAN_TO_RIAL,
-                )
-
-                expected_rial = transaction.amount_toman * TOMAN_TO_RIAL
-                reported_amount = (result.gateway_response or {}).get("amount")
-                if reported_amount is not None and int(reported_amount) != expected_rial:
+                mismatch = self._zarinpal_amount_mismatch(transaction, result.gateway_response)
+                if mismatch is not None:
+                    reported_amount, expected_rial = mismatch
                     logger.error(
                         f"Zarinpal amount_mismatch: transaction={transaction.id}, "
                         f"reported={reported_amount} Rial, expected={expected_rial} Rial"
@@ -808,7 +798,7 @@ class PaymentService:
                 )
                 # Create or update subscription (same atomic unit).
                 completion_action, expires_at = await self._create_or_update_subscription(
-                    user_id=transaction.user_id, plan=plan, transaction_id=transaction.id
+                    user_id=transaction.user_id, plan=plan
                 )
             # Flip status LAST on successful settlements only.
             locked.status = TransactionStatus.COMPLETED.value
@@ -997,13 +987,9 @@ class PaymentService:
         if result.verified:
             # BUG-13 parity: never credit if the gateway-reported paid amount does
             # not match what we expect. Fail closed on mismatch.
-            from sootak.modules.billing.infrastructure.payment_adapters import (
-                TOMAN_TO_RIAL,
-            )
-
-            expected_rial = transaction.amount_toman * TOMAN_TO_RIAL
-            reported_amount = (result.gateway_response or {}).get("amount")
-            if reported_amount is not None and int(reported_amount) != expected_rial:
+            mismatch = self._zarinpal_amount_mismatch(transaction, result.gateway_response)
+            if mismatch is not None:
+                reported_amount, expected_rial = mismatch
                 logger.error(
                     "reconcile amount_mismatch: transaction=%s reported=%s Rial expected=%s Rial",
                     transaction.id,
@@ -1095,11 +1081,23 @@ class PaymentService:
         logger.info("reconcile: transaction %s marked FAILED (%s)", transaction.id, reason)
         return True
 
+    @staticmethod
+    def _zarinpal_amount_mismatch(
+        transaction: Transaction, gateway_response: dict[str, Any] | None
+    ) -> tuple[Any, int] | None:
+        # Lazy import: keeps payment_adapters (and its app-layer deps) out of
+        # the application layer's import graph, as at the original sites.
+        from sootak.modules.billing.infrastructure.payment_adapters import TOMAN_TO_RIAL
+
+        expected_rial = transaction.amount_toman * TOMAN_TO_RIAL
+        reported_amount = (gateway_response or {}).get("amount")
+        if reported_amount is not None and int(reported_amount) != expected_rial:
+            return reported_amount, expected_rial
+        return None
+
     async def _require_active_or_grace_subscription(self, user_id: str) -> Subscription:
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if subscription is None or not (
-            subscription.is_active() or subscription.is_in_grace_period()
-        ):
+        if subscription is None or not subscription.is_active_or_in_grace():
             raise SubscriptionRequiredError("An active or grace subscription is required")
         return subscription
 
@@ -1125,15 +1123,14 @@ class PaymentService:
                 existing.id,
             )
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if subscription and (subscription.is_active() or subscription.is_in_grace_period()):
+        if subscription and subscription.is_active_or_in_grace():
             current = await self._plan_repo.get_plan(subscription.plan_id)
-            ranks = {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}
-            if current and ranks[plan.tier] < ranks[current.tier]:
+            if current and _PLAN_TIER_RANK[plan.tier] < _PLAN_TIER_RANK[current.tier]:
                 raise DowngradeNotAllowedError(current.tier, plan.tier)
         return None
 
     async def _create_or_update_subscription(
-        self, user_id: str, plan: Any, transaction_id: str
+        self, user_id: str, plan: Any
     ) -> tuple[str, datetime | None]:
         now = self._clock.now()
         existing = await self._subscription_repo.get_latest_user_subscription(user_id)
@@ -1158,8 +1155,7 @@ class PaymentService:
             action = "renewed"
         elif (
             current is not None
-            and {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}[plan.tier]
-            > {PlanTier.BASIC: 0, PlanTier.PRO: 1, PlanTier.ENTERPRISE: 2}[current.tier]
+            and _PLAN_TIER_RANK[plan.tier] > _PLAN_TIER_RANK[current.tier]
         ):
             expires_at, action = now + validity, "upgraded"
         else:

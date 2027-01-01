@@ -69,6 +69,10 @@ class BillingService:
             )
 
 
+    def _equivalent_minutes(self, available_credits: int) -> float:
+        cost_per_minute = self._settings.billing_transcription_cost_per_minute
+        return available_credits / cost_per_minute if cost_per_minute > 0 else 0
+
     async def get_credit_balance(self, user_id: str) -> dict[str, Any]:
         """
         Get user's credit balance with minute equivalency.
@@ -78,10 +82,8 @@ class BillingService:
         """
         balance = await self._repository.get_or_create_credit_balance(user_id)
 
-        # Calculate minute equivalency
-        cost_per_minute = self._settings.billing_transcription_cost_per_minute
         available_credits = balance.available_credits
-        equivalent_minutes = available_credits / cost_per_minute if cost_per_minute > 0 else 0
+        equivalent_minutes = self._equivalent_minutes(available_credits)
 
         return {
             "user_id": user_id,
@@ -444,8 +446,7 @@ class BillingService:
         available = balance.available_credits
 
         if available <= threshold:
-            cost_per_minute = self._settings.billing_transcription_cost_per_minute
-            minutes_remaining = available / cost_per_minute if cost_per_minute > 0 else 0
+            minutes_remaining = self._equivalent_minutes(available)
 
             return {
                 "user_id": user_id,
@@ -465,8 +466,7 @@ class BillingService:
         available = balance.available_credits
 
         if available <= threshold:
-            cost_per_minute = self._settings.billing_transcription_cost_per_minute
-            minutes_remaining = available / cost_per_minute if cost_per_minute > 0 else 0
+            minutes_remaining = self._equivalent_minutes(available)
 
             # Emit the event; the composition-root publisher turns a
             # LowBalanceDetected into an actual queued low-balance notification
