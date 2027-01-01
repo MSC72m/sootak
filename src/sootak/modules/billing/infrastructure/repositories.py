@@ -222,16 +222,7 @@ class BillingRepository:
             )
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent transaction inserted the same idempotency_key first;
-            # treat as an idempotent no-op and return the persisted balance.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(user_id)
-        return entity
+        return await self._commit_or_replay(user_id, entity)
 
     async def deduct_credits(
         self,
@@ -295,16 +286,7 @@ class BillingRepository:
         self._session.add(ledger)
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent transaction applied the same idempotency_key first;
-            # treat as an idempotent no-op and return the persisted balance.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(user_id)
-        return entity
+        return await self._commit_or_replay(user_id, entity)
 
     async def _get_balance_or_raise(self, user_id: str) -> CreditBalance:
         """Return the persisted balance or raise if it is missing."""
@@ -312,6 +294,23 @@ class BillingRepository:
         if balance is None:
             raise ValueError(f"User {user_id} has no credit balance")
         return balance
+
+    async def _commit_or_replay(self, user_id: str, entity: CreditBalance) -> CreditBalance:
+        """Commit; on an idempotency-key race, replay the persisted balance.
+
+        ``entity`` is the pre-commit snapshot (the ORM row expires on
+        commit). Non-idempotency integrity errors re-raise **without
+        rollback** (session state is then the caller's problem, as before);
+        rollback happens only on the replay path.
+        """
+        try:
+            await self._session.commit()
+        except IntegrityError as exc:
+            if not self._is_idempotency_key_violation(exc):
+                raise
+            await self._session.rollback()
+            return await self._get_balance_or_raise(user_id)
+        return entity
 
     async def _deduct_from_expirations(self, user_id: str, amount: int) -> None:
         """Deduct credits from expiration buckets in FIFO order."""
@@ -487,16 +486,7 @@ class BillingRepository:
         )
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent transaction inserted the same reservation id first;
-            # treat as an idempotent no-op and return the persisted balance.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(user_id)
-        return entity
+        return await self._commit_or_replay(user_id, entity)
 
     async def settle(
         self,
@@ -586,15 +576,7 @@ class BillingRepository:
         resv.updated_at = now
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent settle applied the same ledger key first; no-op.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(resv.user_id)
-        return entity
+        return await self._commit_or_replay(resv.user_id, entity)
 
     async def release(self, reservation_id: str) -> CreditBalance:
         """Release a held reservation: return the reserved amount, no deduction.
