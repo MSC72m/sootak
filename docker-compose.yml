@@ -1,5 +1,6 @@
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:17
     ports:
       - "5432:5432"
@@ -16,6 +17,7 @@ services:
       retries: 10
 
   rabbitmq:
+    restart: unless-stopped
     image: ${RABBITMQ_IMAGE:-rabbitmq:3-management}
     ports:
       - "5672:5672"
@@ -30,6 +32,7 @@ services:
       retries: 15
 
   redis:
+    restart: unless-stopped
     image: redis:7
     ports:
       - "6379:6379"
@@ -45,6 +48,7 @@ services:
   # at a hosted provider; when those vars are unset the app defaults to this
   # service (http://minio:9000 / minioadmin).
   minio:
+    restart: unless-stopped
     image: ${MINIO_IMAGE:-minio/minio:latest}
     command: server /data --console-address ":9001"
     ports:
@@ -62,6 +66,7 @@ services:
       retries: 12
 
   app:
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -146,6 +151,7 @@ services:
     command: sh -c "alembic upgrade heads && uvicorn sootak.app.api.main:app --host 0.0.0.0 --port 8000"
 
   worker:
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -249,6 +255,7 @@ services:
   # (credit + subscription expiration, expiration warnings, auth-token cleanup)
   # only fire when this scheduler process runs; the worker executes them.
   scheduler:
+    restart: unless-stopped
     extends:
       service: worker
     depends_on:
@@ -261,6 +268,7 @@ services:
     command: taskiq scheduler sootak.platform.queue.scheduler:scheduler
 
   bale-ingress:
+    restart: unless-stopped
     profiles: ["bale"]
     build:
       context: .
@@ -330,6 +338,7 @@ services:
     command: python -m sootak.modules.clients.bale.ingress
 
   telegram-ingress:
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -393,16 +402,19 @@ services:
     command: python -m sootak.modules.clients.telegram.ingress
 
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3
     profiles: ["monitoring"]
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
 
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:12
     profiles: ["monitoring"]
     ports:

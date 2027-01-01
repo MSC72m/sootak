@@ -164,10 +164,19 @@ a MiniApp upload deep-link.
 ## Monitoring
 
 `GET /metrics` emits Prometheus text metrics: HTTP rate/latency by route,
-process CPU/memory/uptime, queue-lag gauges (from the DB operational
-metrics store, so worker signals surface without worker HTTP listeners),
-and transcription job counts by status. The `monitoring` Compose profile
-runs Prometheus + Grafana with a provisioned Sootak dashboard.
+process CPU/memory/uptime, queue-lag gauges, transcription job counts by
+status, and curated DB-backed operational gauges (queue task outcomes by
+event, worker durations, ASR latency/limiter waits, delivery error ratio,
+time-to-first-text) — worker signals surface without worker HTTP
+listeners. The `monitoring` Compose profile
+(`docker compose --profile monitoring up -d`) runs Prometheus (:9090)
+and Grafana (:3001, bound to localhost) with a provisioned "Sootak
+Overview" dashboard (HTTP edge → queues/workers → ASR/delivery → host)
+and alert rules (`monitoring/alerts.yml`: instance down, 5xx burn, p95
+latency, queue lag, dead-lettered tasks). Set `GRAFANA_ADMIN_PASSWORD`
+in `.env` before first boot; if `PROMETHEUS_TOKEN` is set on the app,
+add the matching `X-Prometheus-Token` http_header to
+`monitoring/prometheus.yml` or scrapes will 401.
 
 ## Testing
 

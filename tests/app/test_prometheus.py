@@ -44,9 +44,9 @@ def test_registry_deduplicates_families() -> None:
 
 class _FakeMetricsStore:
     async def list_recent(self, *, metric_name: str | None = None, limit: int = 200) -> list[dict[str, object]]:
-        del metric_name, limit
-        return [
-            {
+        del limit
+        rows: dict[str, dict[str, object]] = {
+            "queue_lag_ms": {
                 "metric_name": "queue_lag_ms",
                 "bucket_start": "2026-01-01T00:00:00Z",
                 "tags": {"queue": "q.transcription.prepare"},
@@ -55,8 +55,30 @@ class _FakeMetricsStore:
                 "avg_value": 2000.0,
                 "min_value": 1000.0,
                 "max_value": 3000.0,
-            }
-        ]
+            },
+            "queue_task": {
+                "metric_name": "queue_task",
+                "bucket_start": "2026-01-01T00:00:00Z",
+                "tags": {"queue": "q.transcription.chunk", "task": "transcription.chunk.v2", "event": "dead_lettered"},
+                "sample_count": 1,
+                "sum_value": 3.0,
+                "avg_value": 1.0,
+                "min_value": 1.0,
+                "max_value": 1.0,
+            },
+            "asr_transcribe_latency_ms": {
+                "metric_name": "asr_transcribe_latency_ms",
+                "bucket_start": "2026-01-01T00:00:00Z",
+                "tags": {"provider": "scribe_v2"},
+                "sample_count": 4,
+                "sum_value": 1000.0,
+                "avg_value": 250.0,
+                "min_value": 100.0,
+                "max_value": 400.0,
+            },
+        }
+        row = rows.get(metric_name or "")
+        return [row] if row is not None else []
 
 
 class _FakeResult:
@@ -113,3 +135,6 @@ async def test_metrics_endpoint_exposes_http_and_db_series(
     assert 'queue_lag_seconds{queue="q.transcription.prepare"} 2' in body
     assert 'transcription_jobs{status="completed"} 3' in body
     assert 'transcription_jobs{status="processing"} 1' in body
+    # Curated DB-backed operational metrics are surfaced as gauges.
+    assert 'queue_task{event="dead_lettered",queue="q.transcription.chunk",task="transcription.chunk.v2"} 3' in body
+    assert 'asr_transcribe_latency_ms{provider="scribe_v2"} 250' in body

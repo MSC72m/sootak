@@ -64,6 +64,71 @@ def _configured_queue_names(settings: object) -> list[str]:
     return names
 
 
+def _tags_of(row: dict[str, object]) -> dict[str, str]:
+    """Normalize a metrics-store row's tags (dict or JSON string) to str<->str."""
+    tags = row.get("tags") or {}
+    if isinstance(tags, str):
+        import json as _json
+
+        try:
+            tags = _json.loads(tags)
+        except ValueError:
+            tags = {}
+    if not isinstance(tags, dict):
+        return {}
+    return {str(k): str(v) for k, v in tags.items()}
+
+
+def _latest_by_tagset(rows: list[dict[str, object]]) -> list[tuple[dict[str, str], dict[str, object]]]:
+    """First row per distinct tagset (rows arrive newest-bucket first)."""
+    seen: dict[tuple[tuple[str, str], ...], dict[str, object]] = {}
+    for row in rows:
+        tags = _tags_of(row)
+        key = tuple(sorted(tags.items()))
+        if key not in seen:
+            seen[key] = row
+    return [(dict(key), seen[key]) for key in seen]
+
+
+def _as_float(value: object) -> float:
+    return float(value) if isinstance(value, (int, float, str)) else 0.0
+
+
+# DB-backed operational metrics surfaced as Prometheus gauges. ``avg`` kinds
+# are per-minute averages (latencies); ``sum`` kinds are per-minute totals of
+# the latest bucket (outcomes/alerts) — semantics documented in HELP text and
+# matched by the Grafana dashboard/alert rules.
+_DB_GAUGE_METRICS: tuple[tuple[str, str, str], ...] = (
+    ("queue_task", "sum_value", "Queue task outcomes in the latest minute by event."),
+    ("operational_alert_total", "sum_value", "Operational alerts in the latest minute."),
+    ("worker_prepare_duration_ms", "avg_value", "Prepare worker duration (latest minute avg, ms)."),
+    ("worker_chunk_duration_ms", "avg_value", "Chunk worker duration (latest minute avg, ms)."),
+    ("transcription_cleanup_duration_ms", "avg_value", "Cleanup duration (latest minute avg, ms)."),
+    ("asr_transcribe_latency_ms", "avg_value", "ASR transcribe latency (latest minute avg, ms)."),
+    ("asr_limiter_wait_ms", "avg_value", "ASR limiter wait (latest minute avg, ms)."),
+    ("asr_global_reserve", "sum_value", "ASR global budget reservations in the latest minute."),
+    ("asr_transcribe_success", "sum_value", "Successful ASR transcriptions in the latest minute."),
+    ("adapter_delivery_error_rate", "avg_value", "Adapter delivery error ratio (latest minute avg)."),
+    ("time_to_first_text_ms", "avg_value", "Time to first transcript text (latest minute avg, ms)."),
+    ("worker_chunk_cancel_audit", "sum_value", "Chunk cancel audits in the latest minute."),
+)
+
+
+async def _db_metric_lines(
+    metrics_store: DbMetricsStore, metric_name: str, value_field: str, help_text: str
+) -> list[str]:
+    """Emit the latest per-tagset gauge series for one DB-backed metric."""
+    try:
+        rows = await metrics_store.list_recent(metric_name=metric_name, limit=200)
+    except Exception as exc:  # metrics must never break scraping
+        logger.warning("prometheus %s query failed: %s", metric_name, exc)
+        return []
+    series = [(tags, _as_float(row.get(value_field))) for tags, row in _latest_by_tagset(rows)]
+    if not series:
+        return []
+    return _db_gauge_lines(metric_name, help_text, series)
+
+
 def _db_gauge_lines(
     name: str, help: str, series: list[tuple[dict[str, str], float]]
 ) -> list[str]:
@@ -99,39 +164,31 @@ async def prometheus_metrics(
 
     # Queue-lag gauges from the DB-backed operational metrics store.
     try:
-        rows = await metrics_store.list_recent(metric_name="queue_lag_ms", limit=500)
+        lag_rows = await metrics_store.list_recent(metric_name="queue_lag_ms", limit=500)
         latest_by_queue: dict[str, float] = {}
-        for row in rows:
-            tags = row.get("tags") or {}
-            if isinstance(tags, str):
-                import json as _json
-
-                try:
-                    tags = _json.loads(tags)
-                except ValueError:
-                    tags = {}
-            queue = str(tags.get("queue") or "") if isinstance(tags, dict) else ""
+        for tags, row in _latest_by_tagset(lag_rows):
+            queue = tags.get("queue", "")
             if queue and queue not in latest_by_queue:
-                raw_avg = row.get("avg_value")
-                latest_by_queue[queue] = (float(raw_avg) if isinstance(raw_avg, (int, float, str)) else 0.0) / 1000.0
+                latest_by_queue[queue] = _as_float(row.get("avg_value")) / 1000.0
+        lag_series: list[tuple[dict[str, str], float]] = [
+            ({"queue": q}, v) for q, v in latest_by_queue.items()
+        ]
+        for name in _configured_queue_names(settings):
+            if name not in latest_by_queue:
+                lag_series.append(({"queue": name}, 0.0))
         extra.extend(
             _db_gauge_lines(
                 "queue_lag_seconds",
                 "Latest observed queue lag in seconds (from operational metrics).",
-                [({"queue": q}, v) for q, v in latest_by_queue.items()],
+                lag_series,
             )
         )
-        for name in _configured_queue_names(settings):
-            if name not in latest_by_queue:
-                extra.append(
-                    _db_gauge_lines(
-                        "queue_lag_seconds",
-                        "Latest observed queue lag in seconds (from operational metrics).",
-                        [({"queue": name}, 0.0)],
-                    )[2]
-                )
     except Exception as exc:  # metrics must never break scraping
         logger.warning("prometheus queue-lag query failed: %s", exc)
+
+    # Curated worker/ASR/billing operational metrics (latest-bucket gauges).
+    for metric_name, value_field, help_text in _DB_GAUGE_METRICS:
+        extra.extend(await _db_metric_lines(metrics_store, metric_name, value_field, help_text))
 
     # Transcription counts by status (business gauge).
     try:
