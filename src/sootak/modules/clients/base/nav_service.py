@@ -1,8 +1,8 @@
 """Shared navigation service for Telegram-clone adapters."""
 
 import logging
-from typing import TYPE_CHECKING
 
+from sootak.modules.clients.base.command_helpers import HostBase
 from sootak.modules.clients.base.contracts import (
     AdapterDeliveryPermanentError,
     AdapterDeliveryPort,
@@ -124,15 +124,7 @@ class PlatformNavService:
         await self._state_store.clear_nav_state(platform=self._platform, chat_id=chat_id)
 
 
-if TYPE_CHECKING:
-    from sootak.modules.clients.base.command_helpers import CommandServiceHost
-
-    _HostBase = CommandServiceHost
-else:
-    _HostBase = object  # type: ignore[valid-type, assignment]
-
-
-class NavCommandMixin(_HostBase):
+class NavCommandMixin(HostBase):
     """Nav/AI-home command methods extracted from PlatformCommandService."""
 
     async def handle_nav(

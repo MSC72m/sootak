@@ -297,6 +297,15 @@ async def test_plans_returns_seeded_plan(ctx: _Ctx) -> None:
     assert any(p["id"] == plan_id for p in data["plans"])
 
 
+async def test_plans_requires_auth(ctx: _Ctx) -> None:
+    """The auth-only dependency on /plans must still reject tokenless calls."""
+    app.dependency_overrides.pop(get_current_auth_payload, None)
+
+    response = await ctx.client.get("/v1/miniapp/plans")
+
+    assert response.status_code == 401
+
+
 
 
 async def test_plans_normalizes_legacy_feature_keys_to_safe_canonical_defaults(

@@ -149,7 +149,6 @@ ban-relative-imports = "all"
 "tests/platform/__init__.py" = ["A005"]
 # C901 note: every src/ function passes max-complexity=10 (the 16 legacy
 # violations were decomposed). Only tests/scripts keep a C901 exemption below.
-"src/sootak/app/api/routers/miniapp_billing.py" = ["ARG001"]
 # Ratchet: unused arguments that are interface-mandated (Protocol signatures
 # whose parameter names are part of the kwargs call contract). Renaming them
 # would break keyword callers; fix by removing the parameter from the Port

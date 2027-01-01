@@ -12,7 +12,6 @@ import hashlib
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from sootak.common.config import get_settings
 from sootak.common.ids import new_id
 from sootak.modules.clients.base.command_helpers import (
     SUPPORT_CONTACT,
@@ -95,7 +94,6 @@ class PlatformDeliveryWorkerService:
         self._adapter = adapter
         self._config = config
         self._platform = config.platform
-        self._settings = get_settings()
 
     async def handle(
         self,
@@ -575,7 +573,6 @@ class PlatformMediaIngestWorkerService:
         filename: str,
         file_size_bytes: int,
     ) -> str:
-        notified_user = False
         try:
             # Media-first users skip /start entirely; without this their free
             # trial is stolen and the very first voice hits a paywall.
@@ -688,7 +685,6 @@ class PlatformMediaIngestWorkerService:
                     )
                 else:
                     notified_via_status_card = True
-            notified_user = notified_via_status_card
-            if notified_user:
+            if notified_via_status_card:
                 return active or ""
             raise RuntimeError(f"{self._platform} media ingest failed") from exc

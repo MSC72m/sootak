@@ -68,12 +68,9 @@ async def handle_app_command(
         if active_id and not active_id.startswith("pending:"):
             params.append(f"transcription_id={active_id}")
 
-    # Construct final URL
-    if params:
-        separator = "&" if "?" in miniapp_url else "?"
-        full_url = f"{miniapp_url}{separator}{'&'.join(params)}"
-    else:
-        full_url = miniapp_url
+    # Construct final URL (params always contains user_id from above).
+    separator = "&" if "?" in miniapp_url else "?"
+    full_url = f"{miniapp_url}{separator}{'&'.join(params)}"
 
     # Determine message based on view. The Bale delivery layer renders inline
     # buttons as callback buttons only (``DeliveryMarkupButton`` has no ``url``

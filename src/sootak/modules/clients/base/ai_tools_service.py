@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
 
 from sootak.common.ids import new_id
+from sootak.modules.clients.base.command_helpers import HostBase
 from sootak.modules.clients.base.contracts import (
     DeliveryMarkup,
     DeliveryMarkupButton,
@@ -23,23 +23,7 @@ from sootak.modules.intelligence import TRANSLATION_LANGUAGES
 logger = logging.getLogger(__name__)
 
 
-
-
-
-
-
-
-
-
-if TYPE_CHECKING:
-    from sootak.modules.clients.base.command_helpers import CommandServiceHost
-
-    _HostBase = CommandServiceHost
-else:
-    _HostBase = object  # type: ignore[valid-type, assignment]
-
-
-class AiToolsCommandMixin(_HostBase):
+class AiToolsCommandMixin(HostBase):
     """Extracted method cluster of PlatformCommandService (see command_service)."""
 
     async def show_summary(
@@ -261,7 +245,6 @@ class AiToolsCommandMixin(_HostBase):
             t = await self._adapter.backend_api.get_transcription_status(
                 transcription_id=transcription_id, chat_id=chat_id
             )
-            _ = t
             transcript_chars = len(getattr(t, "partial_preview", None) or "")
         except Exception:
             logger.debug('best-effort UI update failed; ignoring', exc_info=True)

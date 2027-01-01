@@ -108,14 +108,19 @@ class TranscriptionPartialDeltaPayload(BaseModel):
     full_text: str | None = None
 
 
-class CreateSummaryResponse(BaseModel):
+class CreateAiRunResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     ai_run_id: str
     status: str
 
 
-class SummaryResultPayload(BaseModel):
+CreateSummaryResponse = CreateAiRunResponse
+CreateTasksResponse = CreateAiRunResponse
+CreateTranslationResponse = CreateAiRunResponse
+
+
+class AiResultPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     status: str
@@ -124,11 +129,8 @@ class SummaryResultPayload(BaseModel):
     error_message: str | None = None
 
 
-class CreateTasksResponse(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    ai_run_id: str
-    status: str
+SummaryResultPayload = AiResultPayload
+TranslationResultPayload = AiResultPayload
 
 
 class TasksResultPayload(BaseModel):
@@ -136,22 +138,6 @@ class TasksResultPayload(BaseModel):
 
     status: str
     tasks: list[str] | None = None
-    text: str | None = None
-    error_code: str | None = None
-    error_message: str | None = None
-
-
-class CreateTranslationResponse(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    ai_run_id: str
-    status: str
-
-
-class TranslationResultPayload(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    status: str
     text: str | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -522,14 +508,6 @@ class PlatformBackendApiClient:
             body.full_text if isinstance(body.full_text, str) and body.full_text.strip() else None
         )
         return body.revision, body.assembled_until_chunk, delta_text, full_text
-
-    async def _try_get_partial_preview(
-        self, *, transcription_id: str, chat_id: str | None = None
-    ) -> str | None:
-        _revision, text = await self.get_transcription_partial_text(
-            transcription_id=transcription_id, since_revision=0, chat_id=chat_id
-        )
-        return text
 
     async def _authed_request(
         self,

@@ -111,8 +111,6 @@ class PlatformCommandService(
     async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
         await send_chunked_text(self._adapter.delivery, chat_id=chat_id, result_text=result_text)
 
-                # Don't fail the start command if welcome credits fail
-
     async def start(self, *, chat_id: str) -> None:
         # Grant welcome credits on first interaction
         await self._grant_welcome_credits_if_needed(chat_id=chat_id)
