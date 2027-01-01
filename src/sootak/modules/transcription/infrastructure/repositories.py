@@ -12,6 +12,7 @@ from sootak.common.ids import new_id
 from sootak.modules.transcription.application.contracts import CachePort
 from sootak.modules.transcription.application.transcript_merge import (
     ChunkTranscript,
+    MergeResult,
     merge_chunk_transcripts,
 )
 from sootak.modules.transcription.domain.entities import Transcription
@@ -658,23 +659,10 @@ class SqlAlchemyTranscriptionRepository:
         )
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
-    async def _recompute_transcription_aggregate(
-        self,
-        *,
-        transcription: TranscriptionModel,
-    ) -> None:
-        stmt: Select[tuple[TranscriptionChunkModel]] = (
-            select(TranscriptionChunkModel)
-            .where(TranscriptionChunkModel.transcription_id == transcription.id)
-            .order_by(TranscriptionChunkModel.chunk_index.asc())
-        )
-        chunks = list((await self._session.execute(stmt)).scalars().all())
-
-        transcription.chunk_done = sum(1 for chunk in chunks if chunk.status == ChunkStatus.DONE)
-        transcription.chunk_failed = sum(
-            1 for chunk in chunks if chunk.status == ChunkStatus.FAILED
-        )
-
+    @staticmethod
+    def _contiguous_done_prefix(
+        chunks: list[TranscriptionChunkModel],
+    ) -> tuple[list[TranscriptionChunkModel], int]:
         next_index = 0
         contiguous_chunks: list[TranscriptionChunkModel] = []
         while next_index < len(chunks):
@@ -683,21 +671,13 @@ class SqlAlchemyTranscriptionRepository:
                 break
             contiguous_chunks.append(chunk)
             next_index += 1
+        return contiguous_chunks, next_index
 
-        merge_result = merge_chunk_transcripts(
-            [
-                ChunkTranscript(
-                    index=chunk.chunk_index,
-                    text=chunk.transcript_raw or "",
-                    core_start_sec=chunk.core_start_sec,
-                    core_end_sec=chunk.core_end_sec,
-                    decode_start_sec=chunk.decode_start_sec,
-                    boundary_after=chunk.boundary_after,
-                    quality_metadata=chunk.quality_metadata,
-                )
-                for chunk in contiguous_chunks
-            ]
-        )
+    @staticmethod
+    def _apply_merge_decisions(
+        contiguous_chunks: list[TranscriptionChunkModel],
+        merge_result: MergeResult,
+    ) -> None:
         decisions_by_index = {decision.chunk_index: decision for decision in merge_result.decisions}
         for chunk in contiguous_chunks:
             decision = decisions_by_index.get(chunk.chunk_index)
@@ -710,8 +690,14 @@ class SqlAlchemyTranscriptionRepository:
             }
             chunk.quality_metadata = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
 
+    def _append_partial_revision_if_changed(
+        self,
+        *,
+        transcription: TranscriptionModel,
+        assembled_text: str,
+        next_index: int,
+    ) -> None:
         transcription.assembled_until_chunk = next_index - 1
-        assembled_text = merge_result.text
         previous_text = transcription.partial_text or ""
         if assembled_text != previous_text:
             delta_text = (
@@ -731,6 +717,48 @@ class SqlAlchemyTranscriptionRepository:
                     full_text=assembled_text,
                 )
             )
+
+    async def _recompute_transcription_aggregate(
+        self,
+        *,
+        transcription: TranscriptionModel,
+    ) -> None:
+        stmt: Select[tuple[TranscriptionChunkModel]] = (
+            select(TranscriptionChunkModel)
+            .where(TranscriptionChunkModel.transcription_id == transcription.id)
+            .order_by(TranscriptionChunkModel.chunk_index.asc())
+        )
+        chunks = list((await self._session.execute(stmt)).scalars().all())
+
+        transcription.chunk_done = sum(1 for chunk in chunks if chunk.status == ChunkStatus.DONE)
+        transcription.chunk_failed = sum(
+            1 for chunk in chunks if chunk.status == ChunkStatus.FAILED
+        )
+
+        contiguous_chunks, next_index = self._contiguous_done_prefix(chunks)
+
+        merge_result = merge_chunk_transcripts(
+            [
+                ChunkTranscript(
+                    index=chunk.chunk_index,
+                    text=chunk.transcript_raw or "",
+                    core_start_sec=chunk.core_start_sec,
+                    core_end_sec=chunk.core_end_sec,
+                    decode_start_sec=chunk.decode_start_sec,
+                    boundary_after=chunk.boundary_after,
+                    quality_metadata=chunk.quality_metadata,
+                )
+                for chunk in contiguous_chunks
+            ]
+        )
+        self._apply_merge_decisions(contiguous_chunks, merge_result)
+
+        assembled_text = merge_result.text
+        self._append_partial_revision_if_changed(
+            transcription=transcription,
+            assembled_text=assembled_text,
+            next_index=next_index,
+        )
 
         total_finalized = transcription.chunk_done + transcription.chunk_failed
         transcription.progress_percentage = transcription_progress_for_processing(

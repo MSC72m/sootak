@@ -20,14 +20,59 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
     @abstractmethod
     async def _set_value(self, *, key: str, value: str, ttl_sec: int) -> None: ...
 
-    async def get_status_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
+    async def _get_field(
+        self, *, platform: str, chat_id: str, transcription_id: str, field: str
+    ) -> str | None:
         return await self._get_value(
             key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="status_message_id",
+                platform=platform, chat_id=chat_id,
+                transcription_id=transcription_id, field=field,
             )
+        )
+
+    async def _set_field(
+        self, *, platform: str, chat_id: str, transcription_id: str, field: str, value: str
+    ) -> None:
+        await self._set_value(
+            key=self._build_key(
+                platform=platform, chat_id=chat_id,
+                transcription_id=transcription_id, field=field,
+            ),
+            value=value,
+            ttl_sec=self._ttl_sec,
+        )
+
+    async def _get_int_field(
+        self, *, platform: str, chat_id: str, transcription_id: str, field: str
+    ) -> int | None:
+        raw_value = await self._get_field(
+            platform=platform, chat_id=chat_id,
+            transcription_id=transcription_id, field=field,
+        )
+        if raw_value is None:
+            return None
+        try:
+            return int(raw_value)
+        except ValueError:
+            return None
+
+    async def _get_float_field(
+        self, *, platform: str, chat_id: str, transcription_id: str, field: str
+    ) -> float | None:
+        raw_value = await self._get_field(
+            platform=platform, chat_id=chat_id,
+            transcription_id=transcription_id, field=field,
+        )
+        if raw_value is None:
+            return None
+        try:
+            return float(raw_value)
+        except ValueError:
+            return None
+
+    async def get_status_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
+        return await self._get_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="status_message_id"
         )
 
     async def set_status_message_id(
@@ -38,25 +83,15 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         message_id: str,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="status_message_id",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="status_message_id",
             value=message_id,
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_last_render_hash(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
-        return await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_render_hash",
-            )
+        return await self._get_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="last_render_hash"
         )
 
     async def set_last_render_hash(
@@ -67,32 +102,16 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         render_hash: str,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_render_hash",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="last_render_hash",
             value=render_hash,
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_last_edit_ts(self, *, platform: str, chat_id: str, transcription_id: str) -> float | None:
-        raw_value = await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_edit_ts",
-            )
+        return await self._get_float_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="last_edit_ts"
         )
-        if raw_value is None:
-            return None
-        try:
-            return float(raw_value)
-        except ValueError:
-            return None
 
     async def set_last_edit_ts(
         self,
@@ -102,15 +121,10 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         timestamp_sec: float,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_edit_ts",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="last_edit_ts",
             value=str(timestamp_sec),
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_active_transcription_id(self, *, platform: str, chat_id: str) -> str | None:
@@ -175,13 +189,8 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         )
 
     async def get_stream_message_id(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
-        return await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="stream_message_id",
-            )
+        return await self._get_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="stream_message_id"
         )
 
     async def set_stream_message_id(
@@ -192,32 +201,16 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         message_id: str,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="stream_message_id",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="stream_message_id",
             value=message_id,
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_last_stream_revision(self, *, platform: str, chat_id: str, transcription_id: str) -> int | None:
-        raw_value = await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_stream_revision",
-            )
+        return await self._get_int_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="last_stream_revision"
         )
-        if raw_value is None:
-            return None
-        try:
-            return int(raw_value)
-        except ValueError:
-            return None
 
     async def set_last_stream_revision(
         self,
@@ -227,25 +220,15 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         revision: int,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_stream_revision",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="last_stream_revision",
             value=str(max(0, revision)),
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_last_stream_hash(self, *, platform: str, chat_id: str, transcription_id: str) -> str | None:
-        return await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_stream_hash",
-            )
+        return await self._get_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="last_stream_hash"
         )
 
     async def set_last_stream_hash(
@@ -256,15 +239,10 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         stream_hash: str,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="last_stream_hash",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="last_stream_hash",
             value=stream_hash,
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_stream_segment_count(
@@ -274,20 +252,9 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         chat_id: str,
         transcription_id: str,
     ) -> int | None:
-        raw_value = await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="stream_segment_count",
-            )
+        return await self._get_int_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field="stream_segment_count"
         )
-        if raw_value is None:
-            return None
-        try:
-            return int(raw_value)
-        except ValueError:
-            return None
 
     async def set_stream_segment_count(
         self,
@@ -297,15 +264,10 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         count: int,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field="stream_segment_count",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field="stream_segment_count",
             value=str(max(0, count)),
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_stream_segment_message_id(
@@ -316,13 +278,8 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         segment_index: int,
     ) -> str | None:
-        return await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field=f"stream_segment_message_id:{max(0, segment_index)}",
-            )
+        return await self._get_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field=f"stream_segment_message_id:{max(0, segment_index)}"
         )
 
     async def set_stream_segment_message_id(
@@ -334,15 +291,10 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         segment_index: int,
         message_id: str,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field=f"stream_segment_message_id:{max(0, segment_index)}",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field=f"stream_segment_message_id:{max(0, segment_index)}",
             value=message_id,
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_stream_segment_chars(
@@ -353,20 +305,9 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         segment_index: int,
     ) -> int | None:
-        raw_value = await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field=f"stream_segment_chars:{max(0, segment_index)}",
-            )
+        return await self._get_int_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field=f"stream_segment_chars:{max(0, segment_index)}"
         )
-        if raw_value is None:
-            return None
-        try:
-            return int(raw_value)
-        except ValueError:
-            return None
 
     async def set_stream_segment_chars(
         self,
@@ -377,15 +318,10 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         segment_index: int,
         char_count: int,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field=f"stream_segment_chars:{max(0, segment_index)}",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field=f"stream_segment_chars:{max(0, segment_index)}",
             value=str(max(0, char_count)),
-            ttl_sec=self._ttl_sec,
         )
 
     async def get_stream_segment_text(
@@ -396,13 +332,8 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         transcription_id: str,
         segment_index: int,
     ) -> str | None:
-        return await self._get_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field=f"stream_segment_text:{max(0, segment_index)}",
-            )
+        return await self._get_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id, field=f"stream_segment_text:{max(0, segment_index)}"
         )
 
     async def set_stream_segment_text(
@@ -414,15 +345,10 @@ class BaseAdapterStateStore(AdapterStateStorePort, ABC):
         segment_index: int,
         text: str,
     ) -> None:
-        await self._set_value(
-            key=self._build_key(
-                platform=platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                field=f"stream_segment_text:{max(0, segment_index)}",
-            ),
+        await self._set_field(
+            platform=platform, chat_id=chat_id, transcription_id=transcription_id,
+            field=f"stream_segment_text:{max(0, segment_index)}",
             value=text,
-            ttl_sec=self._ttl_sec,
         )
 
     async def is_completion_result_sent(
@@ -660,48 +586,9 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
         persisted = await self._redis.set(key=key, value="1", ex=max(1, ttl_sec), nx=True)
         return bool(persisted)
 
-    async def find_latest_transcription_id_for_chat(self, *, platform: str, chat_id: str) -> str | None:
-        if not self._redis.enabled:
-            return None
-
-        prefix = f"{self._namespace}:{platform}:{chat_id}:"
-        pattern = f"{prefix}*:status_message_id"
-
-        latest_transcription_id: str | None = None
-        latest_edit_ts = -1.0
-        async for key in self._redis.scan_iter(pattern=pattern):
-            if not isinstance(key, str):
-                continue
-            if not key.startswith(prefix):
-                continue
-            remainder = key[len(prefix) :]
-            transcription_id, _, tail = remainder.partition(":")
-            if not transcription_id or tail != "status_message_id":
-                continue
-            edit_ts_raw = await self._redis.get(
-                key=f"{self._namespace}:{platform}:{chat_id}:{transcription_id}:last_edit_ts"
-            )
-            try:
-                edit_ts = float(edit_ts_raw or "0")
-            except (TypeError, ValueError):
-                edit_ts = 0.0
-            if edit_ts >= latest_edit_ts:
-                latest_edit_ts = edit_ts
-                latest_transcription_id = transcription_id
-
-        return latest_transcription_id
-
-    async def find_recent_transcription_ids_for_chat(
-        self,
-        *,
-        platform: str,
-        chat_id: str,
-        limit: int = 5,
-    ) -> list[str]:
-        if not self._redis.enabled:
-            return []
-
-        safe_limit = max(1, min(limit, 20))
+    async def _scan_chat_transcriptions(
+        self, *, platform: str, chat_id: str
+    ) -> list[tuple[float, str]]:
         prefix = f"{self._namespace}:{platform}:{chat_id}:"
         pattern = f"{prefix}*:status_message_id"
         scored: list[tuple[float, str]] = []
@@ -721,6 +608,36 @@ class RedisAdapterStateStore(BaseAdapterStateStore):
             except (TypeError, ValueError):
                 edit_ts = 0.0
             scored.append((edit_ts, transcription_id))
+
+        return scored
+
+    async def find_latest_transcription_id_for_chat(self, *, platform: str, chat_id: str) -> str | None:
+        if not self._redis.enabled:
+            return None
+
+        latest_transcription_id: str | None = None
+        latest_edit_ts = -1.0
+        for edit_ts, transcription_id in await self._scan_chat_transcriptions(
+            platform=platform, chat_id=chat_id
+        ):
+            if edit_ts >= latest_edit_ts:
+                latest_edit_ts = edit_ts
+                latest_transcription_id = transcription_id
+
+        return latest_transcription_id
+
+    async def find_recent_transcription_ids_for_chat(
+        self,
+        *,
+        platform: str,
+        chat_id: str,
+        limit: int = 5,
+    ) -> list[str]:
+        if not self._redis.enabled:
+            return []
+
+        safe_limit = max(1, min(limit, 20))
+        scored = await self._scan_chat_transcriptions(platform=platform, chat_id=chat_id)
 
         scored.sort(key=lambda item: item[0], reverse=True)
         return [transcription_id for _, transcription_id in scored[:safe_limit]]

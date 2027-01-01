@@ -316,3 +316,100 @@ class TestBaleAdapterSecurityFeatures:
         assert result_expired.valid is False  # Beyond time window
         assert "expired" in result_expired.error_message.lower()
 
+
+
+def _signed_bale_init_data(data):
+    """Sign an arbitrary payload dict with the shared WebAppData scheme."""
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+    secret_key = hmac.new(b"WebAppData", TEST_BOT_TOKEN.encode(), hashlib.sha256).digest()
+    correct_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
+    return urlencode({**data, "hash": correct_hash})
+
+
+class TestBaleAdapterDivergentSemantics:
+    """Tripwires pinning Bale-only auth_date semantics (must not be unified
+    with Telegram's during the adapter dedupe)."""
+
+    @pytest.mark.asyncio
+    async def test_validate_missing_auth_date_accepted(self, bale_adapter):
+        import json
+
+        user = json.dumps({"id": 12345, "first_name": "Test"})
+        init_data = _signed_bale_init_data({"user": user, "query_id": "q1"})
+
+        result = await bale_adapter.validate_credentials(
+            CredentialValidationRequest(credentials=init_data)
+        )
+
+        assert result.valid is True
+        assert result.user_data is not None
+        assert result.user_data["auth_date"] is None
+
+    @pytest.mark.asyncio
+    async def test_validate_invalid_auth_date_falls_through_to_catch_all(self, bale_adapter):
+        import json
+
+        user = json.dumps({"id": 12345, "first_name": "Test"})
+        init_data = _signed_bale_init_data({"user": user, "auth_date": "not-a-number"})
+
+        result = await bale_adapter.validate_credentials(
+            CredentialValidationRequest(credentials=init_data)
+        )
+
+        assert result.valid is False
+        assert result.error_message is not None
+        assert result.error_message.startswith("InitData validation error: invalid literal")
+        assert "not-a-number" in result.error_message
+
+    @pytest.mark.asyncio
+    async def test_validate_future_auth_date_accepted(self, bale_adapter):
+        init_data = create_valid_bale_init_data(
+            bot_token=TEST_BOT_TOKEN, user_id=12345, auth_date_offset=3600
+        )
+
+        result = await bale_adapter.validate_credentials(
+            CredentialValidationRequest(credentials=init_data)
+        )
+
+        assert result.valid is True
+
+    @pytest.mark.asyncio
+    async def test_validate_missing_user_id(self, bale_adapter):
+        from datetime import UTC, datetime
+        import json
+
+        now = str(int(datetime.now(UTC).timestamp()))
+        init_data = _signed_bale_init_data(
+            {"user": json.dumps({"first_name": "Test"}), "auth_date": now}
+        )
+
+        result = await bale_adapter.validate_credentials(
+            CredentialValidationRequest(credentials=init_data)
+        )
+
+        assert result.valid is False
+        assert result.error_message == "Missing user ID in InitData"
+
+    @pytest.mark.asyncio
+    async def test_missing_hash_logs_with_adapter_logger_name(self, bale_adapter, caplog):
+        import logging
+
+        from tests.factories.auth_factories import create_init_data_missing_hash
+
+        init_data = create_init_data_missing_hash(user_id=12345, first_name="Test")
+
+        with caplog.at_level(
+            logging.WARNING,
+            logger="sootak.modules.auth.infrastructure.adapters.bale_adapter",
+        ):
+            await bale_adapter.validate_credentials(
+                CredentialValidationRequest(credentials=init_data)
+            )
+
+        assert caplog.records
+        assert caplog.records[0].name.endswith("bale_adapter")
+        assert caplog.records[0].getMessage() == "Missing hash in InitData"

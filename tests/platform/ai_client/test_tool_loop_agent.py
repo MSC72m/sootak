@@ -135,3 +135,53 @@ async def test_tool_loop_agent_raises_for_unknown_tool() -> None:
 
     with pytest.raises(UnknownToolError):
         await agent.run(prompt="Use a tool", output_model=FinalAnswer)
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_agent_stream_executes_tools() -> None:
+    """stream() must append the assistant turn so tool calls actually fire.
+
+    Regression: stream() never appended to ``messages``, so the tool loop
+    always finished after the first stream without executing any tool.
+    """
+
+    async def add_tool(payload: AddToolInput) -> int:
+        return payload.left + payload.right
+
+    client = _FakeClient(
+        responses=[
+            AssistantTurn(
+                content=None,
+                tool_calls=(
+                    ToolCall(id="call_1", name="add", arguments={"left": 2, "right": 3}),
+                ),
+            ),
+            AssistantTurn(content='{"answer": 5}'),
+        ],
+    )
+    agent = ToolLoopAgent(
+        client=client,
+        tools=(
+            ToolSpec(
+                name="add",
+                description="Add two integers",
+                input_model=AddToolInput,
+                handler=add_tool,
+            ),
+        ),
+        max_turns=4,
+    )
+
+    chunks = [chunk async for chunk in agent.stream(prompt="What is 2 + 3?", output_model=FinalAnswer)]
+
+    assert len(client.calls) == 2
+    second_call = client.calls[1]
+    assert [message.role for message in second_call.messages] == [
+        "user",
+        "assistant",
+        "tool",
+    ]
+    assert second_call.messages[-1].tool_call_id == "call_1"
+    assert second_call.messages[1].tool_calls[0].name == "add"
+    assert chunks[-1].finished is True
+    assert any(chunk.text == '{"answer": 5}' for chunk in chunks)

@@ -222,16 +222,7 @@ class BillingRepository:
             )
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent transaction inserted the same idempotency_key first;
-            # treat as an idempotent no-op and return the persisted balance.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(user_id)
-        return entity
+        return await self._commit_or_replay(user_id, entity)
 
     async def deduct_credits(
         self,
@@ -295,16 +286,7 @@ class BillingRepository:
         self._session.add(ledger)
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent transaction applied the same idempotency_key first;
-            # treat as an idempotent no-op and return the persisted balance.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(user_id)
-        return entity
+        return await self._commit_or_replay(user_id, entity)
 
     async def _get_balance_or_raise(self, user_id: str) -> CreditBalance:
         """Return the persisted balance or raise if it is missing."""
@@ -312,6 +294,23 @@ class BillingRepository:
         if balance is None:
             raise ValueError(f"User {user_id} has no credit balance")
         return balance
+
+    async def _commit_or_replay(self, user_id: str, entity: CreditBalance) -> CreditBalance:
+        """Commit; on an idempotency-key race, replay the persisted balance.
+
+        ``entity`` is the pre-commit snapshot (the ORM row expires on
+        commit). Non-idempotency integrity errors re-raise **without
+        rollback** (session state is then the caller's problem, as before);
+        rollback happens only on the replay path.
+        """
+        try:
+            await self._session.commit()
+        except IntegrityError as exc:
+            if not self._is_idempotency_key_violation(exc):
+                raise
+            await self._session.rollback()
+            return await self._get_balance_or_raise(user_id)
+        return entity
 
     async def _deduct_from_expirations(self, user_id: str, amount: int) -> None:
         """Deduct credits from expiration buckets in FIFO order."""
@@ -487,16 +486,7 @@ class BillingRepository:
         )
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent transaction inserted the same reservation id first;
-            # treat as an idempotent no-op and return the persisted balance.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(user_id)
-        return entity
+        return await self._commit_or_replay(user_id, entity)
 
     async def settle(
         self,
@@ -586,15 +576,7 @@ class BillingRepository:
         resv.updated_at = now
 
         entity = _credit_balance_to_entity(row)
-        try:
-            await self._session.commit()
-        except IntegrityError as exc:
-            if not self._is_idempotency_key_violation(exc):
-                raise
-            # A concurrent settle applied the same ledger key first; no-op.
-            await self._session.rollback()
-            return await self._get_balance_or_raise(resv.user_id)
-        return entity
+        return await self._commit_or_replay(resv.user_id, entity)
 
     async def release(self, reservation_id: str) -> CreditBalance:
         """Release a held reservation: return the reserved amount, no deduction.
@@ -1037,8 +1019,9 @@ class UsageCostRepository:
         metadata: dict[str, Any] | None = None,
     ) -> None:
         """Record an immutable usage-cost entry (idempotent)."""
-        # Check idempotency first
-        existing = await self._session.get(UsageCostRecordModel, idempotency_key)
+        # Check idempotency first — by the idempotency_key column, not the PK
+        # (``id`` is a generated ``ucr_...`` value and never equals the key).
+        existing = await self._get_by_idempotency_key(idempotency_key)
         if existing is not None:
             return  # Already recorded
 
@@ -1073,7 +1056,23 @@ class UsageCostRepository:
             extra_data=metadata,
         )
         self._session.add(row)
-        await self._session.commit()
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A concurrent writer recorded the same key first (unique index):
+            # treat as an idempotent no-op if the row is now visible.
+            await self._session.rollback()
+            if await self._get_by_idempotency_key(idempotency_key) is None:
+                raise
+
+    async def _get_by_idempotency_key(
+        self, idempotency_key: str
+    ) -> UsageCostRecordModel | None:
+        stmt = select(UsageCostRecordModel).where(
+            UsageCostRecordModel.idempotency_key == idempotency_key
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
 
     async def get_by_user(
         self,
@@ -1133,13 +1132,24 @@ class FxRateRepository:
         rate_to_irr: float,
         source: str = "manual",
     ) -> None:
-        """Set or update an FX rate."""
-        row = FxRateModel(
-            currency_code=currency_code,
-            rate_to_irr=rate_to_irr,
-            source=source,
+        """Set or update an FX rate (upsert on the currency_code PK)."""
+        stmt = (
+            pg_insert(FxRateModel)
+            .values(
+                currency_code=currency_code,
+                rate_to_irr=rate_to_irr,
+                source=source,
+            )
+            .on_conflict_do_update(
+                index_elements=["currency_code"],
+                set_={
+                    "rate_to_irr": rate_to_irr,
+                    "source": source,
+                    "updated_at": func.now(),
+                },
+            )
         )
-        self._session.add(row)
+        await self._session.execute(stmt)
         await self._session.commit()
 
     async def get_all_rates(self) -> dict[str, float]:

@@ -45,7 +45,7 @@ class AsrRedisStore:
     def __init__(self, client: RedisClient | None = None) -> None:
         self._redis = client if client is not None else RedisClient()
 
-    async def get_limits(self, *, provider: str) -> dict[str, int] | None:
+    async def get_limits(self, *, provider: str) -> dict[str, object] | None:
         """Get cached limits for provider (``None`` on miss or Redis outage)."""
         try:
             return await self._redis.get_json(key=f"asr:limits:{provider}")
@@ -65,6 +65,7 @@ class AsrRedisStore:
     ) -> None:
         """Cache limits for provider (best-effort: outage is logged, not raised)."""
         payload = {
+            "provider": provider,
             "requests_per_minute": requests_per_minute,
             "tokens_per_minute": tokens_per_minute,
             "burst_requests": burst_requests,
