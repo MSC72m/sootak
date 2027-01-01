@@ -207,6 +207,11 @@ Chunking trades ~1.4–1.9× wall time for bounded memory (peak RSS stays
 and resumable per-chunk retries — at 0.2–2.3% word disagreement vs the
 single-pass transcript of the same model.
 
+Technique ablation (same engine throughout): VAD planning beats naive slicing
+(WER 0.111 vs 0.125 long-form), merge dedup pays under noise (0.195 vs 0.218),
+normalization is neutral on clean audio, and dictionary prompting *hurt* the
+tiny model (0.192) — full tables in [`docs/benchmarks.md`](docs/benchmarks.md).
+
 ## Testing
 
 ```bash

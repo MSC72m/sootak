@@ -1,0 +1,308 @@
+{
+  "runs": [
+    {
+      "audio": "short (Harvard clip)",
+      "duration_sec": 18.4,
+      "results": [
+        {
+          "method": "raw_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 0.6090271249995567,
+          "chunks": 1,
+          "peak_rss_mb": 372.6,
+          "wer_vs_base_reference": 0.0698,
+          "rtf": 0.0332,
+          "audio_sec": 18.4
+        },
+        {
+          "method": "normalized_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 0.6701955419994192,
+          "chunks": 1,
+          "peak_rss_mb": 377.3,
+          "wer_vs_base_reference": 0.0698,
+          "rtf": 0.0365,
+          "audio_sec": 18.4
+        },
+        {
+          "method": "naive_chunks",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 0.6908445409935666,
+          "chunks": 1,
+          "peak_rss_mb": 362.4,
+          "wer_vs_base_reference": 0.0698,
+          "rtf": 0.0376,
+          "audio_sec": 18.4
+        },
+        {
+          "method": "sootak_vad",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 4.001935624997714,
+          "chunks": 1,
+          "peak_rss_mb": 417.2,
+          "wer_vs_base_reference": 0.0233,
+          "rtf": 0.218,
+          "audio_sec": 18.4
+        },
+        {
+          "method": "sootak_merge",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 3.938076957987505,
+          "chunks": 1,
+          "peak_rss_mb": 482.6,
+          "wer_vs_base_reference": 0.0233,
+          "rtf": 0.2145,
+          "audio_sec": 18.4
+        },
+        {
+          "method": "sootak_gate",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 2.867450874997303,
+          "chunks": 1,
+          "peak_rss_mb": 456.1,
+          "wer_vs_base_reference": 0.0233,
+          "rtf": 0.1562,
+          "audio_sec": 18.4
+        },
+        {
+          "method": "sootak_dict",
+          "text": "The stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, A zestful food is the hot cross-bun",
+          "elapsed_sec": 1.0935768750059651,
+          "chunks": 1,
+          "peak_rss_mb": 411.8,
+          "wer_vs_base_reference": 0.186,
+          "rtf": 0.0596,
+          "audio_sec": 18.4
+        }
+      ]
+    },
+    {
+      "audio": "silence-heavy (Harvard + inserted silences)",
+      "duration_sec": 50.4,
+      "results": [
+        {
+          "method": "raw_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the ocean. Oater. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tuckles all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 0.8780122909956845,
+          "chunks": 1,
+          "peak_rss_mb": 367.0,
+          "wer_vs_base_reference": 0.1395,
+          "rtf": 0.0174,
+          "audio_sec": 50.4
+        },
+        {
+          "method": "normalized_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the ocean. Oater. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tuckles all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 0.8672582080034772,
+          "chunks": 1,
+          "peak_rss_mb": 388.2,
+          "wer_vs_base_reference": 0.1395,
+          "rtf": 0.0172,
+          "audio_sec": 50.4
+        },
+        {
+          "method": "naive_chunks",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the oven. Oater. A cold dip restores health in zest. A salt pickle tastes fine with ham. As I'll past door, are my... favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 1.0110280420049094,
+          "chunks": 2,
+          "peak_rss_mb": 362.8,
+          "wer_vs_base_reference": 0.186,
+          "rtf": 0.0201,
+          "audio_sec": 50.4
+        },
+        {
+          "method": "sootak_vad",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the oven. Oader. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 1.047282957995776,
+          "chunks": 1,
+          "peak_rss_mb": 402.5,
+          "wer_vs_base_reference": 0.1163,
+          "rtf": 0.0208,
+          "audio_sec": 50.4
+        },
+        {
+          "method": "sootak_merge",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the oven. Oader. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 1.2047208750009304,
+          "chunks": 1,
+          "peak_rss_mb": 398.6,
+          "wer_vs_base_reference": 0.1163,
+          "rtf": 0.0239,
+          "audio_sec": 50.4
+        },
+        {
+          "method": "sootak_gate",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the oven. Oader. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 1.2696825829916634,
+          "chunks": 1,
+          "peak_rss_mb": 396.7,
+          "wer_vs_base_reference": 0.1163,
+          "rtf": 0.0252,
+          "audio_sec": 50.4
+        },
+        {
+          "method": "sootak_dict",
+          "text": "The stale smell of old beer lingers, it takes heat to bring out the... Otor, a cold dip restores health, and zest, a salt pickle, taste fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 2.5086022499890532,
+          "chunks": 1,
+          "peak_rss_mb": 443.6,
+          "wer_vs_base_reference": 0.2093,
+          "rtf": 0.0498,
+          "audio_sec": 50.4
+        }
+      ]
+    },
+    {
+      "audio": "noisy 15dB SNR (Harvard 4min + white noise)",
+      "duration_sec": 238.6,
+      "results": [
+        {
+          "method": "raw_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun.",
+          "elapsed_sec": 7.753188874994521,
+          "chunks": 1,
+          "peak_rss_mb": 553.5,
+          "wer_vs_base_reference": 0.2093,
+          "rtf": 0.0325,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "normalized_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. Excessful food is the hot cross bun.",
+          "elapsed_sec": 7.3596367920108605,
+          "chunks": 1,
+          "peak_rss_mb": 641.9,
+          "wer_vs_base_reference": 0.2093,
+          "rtf": 0.0308,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "naive_chunks",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find the hand. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle taste find. the pan. Tacos Alpastor are my favorite, a Zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle taste find the pan. Tacos Alpastor are my favorite. The Zestful food is the hot cross bun. The stale smell of old beer lingers. It takes... to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tuck those all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tuck those all pastora are my favorite. Excessful food is the... hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with him. Cucko's alpastor are my favorite. A zestful food is the hot cross-bun. The snail smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle tastes fine with him. Cucko's alpastor are my favorite. A zestful food is the hot cross-bun. The snail smell of old beer lingers. fingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle tastes fine to hand. Tacos all pastora are my favorite. Excessful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle tastes fine to hand. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The snail smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle taste find the fan. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The snail smell of old beer lingers. It takes heat to bring out the odor. A cold dip. Restore's health is zest, a salt-pickled taste find the pan. Cocko's alpastor are my favorite, a zestful food is the hot cross-bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health is zest, a salt-pickled taste find the pan. Cocko's alpastor are my favorite, a zestful food is the hot cross-bun.",
+          "elapsed_sec": 8.149035291993641,
+          "chunks": 8,
+          "peak_rss_mb": 413.0,
+          "wer_vs_base_reference": 0.2093,
+          "rtf": 0.0341,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_vad",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with hand. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt-tickled taste find the hand. Tacos Alpastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt-tickled taste find the hand. Tacos Alpastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle taste find the pan. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health, and zest. A salt pickle taste find the pan. Cockles all pastoral are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine to hand. Tacos all pastora are my favorite. Excessful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle case find the pan. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos Alpastor are my favorite, a zestful food is the hot cross-bun. The stale smell of old beard lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos Alpastor are my favorite, a zestful food is the hot cross-bun. A cold dip restores health in zest, a salt pickle taste find the hand. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the corn. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 14.19965854199836,
+          "chunks": 10,
+          "peak_rss_mb": 447.6,
+          "wer_vs_base_reference": 0.2182,
+          "rtf": 0.0595,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_merge",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with hand. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt-tickled taste find the hand. Tacos Alpastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt-tickled taste find the hand. Tacos Alpastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle taste find the pan. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health, and zest. A salt pickle taste find the pan. Cockles all pastoral are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine to hand. Tacos all pastora are my favorite. Excessful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle case find the pan. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos Alpastor are my favorite, a zestful food is the hot cross-bun. The stale smell of old beard lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos Alpastor are my favorite, a zestful food is the hot cross-bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the corn. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 18.370890124992002,
+          "chunks": 10,
+          "peak_rss_mb": 463.8,
+          "wer_vs_base_reference": 0.195,
+          "rtf": 0.077,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_gate",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with hand. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt-tickled taste find the hand. Tacos Alpastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt-tickled taste find the hand. Tacos Alpastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle taste find the pan. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health, and zest. A salt pickle taste find the pan. Cockles all pastoral are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine to hand. Tacos all pastora are my favorite. Excessful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health and zest. A salt pickle case find the pan. Cockles all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos Alpastor are my favorite, a zestful food is the hot cross-bun. The stale smell of old beard lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the hand. Tacos Alpastor are my favorite, a zestful food is the hot cross-bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle taste find the corn. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 16.19988512499549,
+          "chunks": 10,
+          "peak_rss_mb": 444.0,
+          "wer_vs_base_reference": 0.195,
+          "rtf": 0.0679,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_dict",
+          "text": "The stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip, restores health, and zest, a salt pickle, taste find the pain. Tacos al pastor are my favorite, zestful food is the hot cross-bun. The stale smell of old beer lingers, It takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle taste find the pan. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. dip, restores, health, and zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip, restores health, and zest, a salt pickle taste find the hand. Tacos al pastor are my favorite, zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health and zest, a salt pickle, taste find the pan. Tacos all-pastor are my favorite, zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health is zest, a salt pickle taste find the pan. Cockles all pastor are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers, it takes heat to bring out the odor. a cold dip restores health in zest, a salt pickle taste find the hand, tacos al pastor are my favorite, a zestful food is the hot cross bun the stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle taste find the hand tacos al pastor are my favorite, a zestful food is the hot cross bun The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip, restores, health, and zest, a salt, pickle, taste, find the pan. Tuck those all pastoral are my favorite. A zestful food is the hot cross-bund. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health, and zest, a salt pickle, taste, find the pan. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The heat to bring out the odor. a cold dip restores health in zest, a salt pickle taste find the pan tacos Alpastor are my favorite, zestful food is the hot cross bun the stale smell of old beard lingers, it takes heat to bring out the odor a cold dip restores health in zest, a salt pickle taste find the pan tacos Alpastor are my favorite, zestful food is the hot cross bun The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine at home. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 18.923497750001843,
+          "chunks": 10,
+          "peak_rss_mb": 502.0,
+          "wer_vs_base_reference": 0.2701,
+          "rtf": 0.0793,
+          "audio_sec": 238.6
+        }
+      ]
+    },
+    {
+      "audio": "long (Harvard 4min)",
+      "duration_sec": 238.6,
+      "results": [
+        {
+          "method": "raw_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 7.710072375004529,
+          "chunks": 1,
+          "peak_rss_mb": 593.6,
+          "wer_vs_base_reference": 0.1013,
+          "rtf": 0.0323,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "normalized_single",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 8.425842583994381,
+          "chunks": 1,
+          "peak_rss_mb": 566.1,
+          "wer_vs_base_reference": 0.1013,
+          "rtf": 0.0353,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "naive_chunks",
+          "text": "The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine. with ham. Tucko's alpastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tucko's alpastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes... to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross-bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip. Restore's health in zest, a salt pickle tastes fine with ham. Tacos Alpastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos Alpastor are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 10.554631000006339,
+          "chunks": 8,
+          "peak_rss_mb": 397.4,
+          "wer_vs_base_reference": 0.1252,
+          "rtf": 0.0442,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_vad",
+          "text": "The Stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The Stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 19.626997250001295,
+          "chunks": 9,
+          "peak_rss_mb": 426.1,
+          "wer_vs_base_reference": 0.1105,
+          "rtf": 0.0822,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_merge",
+          "text": "The Stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The Stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 22.089947125001345,
+          "chunks": 9,
+          "peak_rss_mb": 423.1,
+          "wer_vs_base_reference": 0.1105,
+          "rtf": 0.0926,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_gate",
+          "text": "The Stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The Stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest. A salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 47.96147049999854,
+          "chunks": 9,
+          "peak_rss_mb": 397.5,
+          "wer_vs_base_reference": 0.1105,
+          "rtf": 0.201,
+          "audio_sec": 238.6
+        },
+        {
+          "method": "sootak_dict",
+          "text": "The stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle tastes fine with him, tacos al pastor are my favorite, zestful food is the hot cross bun, the stale smell of old beer lingers, it takes heat to bring out the odor. a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, a zestful food is the hot cross bun, the stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, a zestful food is the hot cross bun, The stale smell of old beer lingers. It takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers. It takes heat to bring out the odor. a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, a zestful food is the hot cross bun, the stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, a zestful food is the hot cross bun, The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with him. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. a cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite, a zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos al pastor are my favorite, a zestful food is the hot cross bun. C\u043b\u0438beros al pastor are my favorite, a zestful food is the hot cross bun, The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun. The stale smell of old beer lingers, it takes heat to bring out the odor. a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, zestful food is the hot cross bun, the stale smell of old beer lingers, it takes heat to bring out the odor, a cold dip restores health in zest, a salt pickle tastes fine with ham, tacos al pastor are my favorite, zestful food is the hot cross bun, The stale smell of old beer lingers, it takes heat to bring out the odor. A cold dip restores health in zest, a salt pickle tastes fine with ham. Tacos all pastora are my favorite. A zestful food is the hot cross bun.",
+          "elapsed_sec": 54.10354695800925,
+          "chunks": 9,
+          "peak_rss_mb": 457.1,
+          "wer_vs_base_reference": 0.1915,
+          "rtf": 0.2267,
+          "audio_sec": 238.6
+        }
+      ]
+    }
+  ]
+}

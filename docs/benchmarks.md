@@ -42,6 +42,50 @@ Peak RSS is `ru_maxrss` of each isolated worker subprocess.
 | single-pass (plain) | 20.34s | 0.028 | 1,282 MB | 1 | 0.000 (reference) |
 | **Sootak chunked** | **28.75s** | **0.040** | **520 MB** | 26 | 0.002 |
 
+## Technique ablation: what each pipeline stage actually buys
+
+Same ASR engine for every method (faster-whisper `tiny`, int8, CPU);
+accuracy is WER against a `base`-model single-pass reference transcript
+per audio (agreement with a stronger run of the same engine family, not
+human ground truth). Full data: [`docs/benchmarks/techniques-results.json`](benchmarks/techniques-results.json),
+reproduce with `scripts/benchmark_techniques.py`. Single run per cell —
+timings varied ±30% on re-runs of the long-form rows, so treat small
+deltas as noise.
+
+Clean long-form (Harvard 4 min, WER vs base reference):
+
+| Method | WER | Wall | Peak RSS |
+|---|---|---|---|
+| raw single-pass | 0.101 | 7.7s | 594 MB |
+| normalized single-pass | 0.101 | 8.4s | 566 MB |
+| naive fixed 30s chunks | 0.125 | 10.6s | 397 MB |
+| Sootak VAD plan + concat | 0.111 | 19.6s | 426 MB |
+| + merge dedup | 0.111 | 22.1s | 423 MB |
+| + speech gate | 0.111 | 48.0s* | 398 MB |
+| + dictionary prompt | 0.192 | 54.1s* | 457 MB |
+
+Findings, honestly:
+
+- **Normalization is neutral on clean inputs** (identical WER) — its
+  value is arbitrary-input robustness (codecs/sample rates), not clean WAVs.
+- **Naive fixed slicing loses accuracy** (0.125 vs 0.101; 0.186 vs 0.140
+  on silence-heavy audio) — VAD-planned boundaries matter.
+- **Merge dedup pays under noise**: at 15 dB SNR white noise, plain
+  concatenation duplicates boundary words (560 vs 546 words; WER 0.218),
+  word-ownership merge removes them (WER 0.195, word count matches the
+  reference). On clean audio there is little duplication to remove.
+- **Speech gate was neutral on these audios** — the planner already
+  excludes pure-silence regions, so the gate rarely fires; it remains
+  defense-in-depth against low-volume mis-segmentation. (*Long-form
+  gate/dict timings in the recorded run were inflated by machine-load
+  variance; a rerun measured gate 22.1s vs vad 25.2s.)
+- **Dictionary prompting hurt with the tiny model** (WER 0.111 → 0.192
+  long-form; worse on every audio). Term lists derived from the
+  reference transcript are an *upper bound* for user dictionaries, and
+  even then a 75M-parameter model is distracted by the prompt. We keep
+  the mechanism (it is opt-in via settings and off by default) but do
+  not recommend it for tiny models.
+
 ## Reading the numbers honestly
 
 - **Time:** chunking costs ~1.4–1.9× wall time vs single-pass. That buys
