@@ -1037,8 +1037,9 @@ class UsageCostRepository:
         metadata: dict[str, Any] | None = None,
     ) -> None:
         """Record an immutable usage-cost entry (idempotent)."""
-        # Check idempotency first
-        existing = await self._session.get(UsageCostRecordModel, idempotency_key)
+        # Check idempotency first — by the idempotency_key column, not the PK
+        # (``id`` is a generated ``ucr_...`` value and never equals the key).
+        existing = await self._get_by_idempotency_key(idempotency_key)
         if existing is not None:
             return  # Already recorded
 
@@ -1073,7 +1074,23 @@ class UsageCostRepository:
             extra_data=metadata,
         )
         self._session.add(row)
-        await self._session.commit()
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A concurrent writer recorded the same key first (unique index):
+            # treat as an idempotent no-op if the row is now visible.
+            await self._session.rollback()
+            if await self._get_by_idempotency_key(idempotency_key) is None:
+                raise
+
+    async def _get_by_idempotency_key(
+        self, idempotency_key: str
+    ) -> UsageCostRecordModel | None:
+        stmt = select(UsageCostRecordModel).where(
+            UsageCostRecordModel.idempotency_key == idempotency_key
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
 
     async def get_by_user(
         self,
@@ -1133,13 +1150,24 @@ class FxRateRepository:
         rate_to_irr: float,
         source: str = "manual",
     ) -> None:
-        """Set or update an FX rate."""
-        row = FxRateModel(
-            currency_code=currency_code,
-            rate_to_irr=rate_to_irr,
-            source=source,
+        """Set or update an FX rate (upsert on the currency_code PK)."""
+        stmt = (
+            pg_insert(FxRateModel)
+            .values(
+                currency_code=currency_code,
+                rate_to_irr=rate_to_irr,
+                source=source,
+            )
+            .on_conflict_do_update(
+                index_elements=["currency_code"],
+                set_={
+                    "rate_to_irr": rate_to_irr,
+                    "source": source,
+                    "updated_at": func.now(),
+                },
+            )
         )
-        self._session.add(row)
+        await self._session.execute(stmt)
         await self._session.commit()
 
     async def get_all_rates(self) -> dict[str, float]:
