@@ -40,7 +40,7 @@ from sootak.modules.billing.infrastructure.repositories import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from datetime import datetime
 
     from sootak.modules.billing.domain.entities import Plan
@@ -49,6 +49,7 @@ if TYPE_CHECKING:
         EventPublisherPort,
         IdGeneratorPort,
         PaymentGatewayPort,
+        PaymentInitiationResult,
         SettingsPort,
     )
 
@@ -123,6 +124,42 @@ class PaymentService:
             raise ValueError(f"Payment gateway not found: {gateway_name}")
         return gateway
 
+    async def _initiate_and_mark_pending(
+        self,
+        *,
+        transaction_id: str,
+        default_error: str,
+        include_gateway_id: bool,
+        initiate: Callable[[], Awaitable[PaymentInitiationResult]],
+    ) -> PaymentInitiationResult:
+        """Run gateway initiation; mark PENDING on success, FAILED on any error.
+
+        The ``initiate`` callable owns gateway fetch + request construction +
+        ``initiate_payment`` so the try span is identical at every call site.
+        """
+        try:
+            result = await initiate()
+            if not result.success:
+                raise Exception(result.error_message or default_error)
+            updates: dict[str, Any] = {"status": TransactionStatus.PENDING}
+            if include_gateway_id:
+                updates["payment_gateway_id"] = result.gateway_payment_id
+            await self._transaction_repo.update_transaction(
+                transaction_id=transaction_id, updates=updates
+            )
+            await self._session.commit()
+            return result
+        except Exception as exc:
+            await self._transaction_repo.update_transaction(
+                transaction_id=transaction_id,
+                updates={
+                    "status": TransactionStatus.FAILED,
+                    "error_message": str(exc),
+                },
+            )
+            await self._session.commit()
+            raise
+
     async def initiate_zarinpal_payment(self, user_id: str, plan_id: str) -> dict[str, Any]:
         """
         Initiate Zarinpal payment for a plan purchase.
@@ -148,7 +185,7 @@ class PaymentService:
         # already carries a query string).
         separator = "?" if "?" not in self._settings.zarinpal_callback_url else "&"
 
-        try:
+        async def _initiate() -> PaymentInitiationResult:
             gateway = self._get_gateway("zarinpal")
             request = PaymentInitiationRequest(
                 amount=plan.price.amount,
@@ -160,44 +197,23 @@ class PaymentService:
                     "plan_id": plan_id,
                 },
             )
-            result = await gateway.initiate_payment(request)
+            return await gateway.initiate_payment(request)
 
-            if not result.success:
-                raise Exception(result.error_message or "Payment initiation failed")
-
-            # Update transaction with gateway ID
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={
-                    "status": TransactionStatus.PENDING,
-                    "payment_gateway_id": result.gateway_payment_id,
-                },
-            )
-
-            await self._session.commit()
-
-            logger.info(
-                f"Zarinpal payment initiated: transaction_id={transaction_id}, "
-                f"authority={result.gateway_payment_id}"
-            )
-
-            return {
-                "transaction_id": transaction_id,
-                "authority": result.gateway_payment_id,
-                "payment_url": result.payment_url,
-            }
-
-        except Exception as exc:
-            # Mark transaction as failed
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={
-                    "status": TransactionStatus.FAILED,
-                    "error_message": str(exc),
-                },
-            )
-            await self._session.commit()
-            raise
+        result = await self._initiate_and_mark_pending(
+            transaction_id=transaction_id,
+            default_error="Payment initiation failed",
+            include_gateway_id=True,
+            initiate=_initiate,
+        )
+        logger.info(
+            f"Zarinpal payment initiated: transaction_id={transaction_id}, "
+            f"authority={result.gateway_payment_id}"
+        )
+        return {
+            "transaction_id": transaction_id,
+            "authority": result.gateway_payment_id,
+            "payment_url": result.payment_url,
+        }
 
     async def initiate_zarinpal_top_up(self, user_id: str, credits: int) -> dict[str, Any]:
         """Initiate Zarinpal payment for a fixed top-up option."""
@@ -226,7 +242,7 @@ class PaymentService:
             f"{self._settings.zarinpal_callback_url}{separator}transaction_id={transaction_id}"
         )
 
-        try:
+        async def _initiate() -> PaymentInitiationResult:
             gateway = self._get_gateway("zarinpal")
             request = PaymentInitiationRequest(
                 amount=amount_toman,
@@ -239,35 +255,19 @@ class PaymentService:
                     "type": TransactionType.TOP_UP.value,
                 },
             )
-            result = await gateway.initiate_payment(request)
+            return await gateway.initiate_payment(request)
 
-            if not result.success:
-                raise Exception(result.error_message or "Payment initiation failed")
-
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={
-                    "status": TransactionStatus.PENDING,
-                    "payment_gateway_id": result.gateway_payment_id,
-                },
-            )
-            await self._session.commit()
-
-            return {
-                "transaction_id": transaction_id,
-                "authority": result.gateway_payment_id,
-                "payment_url": result.payment_url,
-            }
-        except Exception as exc:
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={
-                    "status": TransactionStatus.FAILED,
-                    "error_message": str(exc),
-                },
-            )
-            await self._session.commit()
-            raise
+        result = await self._initiate_and_mark_pending(
+            transaction_id=transaction_id,
+            default_error="Payment initiation failed",
+            include_gateway_id=True,
+            initiate=_initiate,
+        )
+        return {
+            "transaction_id": transaction_id,
+            "authority": result.gateway_payment_id,
+            "payment_url": result.payment_url,
+        }
 
     async def verify_zarinpal_callback(self, authority: str, status: str) -> dict[str, Any]:
         """
@@ -451,7 +451,7 @@ class PaymentService:
         transaction_id = transaction.id
 
         # Send invoice via Bale using abstract interface
-        try:
+        async def _initiate() -> PaymentInitiationResult:
             request = PaymentInitiationRequest(
                 amount=plan.price.amount,
                 description=f"پلن {plan.name_fa}",
@@ -464,37 +464,19 @@ class PaymentService:
                     "validity_days": plan.validity_period_days,
                 },
             )
-            result = await gateway.initiate_payment(request)
+            return await gateway.initiate_payment(request)
 
-            if not result.success:
-                raise Exception(result.error_message or "Invoice sending failed")
-
-            # Update transaction status
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={"status": TransactionStatus.PENDING},
-            )
-
-            await self._session.commit()
-
-            logger.info(f"Bale invoice sent: transaction_id={transaction_id}")
-
-            return {
-                "transaction_id": transaction_id,
-                "status": "invoice_sent",
-            }
-
-        except Exception as exc:
-            # Mark transaction as failed
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={
-                    "status": TransactionStatus.FAILED,
-                    "error_message": str(exc),
-                },
-            )
-            await self._session.commit()
-            raise
+        await self._initiate_and_mark_pending(
+            transaction_id=transaction_id,
+            default_error="Invoice sending failed",
+            include_gateway_id=False,
+            initiate=_initiate,
+        )
+        logger.info(f"Bale invoice sent: transaction_id={transaction_id}")
+        return {
+            "transaction_id": transaction_id,
+            "status": "invoice_sent",
+        }
 
     async def initiate_bale_wallet_top_up(self, user_id: str, chat_id: int, credits: int) -> dict[str, Any]:
         """Send a Bale Wallet invoice for a configured, eligible top-up."""
@@ -511,26 +493,20 @@ class PaymentService:
             payment_method=PaymentMethod.BALE_WALLET, status=TransactionStatus.INITIATED,
         )
         await self._transaction_repo.create_transaction(transaction)
-        try:
-            result = await gateway.initiate_payment(PaymentInitiationRequest(
+        async def _initiate() -> PaymentInitiationResult:
+            return await gateway.initiate_payment(PaymentInitiationRequest(
                 amount=amount_toman, description=f"شارژ {credits} اعتبار سوتک",
                 callback_url="", transaction_id=transaction_id,
                 metadata={"chat_id": chat_id, "credits": credits, "type": TransactionType.TOP_UP.value},
             ))
-            if not result.success:
-                raise Exception(result.error_message or "Invoice sending failed")
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id, updates={"status": TransactionStatus.PENDING}
-            )
-            await self._session.commit()
-            return {"transaction_id": transaction_id, "status": "invoice_sent"}
-        except Exception as exc:
-            await self._transaction_repo.update_transaction(
-                transaction_id=transaction_id,
-                updates={"status": TransactionStatus.FAILED, "error_message": str(exc)},
-            )
-            await self._session.commit()
-            raise
+
+        await self._initiate_and_mark_pending(
+            transaction_id=transaction_id,
+            default_error="Invoice sending failed",
+            include_gateway_id=False,
+            initiate=_initiate,
+        )
+        return {"transaction_id": transaction_id, "status": "invoice_sent"}
 
     async def handle_pre_checkout_query(self, query: dict[str, Any]) -> bool:
         """Validate a Bale pre-checkout query and RETURN the approve decision.
