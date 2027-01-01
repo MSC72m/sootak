@@ -123,6 +123,10 @@ class TranscriptSectioner:
                 units.extend(self._split_long_sentence(sentence))
         return units
 
+    def _join_count(self, words: list[str]) -> tuple[str, int]:
+        joined = " ".join(words)
+        return joined, self._counter.count(joined)
+
     def _split_long_sentence(self, sentence: str) -> list[tuple[str, int]]:
         words = sentence.split()
         parts: list[tuple[str, int]] = []
@@ -130,12 +134,10 @@ class TranscriptSectioner:
         for word in words:
             candidate = " ".join([*buffer, word])
             if buffer and self._counter.count(candidate) > self._max_tokens:
-                joined = " ".join(buffer)
-                parts.append((joined, self._counter.count(joined)))
+                parts.append(self._join_count(buffer))
                 buffer = [word]
             else:
                 buffer.append(word)
         if buffer:
-            joined = " ".join(buffer)
-            parts.append((joined, self._counter.count(joined)))
+            parts.append(self._join_count(buffer))
         return parts

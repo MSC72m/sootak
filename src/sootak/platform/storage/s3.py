@@ -1,4 +1,3 @@
-import asyncio
 from datetime import UTC, datetime
 import json
 from typing import Any, cast
@@ -9,6 +8,7 @@ from aiopathlib import AsyncPath
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from sootak.common.async_runtime import gather_with_fanout_limit
 from sootak.common.config import get_settings
 from sootak.common.errors import InternalError, ValidationError
 from sootak.platform.storage.contracts import UploadPartETag
@@ -199,19 +199,19 @@ class S3Storage:
         if not pending:
             return []
 
-        semaphore = asyncio.Semaphore(max(1, max_concurrency))
-
         async with self._client_cm() as client:
+
             async def _upload_one(item: tuple[str, str, dict[str, str]]) -> str:
                 key, path, metadata = item
-                async with semaphore:
-                    async with aiofiles.open(path, "rb") as file_obj:
-                        data = await file_obj.read()
-                    await self._put_bytes(client, key=key, body=data, metadata=metadata)
-                    return key
+                async with aiofiles.open(path, "rb") as file_obj:
+                    data = await file_obj.read()
+                await self._put_bytes(client, key=key, body=data, metadata=metadata)
+                return key
 
-            tasks = [asyncio.create_task(_upload_one(item)) for item in pending]
-            return await asyncio.gather(*tasks)
+            return await gather_with_fanout_limit(
+                (_upload_one(item) for item in pending),
+                max_concurrency=max_concurrency,
+            )
 
     async def upload_json(self, *, key: str, payload: dict[str, object], metadata: dict[str, str]) -> str:
         data = json.dumps(payload, ensure_ascii=True).encode("utf-8")

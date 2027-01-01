@@ -24,7 +24,7 @@ class AIClient(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    async def stream(
+    def stream(
         self,
         *,
         messages: Sequence[ChatMessage],
@@ -32,4 +32,3 @@ class AIClient(ABC):
         response_format: Any | None = None,
     ) -> AsyncIterator[StreamChunk]:
         raise NotImplementedError
-        yield

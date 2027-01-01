@@ -82,6 +82,13 @@ class AsrCallLimiter(BaseLimiter):
         del kwargs
         self._release_slot()
 
+    async def _record_global_reserve(self, result: str) -> None:
+        await self._metrics_store.record(
+            metric_name="asr_global_reserve",
+            value=1.0,
+            tags={"provider": self._provider, "result": result},
+        )
+
     async def _acquire_budget(self, *, estimated_tokens: int) -> None:
         while True:
             limits = await self._config_provider.get_limits(provider=self._provider)
@@ -93,26 +100,14 @@ class AsrCallLimiter(BaseLimiter):
                 estimated_tokens=estimated_tokens,
             )
             if reserved is True:
-                await self._metrics_store.record(
-                    metric_name="asr_global_reserve",
-                    value=1.0,
-                    tags={"provider": self._provider, "result": "ok"},
-                )
+                await self._record_global_reserve("ok")
                 return
             if reserved is False:
-                await self._metrics_store.record(
-                    metric_name="asr_global_reserve",
-                    value=1.0,
-                    tags={"provider": self._provider, "result": "denied"},
-                )
+                await self._record_global_reserve("denied")
                 await asyncio.sleep(self._seconds_to_next_minute())
                 continue
 
-            await self._metrics_store.record(
-                metric_name="asr_global_reserve",
-                value=1.0,
-                tags={"provider": self._provider, "result": "fallback_local"},
-            )
+            await self._record_global_reserve("fallback_local")
 
             rpm = max(1, int(limits.requests_per_minute * self._settings.asr_rate_limit_safety_factor))
             tpm = max(1, int(limits.tokens_per_minute * self._settings.asr_rate_limit_safety_factor))

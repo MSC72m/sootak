@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 import json
 import logging
 import time
@@ -70,14 +70,19 @@ class RedisClient:
             )
         return RedisUnavailableError(f"redis operation {operation!r} failed")
 
-    async def get(self, *, key: str) -> str | None:
+    async def _call[T](
+        self, operation: str, factory: Callable[[Any], Awaitable[T]]
+    ) -> T | None:
         if not self.enabled:
             return None
         assert self._client is not None
         try:
-            return cast(str | None, await self._client.get(key))
+            return await factory(self._client)
         except Exception as exc:
-            raise self._fail("get", exc) from exc
+            raise self._fail(operation, exc) from exc
+
+    async def get(self, *, key: str) -> str | None:
+        return cast(str | None, await self._call("get", lambda c: c.get(key)))
 
     async def set(
         self,
@@ -88,40 +93,20 @@ class RedisClient:
         nx: bool = False,
         xx: bool = False,
     ) -> bool | None:
-        if not self.enabled:
-            return None
-        assert self._client is not None
-        try:
-            return bool(await self._client.set(key, value, ex=ex, nx=nx, xx=xx))
-        except Exception as exc:
-            raise self._fail("set", exc) from exc
+        result = await self._call("set", lambda c: c.set(key, value, ex=ex, nx=nx, xx=xx))
+        return bool(result) if self.enabled else None
 
     async def delete(self, *, key: str) -> int | None:
-        if not self.enabled:
-            return None
-        assert self._client is not None
-        try:
-            return cast(int | None, await self._client.delete(key))
-        except Exception as exc:
-            raise self._fail("delete", exc) from exc
+        return cast(int | None, await self._call("delete", lambda c: c.delete(key)))
 
     async def incrby(self, *, key: str, amount: int = 1) -> int | None:
-        if not self.enabled:
-            return None
-        assert self._client is not None
-        try:
-            return cast(int | None, await self._client.incrby(key, amount))
-        except Exception as exc:
-            raise self._fail("incrby", exc) from exc
+        return cast(
+            int | None, await self._call("incrby", lambda c: c.incrby(key, amount))
+        )
 
     async def expire(self, *, key: str, ttl_sec: int) -> bool | None:
-        if not self.enabled:
-            return None
-        assert self._client is not None
-        try:
-            return bool(await self._client.expire(key, ttl_sec))
-        except Exception as exc:
-            raise self._fail("expire", exc) from exc
+        result = await self._call("expire", lambda c: c.expire(key, ttl_sec))
+        return bool(result) if self.enabled else None
 
     async def eval(
         self,
@@ -130,13 +115,9 @@ class RedisClient:
         keys: list[str],
         args: list[Any],
     ) -> Any:
-        if not self.enabled:
-            return None
-        assert self._client is not None
-        try:
-            return await self._client.eval(script, len(keys), *(keys + args))
-        except Exception as exc:
-            raise self._fail("eval", exc) from exc
+        return await self._call(
+            "eval", lambda c: c.eval(script, len(keys), *(keys + args))
+        )
 
     async def scan_iter(self, *, pattern: str) -> AsyncIterator[str]:
         """Yield keys matching ``pattern``; empty when disabled.
