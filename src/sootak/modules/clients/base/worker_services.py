@@ -300,6 +300,63 @@ class PlatformDeliveryWorkerService:
             stream_hash=full_stream_hash,
         )
 
+    async def _store_new_segment(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        state_store: StreamStatePort,
+        segment_index: int,
+        message_id: str,
+        text: str,
+        segment_count: int,
+        include_stream_message_id: bool,
+    ) -> None:
+        if include_stream_message_id:
+            await state_store.set_stream_message_id(
+                platform=self._platform, chat_id=chat_id,
+                transcription_id=transcription_id, message_id=message_id,
+            )
+        await state_store.set_stream_segment_message_id(
+            platform=self._platform, chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=segment_index, message_id=message_id,
+        )
+        await state_store.set_stream_segment_chars(
+            platform=self._platform, chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=segment_index, char_count=len(text),
+        )
+        await state_store.set_stream_segment_text(
+            platform=self._platform, chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=segment_index, text=text,
+        )
+        await state_store.set_stream_segment_count(
+            platform=self._platform, chat_id=chat_id,
+            transcription_id=transcription_id, count=segment_count,
+        )
+
+    async def _store_segment_text(
+        self,
+        *,
+        chat_id: str,
+        transcription_id: str,
+        state_store: StreamStatePort,
+        segment_index: int,
+        text: str,
+    ) -> None:
+        await state_store.set_stream_segment_text(
+            platform=self._platform, chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=segment_index, text=text,
+        )
+        await state_store.set_stream_segment_chars(
+            platform=self._platform, chat_id=chat_id,
+            transcription_id=transcription_id,
+            segment_index=segment_index, char_count=len(text),
+        )
+
     async def _upsert_placeholder_stream_message(
         self,
         *,
@@ -320,38 +377,15 @@ class PlatformDeliveryWorkerService:
                 text=stream_text,
                 markup=None,
             )
-            await state_store.set_stream_message_id(
-                platform=self._platform,
+            await self._store_new_segment(
                 chat_id=chat_id,
                 transcription_id=transcription_id,
-                message_id=new_stream_id,
-            )
-            await state_store.set_stream_segment_message_id(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
+                state_store=state_store,
                 segment_index=0,
                 message_id=new_stream_id,
-            )
-            await state_store.set_stream_segment_chars(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                segment_index=0,
-                char_count=len(stream_text),
-            )
-            await state_store.set_stream_segment_text(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                segment_index=0,
                 text=stream_text,
-            )
-            await state_store.set_stream_segment_count(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                count=1,
+                segment_count=1,
+                include_stream_message_id=True,
             )
             return
         await self._adapter.delivery.edit_message(
@@ -402,38 +436,15 @@ class PlatformDeliveryWorkerService:
                 text=first_body,
                 markup=None,
             )
-            await state_store.set_stream_message_id(
-                platform=self._platform,
+            await self._store_new_segment(
                 chat_id=chat_id,
                 transcription_id=transcription_id,
-                message_id=first_message_id,
-            )
-            await state_store.set_stream_segment_message_id(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
+                state_store=state_store,
                 segment_index=0,
                 message_id=first_message_id,
-            )
-            await state_store.set_stream_segment_chars(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                segment_index=0,
-                char_count=len(first_body),
-            )
-            await state_store.set_stream_segment_text(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                segment_index=0,
                 text=first_body,
-            )
-            await state_store.set_stream_segment_count(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                count=1,
+                segment_count=1,
+                include_stream_message_id=True,
             )
             remaining = remaining[len(first_body) :].strip()
             segment_count = 1
@@ -464,19 +475,12 @@ class PlatformDeliveryWorkerService:
                         text=replacement_text,
                         markup=None,
                     )
-                    await state_store.set_stream_segment_text(
-                        platform=self._platform,
+                    await self._store_segment_text(
                         chat_id=chat_id,
                         transcription_id=transcription_id,
+                        state_store=state_store,
                         segment_index=current_index,
                         text=replacement_text,
-                    )
-                    await state_store.set_stream_segment_chars(
-                        platform=self._platform,
-                        chat_id=chat_id,
-                        transcription_id=transcription_id,
-                        segment_index=current_index,
-                        char_count=len(replacement_text),
                     )
                     remaining = remaining[len(replacement_text) :].strip()
                     if not remaining:
@@ -497,19 +501,12 @@ class PlatformDeliveryWorkerService:
                         text=new_text,
                         markup=None,
                     )
-                    await state_store.set_stream_segment_text(
-                        platform=self._platform,
+                    await self._store_segment_text(
                         chat_id=chat_id,
                         transcription_id=transcription_id,
+                        state_store=state_store,
                         segment_index=current_index,
                         text=new_text,
-                    )
-                    await state_store.set_stream_segment_chars(
-                        platform=self._platform,
-                        chat_id=chat_id,
-                        transcription_id=transcription_id,
-                        segment_index=current_index,
-                        char_count=len(new_text),
                     )
                     return
 
@@ -519,34 +516,17 @@ class PlatformDeliveryWorkerService:
                 text=chunk_body,
                 markup=None,
             )
-            await state_store.set_stream_segment_message_id(
-                platform=self._platform,
+            await self._store_new_segment(
                 chat_id=chat_id,
                 transcription_id=transcription_id,
+                state_store=state_store,
                 segment_index=segment_count,
                 message_id=new_message_id,
-            )
-            await state_store.set_stream_segment_chars(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                segment_index=segment_count,
-                char_count=len(chunk_body),
-            )
-            await state_store.set_stream_segment_text(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                segment_index=segment_count,
                 text=chunk_body,
+                segment_count=segment_count + 1,
+                include_stream_message_id=False,
             )
             segment_count += 1
-            await state_store.set_stream_segment_count(
-                platform=self._platform,
-                chat_id=chat_id,
-                transcription_id=transcription_id,
-                count=segment_count,
-            )
             remaining = remaining[len(chunk_body) :].strip()
 
     async def _send_full_result_text(self, *, chat_id: str, result_text: str) -> None:
