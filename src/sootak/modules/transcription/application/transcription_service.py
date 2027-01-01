@@ -4,7 +4,7 @@ import logging
 from typing import Literal
 
 from sootak.common.config import get_settings
-from sootak.common.contracts import utcnow
+from sootak.common.contracts import parse_json_object, utcnow
 from sootak.common.errors import ConflictError, NotFoundError, ValidationError
 from sootak.common.ids import new_id
 from sootak.modules.billing.domain.entities import (
@@ -30,7 +30,13 @@ from sootak.modules.transcription.application.schemas import (
     PartialResponse,
     PollUrls,
     ResultResponse,
+    Segment,
     TranscriptionProgress,
+)
+from sootak.modules.transcription.application.subtitles import (
+    assemble_segments,
+    detected_language,
+    format_subtitles,
 )
 from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import (
@@ -434,13 +440,46 @@ class TranscriptionService:
         if entity.cleaned_complete_text and entity.cleanup_status == "ok":
             output_type = "cleaned_complete"
             text = entity.cleaned_complete_text
+        segments: list[Segment] | None = None
+        language: str | None = None
+        if output_type == "raw_complete":
+            metadata_rows = await self._chunk_metadata_rows(entity.id)
+            parsed = [(index, parse_json_object(raw)) for index, raw in metadata_rows]
+            assembled = assemble_segments(parsed)
+            if assembled:
+                segments = [Segment.model_validate(segment) for segment in assembled]
+            language = detected_language(parsed)
         return ResultResponse(
             transcription_id=entity.id,
             status=entity.status,
             output_type=output_type,
             text=text,
             completed_at=completed_at,
+            segments=segments,
+            language=language,
         )
+
+    async def _chunk_metadata_rows(self, transcription_id: str) -> list[tuple[int, str | None]]:
+        """Quality metadata per chunk (empty for repositories without the method)."""
+        list_fn = getattr(self._repository, "list_chunk_metadata", None)
+        if list_fn is None:
+            return []
+        result: list[tuple[int, str | None]] = await list_fn(transcription_id)
+        return result
+
+    async def get_subtitles(self, transcription_id: str, fmt: str) -> str:
+        """Render SRT/WebVTT subtitles from raw ASR segment timings."""
+        entity = await self._repository.get_by_id(transcription_id)
+        if entity is None:
+            raise NotFoundError("transcription not found")
+        if entity.status != TranscriptionStatus.COMPLETED or not entity.raw_complete_text:
+            raise ConflictError("final transcription is not ready")
+        rows = await self._chunk_metadata_rows(transcription_id)
+        parsed = [(index, parse_json_object(raw)) for index, raw in rows]
+        segments = assemble_segments(parsed)
+        if not segments:
+            raise ConflictError("segment timings are unavailable for this transcription")
+        return format_subtitles(segments, "vtt" if fmt == "vtt" else "srt")
 
     async def cancel_transcription(
         self,

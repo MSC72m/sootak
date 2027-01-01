@@ -100,6 +100,7 @@ class OpenAiAsrAdapter:
             latency_ms=max(0.0, (time.monotonic() - started) * 1000.0),
             dictionary_prompt=dictionary_prompt,
             segments=segments_from_response(response),
+            language=str(getattr(response, "language", "") or "") or None,
         )
 
 

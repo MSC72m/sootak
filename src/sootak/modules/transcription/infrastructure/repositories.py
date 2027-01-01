@@ -116,6 +116,16 @@ class SqlAlchemyTranscriptionRepository:
             return None
         return _to_entity(row)
 
+    async def list_chunk_metadata(self, transcription_id: str) -> list[tuple[int, str | None]]:
+        """(chunk_index, quality_metadata JSON) rows ordered by chunk index."""
+        stmt = (
+            select(TranscriptionChunkModel.chunk_index, TranscriptionChunkModel.quality_metadata)
+            .where(TranscriptionChunkModel.transcription_id == transcription_id)
+            .order_by(TranscriptionChunkModel.chunk_index)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [(int(index), metadata) for index, metadata in rows]
+
     async def list_by_user_id(
         self,
         *,

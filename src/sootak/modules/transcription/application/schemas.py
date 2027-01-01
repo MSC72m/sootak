@@ -71,12 +71,30 @@ class PartialDeltaResponse(BaseModel):
     updated_at: datetime
 
 
+class SegmentWord(BaseModel):
+    text: str
+    start_sec: float
+    end_sec: float
+
+
+class Segment(BaseModel):
+    text: str
+    start_sec: float
+    end_sec: float
+    words: list[SegmentWord] = []
+
+
 class ResultResponse(BaseModel):
     transcription_id: str
     status: TranscriptionStatus
     output_type: Literal["raw_complete", "cleaned_complete"]
     text: str
     completed_at: datetime
+    # Absolute-timeline segments (raw ASR only; None for cleaned output or
+    # when the provider returned no segment timings).
+    segments: list[Segment] | None = None
+    # Detected language code when the provider reported one.
+    language: str | None = None
 
 
 class CancelTranscriptionResponse(BaseModel):

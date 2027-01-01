@@ -6,9 +6,11 @@ from fastapi import (
     Depends,
     HTTPException,
     Header,
+    Query,
     Response,
     status,
 )
+from fastapi.responses import PlainTextResponse
 
 from sootak.app.api.dependencies import (
     get_current_user_id,
@@ -124,7 +126,12 @@ async def get_transcription_result(
     transcription_id: str,
     service: Annotated[TranscriptionService, Depends(get_transcription_service)],
     _owner: Annotated[str, Depends(require_transcription_owner)],
-) -> ResultResponse:
+    format: Annotated[str, Query()] = "json",
+) -> ResultResponse | PlainTextResponse:
+    if format in {"srt", "vtt"}:
+        content = await service.get_subtitles(transcription_id, format)
+        media_type = "text/vtt" if format == "vtt" else "text/plain; charset=utf-8"
+        return PlainTextResponse(content=content, media_type=media_type)
     return await service.get_result(transcription_id)
 
 

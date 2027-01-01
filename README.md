@@ -180,6 +180,16 @@ add the matching `X-Prometheus-Token` http_header to
 backups, secret rotation, edge TLS, and log format are documented
 in [`docs/operations.md`](docs/operations.md).
 
+## How we compare
+
+Sootak isn't a Whisper engine or a desktop dictation app — it's the
+server-side product around one: bot-native (Bale + Telegram), billed
+(reserve-on-create, settle-on-actual), resumable over a real queue, and
+bounded-memory on long-form audio (peak RSS flat ~520 MB from 4→12 min
+vs single-pass doubling to 1.28 GB in our benchmark). Full feature
+matrix, measured methodology, and admitted gaps (no diarization, no
+forced alignment): [`docs/competitive-analysis.md`](docs/competitive-analysis.md).
+
 ## Benchmarks
 
 Measured on an Apple M4 (CPU, faster-whisper `tiny` int8 for every method;
@@ -223,7 +233,9 @@ Start at [`docs/README.md`](docs/README.md). Highlights:
 `docs/audio_chunking_spec.md`, `docs/adaptors/` (bot contracts),
 `docs/payments/` (Zarinpal/Bale contracts), `docs/billing/reuse-guide.md`,
 `docs/deployment.md`, `docs/testing.md`, `docs/test-matrix.md`,
-`docs/live-smoke-checklist.md`. Historical audits/specs live in
+`docs/live-smoke-checklist.md`, `docs/operations.md` (runbook),
+`docs/slo.md`, `docs/benchmarks.md`, `docs/competitive-analysis.md`.
+Historical audits/specs live in
 `docs/archive/` and are not current guidance.
 
 ## Security

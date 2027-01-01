@@ -89,6 +89,7 @@ class WhisperCppAsrAdapter:
             latency_ms=max(0.0, (time.monotonic() - started) * 1000.0),
             dictionary_prompt=dictionary_prompt,
             segments=segments_from_dicts(payload.get("segments") if isinstance(payload, dict) else None),
+            language=str(payload.get("language") or "") or None if isinstance(payload, dict) else None,
         )
 
 

@@ -831,7 +831,7 @@ class TranscribeChunkWorkerService:
             asr_metadata: dict[str, object] = {
                 "provider": asr_result.provider,
                 "model": asr_result.model,
-                "language": language_hint or "auto",
+                "language": asr_result.language or language_hint or "auto",
                 "prompt_used": asr_result.prompt_used,
                 "latency_ms": asr_result.latency_ms,
                 "char_count": len(normalized),

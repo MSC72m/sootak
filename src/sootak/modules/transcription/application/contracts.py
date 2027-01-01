@@ -91,6 +91,8 @@ class TranscriptionRepository(Protocol):
 
     async def get_by_id(self, transcription_id: str) -> Transcription | None: ...
 
+    async def list_chunk_metadata(self, transcription_id: str) -> list[tuple[int, str | None]]: ...
+
     async def list_by_user_id(
         self,
         *,

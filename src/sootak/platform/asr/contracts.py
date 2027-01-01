@@ -29,6 +29,7 @@ class AsrTranscriptionResult:
     latency_ms: float
     dictionary_prompt: str | None = None
     segments: tuple[AsrSegment, ...] = ()
+    language: str | None = None
 
     @property
     def prompt_used(self) -> bool:
