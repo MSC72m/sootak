@@ -68,19 +68,31 @@ class ToolLoopAgent:
         messages = self._init(prompt, system_prompt)
 
         for _ in range(self._max_turns):
+            text_parts: list[str] = []
+            tool_calls: tuple[ToolCall, ...] = ()
             async for chunk in self._client.stream(
                 messages=messages,
                 tools=tuple(self._tool_map.values()),
                 response_format=output_model,
             ):
                 yield chunk
+                if chunk.text:
+                    text_parts.append(chunk.text)
+                if chunk.tool_calls:
+                    tool_calls = chunk.tool_calls
 
-            last = _last_assistant(messages)
-            if last is None or not last.tool_calls:
+            messages.append(
+                ChatMessage(
+                    role="assistant",
+                    content="".join(text_parts) or None,
+                    tool_calls=tool_calls,
+                )
+            )
+            if not tool_calls:
                 yield StreamChunk(finished=True)
                 return
 
-            await self._exec_tools(messages, last.tool_calls)
+            await self._exec_tools(messages, tool_calls)
 
         raise ToolLoopExceededError(f"exceeded max_turns={self._max_turns}")
 
@@ -108,12 +120,6 @@ class ToolLoopAgent:
                 )
             )
 
-
-def _last_assistant(messages: list[ChatMessage]) -> ChatMessage | None:
-    for m in reversed(messages):
-        if m.role == "assistant":
-            return m
-    return None
 
 
 def _parse(model: type[OutputModelT], content: str | None) -> OutputModelT:
