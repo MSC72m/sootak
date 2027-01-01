@@ -37,7 +37,7 @@ from sootak.modules.transcription.domain.value_objects import ChunkCreateInput
 from sootak.modules.transcription.infrastructure.billing_adapter import (
     NoopTranscriptionBilling,
 )
-from sootak.platform.asr.contracts import AsrAdapter
+from sootak.platform.asr.contracts import AsrAdapter, AsrTranscriptionResult
 from sootak.platform.asr.dictionary import is_dictionary_echo
 from sootak.platform.metrics.store import get_metrics_store
 from sootak.platform.queue.contracts import (
@@ -788,6 +788,77 @@ class TranscribeChunkWorkerService:
                 )
                 await asyncio.sleep(backoff_sec)
 
+    @staticmethod
+    def _asr_metadata(
+        result: AsrTranscriptionResult,
+        normalized: str,
+        language_hint: str | None,
+    ) -> dict[str, object]:
+        asr_metadata: dict[str, object] = {
+            "provider": result.provider,
+            "model": result.model,
+            "language": result.language or language_hint or "auto",
+            "prompt_used": result.prompt_used,
+            "latency_ms": result.latency_ms,
+            "char_count": len(normalized),
+        }
+        if result.segments:
+            asr_metadata["segments"] = [
+                {
+                    "text": segment.text,
+                    "start_sec": segment.start_sec,
+                    "end_sec": segment.end_sec,
+                    "words": [
+                        {
+                            "text": word.text,
+                            "start_sec": word.start_sec,
+                            "end_sec": word.end_sec,
+                        }
+                        for word in segment.words
+                    ],
+                }
+                for segment in result.segments
+            ]
+        return asr_metadata
+
+    @staticmethod
+    async def _record_asr_success_metrics(
+        result: AsrTranscriptionResult,
+        normalized: str,
+    ) -> None:
+        # Record quality metadata for the provider/model that actually won
+        # the fallback chain (Mechanism 22).
+        await metrics_store.record(
+            metric_name="asr_transcribe_success",
+            value=1.0,
+            tags={
+                "provider": result.provider,
+                "model": result.model,
+                "char_count": str(len(normalized)),
+            },
+        )
+        await metrics_store.record(
+            metric_name="asr_transcribe_latency_ms",
+            value=result.latency_ms,
+            tags={"provider": result.provider, "model": result.model},
+        )
+
+    @staticmethod
+    def _outcome(
+        text: str,
+        gate_metadata: dict[str, object],
+        asr_metadata: dict[str, object],
+        **postprocessing: object,
+    ) -> ChunkTranscriptionOutcome:
+        return ChunkTranscriptionOutcome(
+            text,
+            {
+                "speech_gate": gate_metadata,
+                "asr": asr_metadata,
+                "postprocessing": postprocessing,
+            },
+        )
+
     async def _transcribe_with_quality_guard(
         self,
         *,
@@ -827,48 +898,8 @@ class TranscribeChunkWorkerService:
                 dictionary_terms=dictionary_terms,
             )
             normalized = normalize_transcript(asr_result.text)
-            asr_metadata: dict[str, object] = {
-                "provider": asr_result.provider,
-                "model": asr_result.model,
-                "language": asr_result.language or language_hint or "auto",
-                "prompt_used": asr_result.prompt_used,
-                "latency_ms": asr_result.latency_ms,
-                "char_count": len(normalized),
-            }
-            if asr_result.segments:
-                asr_metadata["segments"] = [
-                    {
-                        "text": segment.text,
-                        "start_sec": segment.start_sec,
-                        "end_sec": segment.end_sec,
-                        "words": [
-                            {
-                                "text": word.text,
-                                "start_sec": word.start_sec,
-                                "end_sec": word.end_sec,
-                            }
-                            for word in segment.words
-                        ],
-                    }
-                    for segment in asr_result.segments
-                ]
-
-            # Record quality metadata for the provider/model that actually won
-            # the fallback chain (Mechanism 22).
-            await metrics_store.record(
-                metric_name="asr_transcribe_success",
-                value=1.0,
-                tags={
-                    "provider": asr_result.provider,
-                    "model": asr_result.model,
-                    "char_count": str(len(normalized)),
-                },
-            )
-            await metrics_store.record(
-                metric_name="asr_transcribe_latency_ms",
-                value=asr_result.latency_ms,
-                tags={"provider": asr_result.provider, "model": asr_result.model},
-            )
+            asr_metadata = self._asr_metadata(asr_result, normalized, language_hint)
+            await self._record_asr_success_metrics(asr_result, normalized)
 
             # Prompt-only hallucinations are possible when dictionary prompting
             # is enabled, particularly in quiet/noisy chunks (Mechanism 8).
@@ -880,40 +911,19 @@ class TranscribeChunkWorkerService:
                     value=1.0,
                     tags={"provider": asr_result.provider},
                 )
-                return ChunkTranscriptionOutcome(
-                    "",
-                    {
-                        "speech_gate": gate_metadata,
-                        "asr": asr_metadata,
-                        "postprocessing": {"dictionary_echo": True},
-                    },
-                )
+                return self._outcome("", gate_metadata, asr_metadata, dictionary_echo=True)
 
             # Blank-audio markers are legitimate "no speech", not a failure:
             # return empty directly and skip the low-quality retry/fail path.
             if is_blank_audio_marker(asr_result.text) or is_blank_audio_marker(normalized):
-                return ChunkTranscriptionOutcome(
-                    "",
-                    {
-                        "speech_gate": gate_metadata,
-                        "asr": asr_metadata,
-                        "postprocessing": {"blank_audio_marker": True},
-                    },
-                )
+                return self._outcome("", gate_metadata, asr_metadata, blank_audio_marker=True)
             is_low_quality = (
                 self._settings.asr_low_text_retry_enabled
                 and chunk_duration_sec >= self._settings.asr_low_text_min_chunk_sec
                 and len(normalized) <= self._settings.asr_low_text_min_chars
             )
             if not is_low_quality:
-                return ChunkTranscriptionOutcome(
-                    normalized,
-                    {
-                        "speech_gate": gate_metadata,
-                        "asr": asr_metadata,
-                        "postprocessing": {"dictionary_echo": False},
-                    },
-                )
+                return self._outcome(normalized, gate_metadata, asr_metadata, dictionary_echo=False)
             # A NON-empty short result gets a single extra attempt — each retry
             # costs a full gateway round-trip (tens of seconds), and burning the
             # full budget on marginal text amplifies load for near-zero gain.
