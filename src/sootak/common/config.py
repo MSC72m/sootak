@@ -307,6 +307,9 @@ class _AiSettingsMixin(_SettingsMixinRoot):
 class Settings(_AppSettingsMixin, _DatabaseSettingsMixin, _QueueSettingsMixin, _WorkerSettingsMixin, _AsrLimiterSettingsMixin, _StorageSettingsMixin, _ChunkSettingsMixin, _AsrCoreSettingsMixin, _AsrFallbackSettingsMixin, _AsrRetrySettingsMixin, _AsrPipelineSettingsMixin, _AsrCleanupSettingsMixin, _AsrTextGenSettingsMixin, _TextSettingsMixin, _RedisSettingsMixin, _BaleSettingsMixin, _TelegramSettingsMixin, _BillingSettingsMixin, _PaymentSettingsMixin, _AuthSettingsMixin, _BillingWorkerSettingsMixin, _MetricsSettingsMixin, _RetentionSettingsMixin, _AiSettingsMixin, BaseSettings):
     """All settings fields, grouped by domain in the mixins above."""
 
+    # Explicit re-declaration is load-bearing: Settings also inherits
+    # BaseSettings directly (last base), whose defaults would otherwise win
+    # the config merge (extra="forbid", no env_file).
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

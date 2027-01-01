@@ -14,8 +14,6 @@ async def gather_with_fanout_limit(
     max_concurrency: int,
 ) -> list[T]:
     pending = list(coroutines)
-    if not pending:
-        return []
 
     semaphore = asyncio.Semaphore(max(1, max_concurrency))
 
