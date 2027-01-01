@@ -104,27 +104,35 @@ class Subscription:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
-    def is_active(self) -> bool:
-        """Check whether an ACTIVE subscription has not passed its expiry."""
-        return (
-            self.status == SubscriptionStatus.ACTIVE
-            and (self.expires_at is None or datetime.now(UTC) < self.expires_at)
+    def is_active(self, now: datetime | None = None) -> bool:
+        """Check whether an ACTIVE subscription has not passed its expiry.
+
+        ``now`` is the caller's injected clock reading when available
+        (``ClockPort`` at the service layer); it defaults to the wall clock
+        for callers without one, preserving existing behavior.
+        """
+        current = now if now is not None else datetime.now(UTC)
+        return self.status == SubscriptionStatus.ACTIVE and (
+            self.expires_at is None or current < self.expires_at
         )
 
-    def is_in_grace_period(self) -> bool:
-        """Check if subscription is in grace period."""
+    def is_in_grace_period(self, now: datetime | None = None) -> bool:
+        """Check if subscription is in grace period (grace-until only)."""
         if self.grace_period_until is None:
             return False
-        return datetime.now(UTC) < self.grace_period_until
+        current = now if now is not None else datetime.now(UTC)
+        return current < self.grace_period_until
 
-    def is_active_or_in_grace(self) -> bool:
-        return self.is_active() or self.is_in_grace_period()
+    def is_active_or_in_grace(self, now: datetime | None = None) -> bool:
+        current = now if now is not None else datetime.now(UTC)
+        return self.is_active(current) or self.is_in_grace_period(current)
 
-    def should_expire(self) -> bool:
+    def should_expire(self, now: datetime | None = None) -> bool:
         """Check if subscription should be expired."""
         if self.expires_at is None:
             return False
-        return datetime.now(UTC) >= self.expires_at
+        current = now if now is not None else datetime.now(UTC)
+        return current >= self.expires_at
 
     def mark_expired(self) -> None:
         """Mark subscription as expired."""

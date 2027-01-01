@@ -112,7 +112,10 @@ class EntitlementService:
         balance = await self._billing_repo.get_or_create_credit_balance(user_id)
         available_credits = balance.available_credits
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        active_or_grace = subscription is not None and subscription.is_active_or_in_grace()
+        active_or_grace = (
+            subscription is not None
+            and subscription.is_active_or_in_grace(now=self._clock.now())
+        )
         if not active_or_grace:
             welcome_credits = await self._sum_live_welcome_credits(user_id)
             welcome_can_cover = self._has_spendable_welcome_credits(
@@ -315,11 +318,11 @@ class EntitlementService:
         subscription = await self._subscription_repo.get_user_subscription(user_id)
         if subscription is None:
             return False
-        return subscription.is_in_grace_period()
+        return subscription.is_in_grace_period(now=self._clock.now())
 
     async def _require_active_or_grace_subscription(self, user_id: str) -> None:
         subscription = await self._subscription_repo.get_user_subscription(user_id)
-        if subscription is None or not subscription.is_active_or_in_grace():
+        if subscription is None or not subscription.is_active_or_in_grace(now=self._clock.now()):
             raise SubscriptionRequiredError("An active or grace subscription is required")
 
     @staticmethod
