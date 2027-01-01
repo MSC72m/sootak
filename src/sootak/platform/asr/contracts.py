@@ -52,9 +52,7 @@ def base_language_code(language: str | None) -> str | None:
     ``auto`` (or an empty hint) maps to ``None`` so the provider
     auto-detects; ``en-US`` -> ``en``, ``zh-CN`` -> ``zh``, ``fa`` -> ``fa``.
     """
-    if not language:
-        return None
-    lang = language.strip()
+    lang = (language or "").strip()
     if not lang or lang.lower() == "auto":
         return None
     if lang.lower().startswith("zh"):

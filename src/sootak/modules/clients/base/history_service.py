@@ -9,10 +9,10 @@ in bot, download limits) and in thin per-platform subclasses.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from sootak.modules.clients.base.command_helpers import (
     _RUNNING_STAGES,
+    HostBase,
     _is_pending_transcription_id,
 )
 from sootak.modules.clients.base.contracts import (
@@ -28,23 +28,7 @@ from sootak.modules.clients.base.state_store import RedisAdapterStateStore
 logger = logging.getLogger(__name__)
 
 
-
-
-
-
-
-
-
-
-if TYPE_CHECKING:
-    from sootak.modules.clients.base.command_helpers import CommandServiceHost
-
-    _HostBase = CommandServiceHost
-else:
-    _HostBase = object  # type: ignore[valid-type, assignment]
-
-
-class HistoryCommandMixin(_HostBase):
+class HistoryCommandMixin(HostBase):
     """Extracted method cluster of PlatformCommandService (see command_service)."""
 
     async def history(self, *, chat_id: str) -> None:

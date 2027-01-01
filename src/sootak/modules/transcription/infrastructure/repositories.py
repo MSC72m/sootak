@@ -51,12 +51,35 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 metrics_store = get_metrics_store()
 
+_TERMINAL_TRANSCRIPTION_STATUSES = frozenset(
+    {
+        TranscriptionStatus.CANCELED,
+        TranscriptionStatus.COMPLETED,
+        TranscriptionStatus.FAILED,
+    }
+)
+
 
 class SqlAlchemyTranscriptionRepository:
     def __init__(self, session: AsyncSession, cache: CachePort | None = None):
         self._session = session
         self._event_store = SqlAlchemyEventStore(session)
         self._cache = cache
+
+    async def _ensure_user(self, user_id: str) -> None:
+        user = await self._session.get(UserModel, user_id)
+        if user is None:
+            self._session.add(UserModel(id=user_id))
+            await self._session.flush()
+
+    async def _get_idempotency_record(
+        self, *, scope: str, scope_key: str
+    ) -> IdempotencyRecordModel | None:
+        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
+            IdempotencyRecordModel.scope == scope,
+            IdempotencyRecordModel.scope_key == scope_key,
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def create(
         self,
@@ -70,21 +93,15 @@ class SqlAlchemyTranscriptionRepository:
         idempotency_key: str | None = None,
     ) -> Transcription:
         if idempotency_key:
-            stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
-                IdempotencyRecordModel.scope == "external_request",
-                IdempotencyRecordModel.scope_key == idempotency_key,
+            existing = await self._get_idempotency_record(
+                scope="external_request", scope_key=idempotency_key
             )
-            existing = (await self._session.execute(stmt)).scalar_one_or_none()
             if existing and existing.result_ref:
                 prev = await self.get_by_id(existing.result_ref)
                 if prev is not None:
                     return prev
 
-        user = await self._session.get(UserModel, user_id)
-        if user is None:
-            user = UserModel(id=user_id)
-            self._session.add(user)
-            await self._session.flush()
+        await self._ensure_user(user_id)
 
         row = TranscriptionModel(
             id=transcription_id,
@@ -148,12 +165,10 @@ class SqlAlchemyTranscriptionRepository:
         *,
         user_id: str,
     ) -> int:
-        stmt = (
-            select(TranscriptionModel)
-            .where(TranscriptionModel.user_id == user_id)
+        stmt = select(func.count(TranscriptionModel.id)).where(
+            TranscriptionModel.user_id == user_id
         )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return len(rows)
+        return int((await self._session.execute(stmt)).scalar_one())
 
     async def update_title(
         self,
@@ -269,11 +284,7 @@ class SqlAlchemyTranscriptionRepository:
             if existing is not None:
                 return existing
 
-        user = await self._session.get(UserModel, user_id)
-        if user is None:
-            user = UserModel(id=user_id)
-            self._session.add(user)
-            await self._session.flush()
+        await self._ensure_user(user_id)
 
         upload_session = UploadSessionModel(
             id=upload_id,
@@ -321,11 +332,9 @@ class SqlAlchemyTranscriptionRepository:
         *,
         idempotency_key: str,
     ) -> str | None:
-        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
-            IdempotencyRecordModel.scope == "upload_initiate",
-            IdempotencyRecordModel.scope_key == idempotency_key,
+        existing = await self._get_idempotency_record(
+            scope="upload_initiate", scope_key=idempotency_key
         )
-        existing = (await self._session.execute(stmt)).scalar_one_or_none()
         if existing is None or not existing.result_ref:
             return None
         session = await self._session.get(UploadSessionModel, existing.result_ref)
@@ -499,11 +508,9 @@ class SqlAlchemyTranscriptionRepository:
         return True
 
     async def complete_internal_message(self, *, idempotency_key: str, result_ref: str) -> None:
-        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
-            IdempotencyRecordModel.scope == "internal_message",
-            IdempotencyRecordModel.scope_key == idempotency_key,
+        row = await self._get_idempotency_record(
+            scope="internal_message", scope_key=idempotency_key
         )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return
         row.result_ref = result_ref
@@ -519,11 +526,9 @@ class SqlAlchemyTranscriptionRepository:
         await self._session.commit()
 
     async def find_internal_message_result(self, *, idempotency_key: str) -> str | None:
-        stmt: Select[tuple[IdempotencyRecordModel]] = select(IdempotencyRecordModel).where(
-            IdempotencyRecordModel.scope == "internal_message",
-            IdempotencyRecordModel.scope_key == idempotency_key,
+        row = await self._get_idempotency_record(
+            scope="internal_message", scope_key=idempotency_key
         )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
         return row.result_ref
@@ -568,11 +573,7 @@ class SqlAlchemyTranscriptionRepository:
         transcription = await self._lock_transcription(transcription_id=transcription_id)
         if transcription is None:
             return
-        if transcription.status in {
-            TranscriptionStatus.CANCELED,
-            TranscriptionStatus.COMPLETED,
-            TranscriptionStatus.FAILED,
-        }:
+        if transcription.status in _TERMINAL_TRANSCRIPTION_STATUSES:
             await self._session.rollback()
             return
         transcription.status = TranscriptionStatus.FAILED
@@ -805,11 +806,7 @@ class SqlAlchemyTranscriptionRepository:
         if transcription is None:
             await self._session.rollback()
             return False
-        if transcription.status in {
-            TranscriptionStatus.CANCELED,
-            TranscriptionStatus.FAILED,
-            TranscriptionStatus.COMPLETED,
-        }:
+        if transcription.status in _TERMINAL_TRANSCRIPTION_STATUSES:
             await self._session.rollback()
             return False
         if chunk.status in {ChunkStatus.DONE, ChunkStatus.FAILED, ChunkStatus.CANCELED}:
@@ -825,7 +822,7 @@ class SqlAlchemyTranscriptionRepository:
         transcription = await self._session.get(TranscriptionModel, transcription_id)
         if transcription is None:
             return False
-        return bool(transcription.status == TranscriptionStatus.CANCELED)
+        return transcription.status == TranscriptionStatus.CANCELED
 
     async def get_transcription_duration_sec(self, *, transcription_id: str) -> float:
         """Sum actual ASR decode duration, including forced-boundary context."""
@@ -867,11 +864,7 @@ class SqlAlchemyTranscriptionRepository:
         transcription = await self._session.get(TranscriptionModel, transcription_id)
         if transcription is None:
             return 0
-        if transcription.status in {
-            TranscriptionStatus.CANCELED,
-            TranscriptionStatus.FAILED,
-            TranscriptionStatus.COMPLETED,
-        }:
+        if transcription.status in _TERMINAL_TRANSCRIPTION_STATUSES:
             return 0
 
         cutoff = datetime.now(tz=UTC) - timedelta(seconds=max(1.0, older_than_seconds))
@@ -898,7 +891,6 @@ class SqlAlchemyTranscriptionRepository:
         if not chunks:
             return 0
 
-        recovered = 0
         now = datetime.now(tz=UTC)
         for chunk in chunks:
             age_sec = max(
@@ -942,8 +934,7 @@ class SqlAlchemyTranscriptionRepository:
                     "transcription_id": transcription_id,
                 },
             )
-            recovered += 1
-        return recovered
+        return len(chunks)
 
     async def requeue_stale_chunks(
         self,
@@ -954,11 +945,7 @@ class SqlAlchemyTranscriptionRepository:
         transcription = await self._session.get(TranscriptionModel, transcription_id)
         if transcription is None:
             return []
-        if transcription.status in {
-            TranscriptionStatus.CANCELED,
-            TranscriptionStatus.FAILED,
-            TranscriptionStatus.COMPLETED,
-        }:
+        if transcription.status in _TERMINAL_TRANSCRIPTION_STATUSES:
             return []
 
         cutoff = datetime.now(tz=UTC) - timedelta(seconds=max(1.0, older_than_seconds))
@@ -1027,10 +1014,7 @@ class SqlAlchemyTranscriptionRepository:
         if row is None:
             return None
 
-        if row.status in {TranscriptionStatus.COMPLETED, TranscriptionStatus.FAILED}:
-            return _to_entity(row)
-
-        if row.status == TranscriptionStatus.CANCELED:
+        if row.status in _TERMINAL_TRANSCRIPTION_STATUSES:
             return _to_entity(row)
 
         chunk_stmt: Select[tuple[TranscriptionChunkModel]] = select(TranscriptionChunkModel).where(

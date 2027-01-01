@@ -177,7 +177,7 @@ def _strict_property_children(s: dict[str, Any]) -> None:
             if p.get("type") == "object":
                 p.setdefault("additionalProperties", False)
             _strict(p)
-        elif isinstance(p, dict) or "anyOf" in p:
+        elif "anyOf" in p:
             for sub in p.get("anyOf", []):
                 if isinstance(sub, dict):
                     if sub.get("type") == "object":

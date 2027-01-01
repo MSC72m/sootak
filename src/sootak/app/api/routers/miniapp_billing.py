@@ -23,6 +23,7 @@ from sootak.app.bootstrap.billing_adapters import (
     build_transaction_repository,
 )
 from sootak.common.config import get_settings
+from sootak.modules.billing.application.payment_service import PaymentService
 from sootak.modules.billing.domain.entities import (
     DowngradeNotAllowedError,
     SubscriptionRequiredError,
@@ -450,7 +451,7 @@ async def get_usage_history(
 
 @router.get("/plans", response_model=PlansResponse)
 async def get_plans(
-    user_id: Annotated[str, Depends(get_current_user_id)],
+    _user_id: Annotated[str, Depends(get_current_user_id)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> PlansResponse:
     """
@@ -531,18 +532,18 @@ def _purchase_policy_response(exc: Exception) -> JSONResponse:
 
 
 async def _initiate_zarinpal_purchase(
-    payment_service: object, request: PurchaseInitiationRequest, user_id: str
+    payment_service: PaymentService, request: PurchaseInitiationRequest, user_id: str
 ) -> PurchaseInitiationResponse | JSONResponse:
     try:
         if request.type == "subscription":
             assert request.plan_id is not None  # validated above
-            result = await payment_service.initiate_zarinpal_payment(  # type: ignore[attr-defined]
+            result = await payment_service.initiate_zarinpal_payment(
                 user_id=user_id,
                 plan_id=request.plan_id,
             )
         else:
             assert request.credits is not None  # validated above
-            result = await payment_service.initiate_zarinpal_top_up(  # type: ignore[attr-defined]
+            result = await payment_service.initiate_zarinpal_top_up(
                 user_id=user_id,
                 credits=request.credits,
             )
@@ -560,7 +561,7 @@ async def _initiate_zarinpal_purchase(
 
 
 async def _initiate_bale_wallet_purchase(
-    payment_service: object,
+    payment_service: PaymentService,
     request: PurchaseInitiationRequest,
     user_id: str,
     chat_id: int,
@@ -575,7 +576,7 @@ async def _initiate_bale_wallet_purchase(
     # ``chat_id = 0`` placeholder (audit finding D1).
     assert request.plan_id is not None
     try:
-        result = await payment_service.initiate_bale_wallet_payment(  # type: ignore[attr-defined]
+        result = await payment_service.initiate_bale_wallet_payment(
             user_id=user_id,
             chat_id=chat_id,
             plan_id=request.plan_id,

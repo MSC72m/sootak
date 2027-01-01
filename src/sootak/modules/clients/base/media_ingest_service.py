@@ -14,7 +14,6 @@ import io
 import logging
 import os
 import tempfile
-from typing import TYPE_CHECKING
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -23,6 +22,7 @@ from sootak.common.ids import new_id
 from sootak.modules.audio_chunking.media import probe_media_duration
 from sootak.modules.clients.base.command_helpers import (
     _PENDING_TRANSCRIPTION_PREFIX,
+    HostBase,
     IngestUserNotifiedError,
     _is_pending_transcription_id,
 )
@@ -38,23 +38,7 @@ from sootak.modules.transcription.infrastructure.models import UserModel
 logger = logging.getLogger(__name__)
 
 
-
-
-
-
-
-
-
-
-if TYPE_CHECKING:
-    from sootak.modules.clients.base.command_helpers import CommandServiceHost
-
-    _HostBase = CommandServiceHost
-else:
-    _HostBase = object  # type: ignore[valid-type, assignment]
-
-
-class MediaIngestCommandMixin(_HostBase):
+class MediaIngestCommandMixin(HostBase):
     """Extracted method cluster of PlatformCommandService (see command_service)."""
 
     async def send_oversized_media_message(self, *, chat_id: str, max_upload_bytes: int) -> None:

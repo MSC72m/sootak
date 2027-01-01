@@ -110,7 +110,6 @@ class TranscriptionBillingAdapter:
         *,
         transcription_id: str,
         actual_duration_sec: float,
-        # Optional cost metadata for usage-cost ledger
         provider: str = "openai_whisper",
         model: str = "scribe_v2",
         asr_latency_ms: float | None = None,

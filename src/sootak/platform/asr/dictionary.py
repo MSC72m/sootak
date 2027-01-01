@@ -9,7 +9,9 @@ _WORD_RE = regex.compile(r"[^\p{L}\p{N}\s]+")
 _WHITESPACE_RE = regex.compile(r"\s+")
 
 
-def build_dictionary_prompt(terms: list[str] | tuple[str, ...], *, max_chars: int = 900) -> str | None:
+def build_dictionary_prompt(
+    terms: list[str] | tuple[str, ...], *, max_chars: int = 900
+) -> str | None:
     """Normalize, casefold-deduplicate, and cap ASR hint terms."""
     seen: set[str] = set()
     ordered: list[str] = []
@@ -56,7 +58,5 @@ def is_dictionary_echo(transcript: str | None, prompt: str | None) -> bool:
 
     text_words = set(normalized_text.split())
     prompt_words = set(normalized_prompt.split())
-    if not text_words or not prompt_words:
-        return False
     overlap = len(text_words & prompt_words)
     return overlap / len(text_words) >= 0.9 and overlap / len(prompt_words) >= 0.7

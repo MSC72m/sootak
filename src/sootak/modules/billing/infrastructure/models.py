@@ -22,11 +22,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sootak.modules.billing.infrastructure.base import BillingBase
 
 
-def _enum_values(enum_cls: Any) -> list[str]:
-    """Extract enum values for SQLAlchemy Enum type."""
-    return [str(member.value) for member in enum_cls]
-
-
 class PlanModel(BillingBase):
     """SQLAlchemy model for subscription plans."""
 

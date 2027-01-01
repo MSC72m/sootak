@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+from typing import TYPE_CHECKING
 
 from sootak.common.contracts import parse_json_object
 from sootak.modules.transcription.application.transcript_text import normalize_transcript
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
@@ -44,63 +49,48 @@ def merge_chunk_transcripts(chunks: list[ChunkTranscript]) -> MergeResult:
     """
     ordered = sorted(chunks, key=lambda chunk: chunk.index)
     if _can_use_word_ownership(ordered):
-        return _merge_by_word_ownership(ordered)
+        return _merge_by_ownership(ordered, _timed_words, "word_timestamp_ownership")
     if _can_use_segment_ownership(ordered):
-        return _merge_by_segment_ownership(ordered)
+        return _merge_by_ownership(ordered, _timed_segments, "segment_timestamp_ownership")
     return _merge_text_only(ordered)
 
 
+def _non_empty(chunks: list[ChunkTranscript]) -> list[ChunkTranscript]:
+    return [chunk for chunk in chunks if normalize_transcript(chunk.text)]
+
+
 def _can_use_word_ownership(chunks: list[ChunkTranscript]) -> bool:
-    non_empty = [chunk for chunk in chunks if normalize_transcript(chunk.text)]
+    non_empty = _non_empty(chunks)
     return bool(non_empty) and all(_timed_words(chunk) for chunk in non_empty)
 
 
 def _can_use_segment_ownership(chunks: list[ChunkTranscript]) -> bool:
-    non_empty = [chunk for chunk in chunks if normalize_transcript(chunk.text)]
+    non_empty = _non_empty(chunks)
     return bool(non_empty) and all(_timed_segments(chunk) for chunk in non_empty)
 
 
-def _merge_by_segment_ownership(chunks: list[ChunkTranscript]) -> MergeResult:
+def _merge_by_ownership(
+    chunks: list[ChunkTranscript],
+    extractor: Callable[[ChunkTranscript], list[tuple[str, float, float]]],
+    strategy: str,
+) -> MergeResult:
     parts: list[str] = []
     decisions: list[MergeDecision] = []
     for chunk in chunks:
-        segments = _timed_segments(chunk)
-        if not segments:
+        timed = extractor(chunk)
+        if not timed:
             continue
         owned = [
             text
-            for text, start_sec, end_sec in segments
+            for text, start_sec, end_sec in timed
             if chunk.core_start_sec <= ((start_sec + end_sec) / 2.0) < chunk.core_end_sec
         ]
         parts.extend(owned)
         decisions.append(
             MergeDecision(
                 chunk_index=chunk.index,
-                strategy="segment_timestamp_ownership",
-                removed_tokens=max(0, len(segments) - len(owned)),
-            )
-        )
-    return MergeResult(text=normalize_transcript(" ".join(parts)), decisions=tuple(decisions))
-
-
-def _merge_by_word_ownership(chunks: list[ChunkTranscript]) -> MergeResult:
-    parts: list[str] = []
-    decisions: list[MergeDecision] = []
-    for chunk in chunks:
-        words = _timed_words(chunk)
-        if not words:
-            continue
-        owned = [
-            text
-            for text, start_sec, end_sec in words
-            if chunk.core_start_sec <= ((start_sec + end_sec) / 2.0) < chunk.core_end_sec
-        ]
-        parts.append(" ".join(owned))
-        decisions.append(
-            MergeDecision(
-                chunk_index=chunk.index,
-                strategy="word_timestamp_ownership",
-                removed_tokens=max(0, len(words) - len(owned)),
+                strategy=strategy,
+                removed_tokens=max(0, len(timed) - len(owned)),
             )
         )
     return MergeResult(text=normalize_transcript(" ".join(parts)), decisions=tuple(decisions))
@@ -130,13 +120,20 @@ def _merge_text_only(chunks: list[ChunkTranscript]) -> MergeResult:
     return MergeResult(text=assembled, decisions=tuple(decisions))
 
 
-def _timed_words(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
+def _raw_asr_segments(chunk: ChunkTranscript) -> list | None:
     metadata = parse_json_object(chunk.quality_metadata)
     asr = metadata.get("asr")
     if not isinstance(asr, dict):
-        return []
+        return None
     segments = asr.get("segments")
     if not isinstance(segments, list):
+        return None
+    return segments
+
+
+def _timed_words(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
+    segments = _raw_asr_segments(chunk)
+    if segments is None:
         return []
     words: list[tuple[str, float, float]] = []
     for segment in segments:
@@ -160,12 +157,8 @@ def _timed_words(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
 
 
 def _timed_segments(chunk: ChunkTranscript) -> list[tuple[str, float, float]]:
-    metadata = parse_json_object(chunk.quality_metadata)
-    asr = metadata.get("asr")
-    if not isinstance(asr, dict):
-        return []
-    raw_segments = asr.get("segments")
-    if not isinstance(raw_segments, list):
+    raw_segments = _raw_asr_segments(chunk)
+    if raw_segments is None:
         return []
     segments: list[tuple[str, float, float]] = []
     for segment in raw_segments:

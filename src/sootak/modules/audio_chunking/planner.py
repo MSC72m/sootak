@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
 
@@ -199,28 +199,21 @@ def _apply_forced_overlap(plan: list[ChunkRecord], config: ChunkConfig) -> list[
             following.core_start_sec - config.forced_split_overlap_sec,
         )
     return [
-        ChunkRecord(
-            index=chunk.index,
-            core_start_sec=chunk.core_start_sec,
-            core_end_sec=chunk.core_end_sec,
+        replace(
+            chunk,
             decode_start_sec=decode_starts[index],
             decode_end_sec=decode_ends[index],
-            boundary_after=chunk.boundary_after,
-            selected_gap_confidence=chunk.selected_gap_confidence,
         )
         for index, chunk in enumerate(plan)
     ]
 
 
 def _renumber(index: int, chunk: ChunkRecord) -> ChunkRecord:
-    return ChunkRecord(
+    return replace(
+        chunk,
         index=index,
-        core_start_sec=chunk.core_start_sec,
-        core_end_sec=chunk.core_end_sec,
         decode_start_sec=chunk.core_start_sec,
         decode_end_sec=chunk.core_end_sec,
-        boundary_after=chunk.boundary_after,
-        selected_gap_confidence=chunk.selected_gap_confidence,
     )
 
 

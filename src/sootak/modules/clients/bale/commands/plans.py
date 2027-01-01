@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_TIER_RANKS = {"basic": 0, "pro": 1, "enterprise": 2}
+
 
 async def handle_plans_command(
     *,
@@ -65,16 +67,17 @@ async def handle_plans_command(
     )
     current_tier_rank = _tier_rank(current_plan.tier.value) if current_plan else None
 
-    # Build message
+    # Build message and purchase buttons in one pass over the plans.
     message_parts = ["📦 پلن‌های موجود\n"]
+    button_rows = []
+    cost_per_minute = settings.billing_transcription_cost_per_minute
 
     for plan in plans_sorted:
         plan_name = plan_name_persian(plan.tier.value)
         credits = plan.credits
         price_toman = plan.price.amount
+        tier_rank = _tier_rank(plan.tier.value)
 
-        # Calculate equivalent minutes
-        cost_per_minute = settings.billing_transcription_cost_per_minute
         equivalent_minutes = credits / cost_per_minute if cost_per_minute > 0 else 0
 
         # Format price
@@ -97,23 +100,13 @@ async def handle_plans_command(
             "✨ ویژگی‌های هوش مصنوعی: فعال ✅\n" if ai_enabled
             else "✨ ویژگی‌های هوش مصنوعی: ندارد\n"
         )
-        if current_tier_rank is not None and _tier_rank(plan.tier.value) < current_tier_rank:
+        if current_tier_rank is not None and tier_rank < current_tier_rank:
             plan_section += "ℹ️ پایین‌تر از پلن فعلی شماست و نیازی به خریدش نیست.\n"
 
         message_parts.append(plan_section)
 
-    message_parts.append(
-        "\nبرای خرید، از دکمه‌های زیر استفاده کنید:"
-    )
-
-    message = "".join(message_parts)
-
-    # Only actionable choices receive callbacks; lower tiers are explicitly
-    # shown in the message but cannot start an unsupported downgrade purchase.
-    button_rows = []
-    for plan in plans_sorted:
-        plan_name = plan_name_persian(plan.tier.value)
-        tier_rank = _tier_rank(plan.tier.value)
+        # Only actionable choices receive callbacks; lower tiers are explicitly
+        # shown in the message but cannot start an unsupported downgrade purchase.
         if current_tier_rank is not None and tier_rank < current_tier_rank:
             continue
         if current_tier_rank is None:
@@ -125,6 +118,12 @@ async def handle_plans_command(
         button_rows.append([
             DeliveryMarkupButton(label=label, action=f"purchase_plan:{plan.id}"),
         ])
+
+    message_parts.append(
+        "\nبرای خرید، از دکمه‌های زیر استفاده کنید:"
+    )
+
+    message = "".join(message_parts)
 
     # Add dashboard button
     button_rows.append([
@@ -150,7 +149,7 @@ async def handle_plans_command(
 
 
 def _tier_rank(tier: str) -> int:
-    return {"basic": 0, "pro": 1, "enterprise": 2}.get(tier, -1)
+    return _TIER_RANKS.get(tier, -1)
 
 
 def _is_current_subscription(subscription: Subscription) -> bool:

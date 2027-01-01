@@ -68,7 +68,7 @@ def configure_tracing(service_name: str) -> None:
     logger.info("tracing configured", extra={"service_name": service_name})
 
 
-def get_tracer(name: str) -> Any:
+def get_tracer(name: str) -> trace.Tracer:
     return trace.get_tracer(name)
 
 

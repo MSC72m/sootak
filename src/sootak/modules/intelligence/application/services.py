@@ -198,19 +198,6 @@ class SummaryService(IntelligenceServiceBase):
 
 
 class TasksService(IntelligenceServiceBase):
-    def __init__(
-        self,
-        *,
-        intelligence_repository: IntelligenceRepository,
-        transcription_repository: TranscriptionReader,
-        queue_publisher: IntelligenceQueuePublisher,
-        entitlement_service: IntelligenceEntitlementPort,
-    ) -> None:
-        self._intelligence_repository = intelligence_repository
-        self._transcription_repository = transcription_repository
-        self._queue_publisher = queue_publisher
-        self._entitlement_service = entitlement_service
-
     async def create_tasks(
         self,
         *,
@@ -220,29 +207,13 @@ class TasksService(IntelligenceServiceBase):
         idempotency_key: str | None,
         chat_id: str | None = None,
     ) -> CreateTasksResponse:
-        transcription = await self._transcription_repository.get_by_id(transcription_id)
-        if transcription is None:
-            raise NotFoundError("transcription not found")
-        if transcription.user_id != user_id:
-            raise ForbiddenError("transcription does not belong to requester")
-        if transcription.status != TranscriptionStatus.COMPLETED:
-            raise ConflictError("transcription must be completed before task extraction")
-        if not (transcription.raw_complete_text or "").strip():
-            raise ConflictError("transcript text is empty")
-
-        try:
-            entitlement = await self._entitlement_service.check_ai_feature_entitlement(
-                user_id=user_id,
-                feature_type=AIFeatureType.TASKS,
-            )
-        except FeatureNotAvailableError as exc:
-            raise ForbiddenError(str(exc)) from exc
-        except InsufficientCreditsError as exc:
-            raise ConflictError(str(exc)) from exc
-        credits_estimated = int(entitlement["required_credits"])
-
-        run = await self._intelligence_repository.create_or_get_run(
-            run_id=new_id("air"),
+        await self._validate_transcript(
+            user_id=user_id, transcription_id=transcription_id, feature_name="task extraction"
+        )
+        credits_estimated = await self._check_entitlement(
+            user_id=user_id, feature_type=AIFeatureType.TASKS
+        )
+        run = await self._create_and_enqueue(
             user_id=user_id,
             transcription_id=transcription_id,
             output_type=IntelligenceOutputType.TASKS,
@@ -252,15 +223,6 @@ class TasksService(IntelligenceServiceBase):
             idempotency_key=idempotency_key,
             credits_estimated=credits_estimated,
         )
-        if run.status == IntelligenceRunStatus.QUEUED:
-            await self._queue_publisher.publish_intelligence_run(
-                ai_run_id=run.id,
-                transcription_id=transcription_id,
-                user_id=user_id,
-                output_type=IntelligenceOutputType.TASKS,
-                mode=TasksMode.DEFAULT.value,
-                trace_id=new_id("trc"),
-            )
 
         return CreateTasksResponse(
             ai_run_id=run.id,
@@ -477,6 +439,3 @@ class ChaptersService(IntelligenceServiceBase):
             created_at=run.created_at,
             completed_at=run.completed_at,
         )
-
-
-

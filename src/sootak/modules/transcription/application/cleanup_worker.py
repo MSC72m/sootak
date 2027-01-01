@@ -70,7 +70,6 @@ class CleanupWorkerService:
                 return payload.transcription_id, {"status": "skipped"}
 
             started = time.monotonic()
-            # Build the sectioner from global config (shared with intelligence features).
             sectioner = TranscriptSectioner(
                 token_counter=build_token_counter(),
                 max_tokens=self._settings.text_section_max_tokens,
@@ -93,7 +92,6 @@ class CleanupWorkerService:
                 final_text = expand_snippets(final_text, snippets)
 
             duration_ms = max(0.0, (time.monotonic() - started) * 1000.0)
-            # Persist the result (failure -> raw is already baked into CleanupResult).
             metadata = {
                 "route": route,
                 "section_count": result.section_count,

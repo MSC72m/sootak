@@ -118,10 +118,6 @@ class BaleCommandService(PlatformCommandService):
                     markup=None,
                 )
 
-    async def show_purchase_options(self, *, chat_id: str) -> None:
-        """Alias for the plans listing (entry point of the in-bot purchase flow)."""
-        await self.plans(chat_id=chat_id)
-
     async def choose_payment_method(self, *, chat_id: str, plan_id: str) -> None:
         """Present payment-method choices (Zarinpal link vs Bale wallet) for a plan.
 

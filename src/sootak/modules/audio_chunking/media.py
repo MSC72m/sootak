@@ -91,9 +91,7 @@ def normalize_to_wav(
             check=False,
         )
     except FileNotFoundError as exc:
-        raise MediaNormalizationError(
-            f"ffmpeg binary not found: {ffmpeg_binary!r}"
-        ) from exc
+        raise MediaNormalizationError(f"ffmpeg binary not found: {ffmpeg_binary!r}") from exc
     except subprocess.TimeoutExpired as exc:
         raise MediaNormalizationError(
             f"ffmpeg normalization timed out after {timeout_sec}s"
@@ -192,13 +190,7 @@ class NormalizedWav:
 
     def read_range(self, *, start_sec: float, end_sec: float) -> np.ndarray:
         """Read a single time range as an int16 array (bounded to the range)."""
-        start_frame = max(0, int(start_sec * self._sample_rate))
-        end_frame = min(self._frame_count, int(end_sec * self._sample_rate))
-        if end_frame <= start_frame:
-            return np.array([], dtype=np.int16)
-        with wave.open(self._path, "rb") as wf:
-            wf.setpos(start_frame)
-            raw = wf.readframes(end_frame - start_frame)
+        raw = self.read_range_bytes(start_sec=start_sec, end_sec=end_sec)
         return np.frombuffer(raw, dtype=np.int16)
 
     def read_range_bytes(self, *, start_sec: float, end_sec: float) -> bytes:

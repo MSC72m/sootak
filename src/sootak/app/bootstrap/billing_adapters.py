@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sootak.common.clock import SystemClock
 from sootak.common.config import get_settings
@@ -27,15 +27,18 @@ from sootak.modules.billing.domain.ports import BillingConfig
 
 
 if TYPE_CHECKING:
+    import httpx
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from sootak.common.config import Settings
     from sootak.modules.billing.application.credit_service import BillingService
     from sootak.modules.billing.application.entitlement_service import EntitlementService
     from sootak.modules.billing.application.payment_service import PaymentService
+    from sootak.modules.billing.domain.events import DomainEvent
     from sootak.modules.billing.domain.ports import (
         EventPublisherPort,
         PaymentGatewayPort,
+        UsageCostRecorderPort,
     )
     from sootak.modules.billing.infrastructure.repositories import (
         BillingRepository,
@@ -43,12 +46,15 @@ if TYPE_CHECKING:
         SubscriptionRepository,
         TransactionRepository,
     )
+    from sootak.modules.clients.base.adapter import BasePlatformAdapterService
+    from sootak.platform.queue.publisher import QueuePublisher
+    from sootak.platform.redis.client import RedisClient
 
 
 logger = logging.getLogger(__name__)
 
 
-def build_billing_config(settings: Any) -> BillingConfig:
+def build_billing_config(settings: Settings) -> BillingConfig:
     """Build the billing :class:`BillingConfig` DTO from the app-wide settings.
 
     This is the composition-root adapter for ``SettingsPort``: it translates the
@@ -100,12 +106,10 @@ class QueueEventPublisher:
     queued low-balance notification for the notification worker to deliver.
     """
 
-    def __init__(self, publisher: Any) -> None:
-        # ``publisher`` is a ``QueuePublisher`` (duck-typed to avoid an import
-        # cycle with the providers module).
+    def __init__(self, publisher: QueuePublisher) -> None:
         self._publisher = publisher
 
-    async def publish(self, event: Any) -> None:
+    async def publish(self, event: DomainEvent) -> None:
         if isinstance(event, LowBalanceDetected):
             await self._publisher.publish_billing_notification(
                 {
@@ -130,9 +134,7 @@ class QueueEventPublisher:
 class BaleNotifierAdapter:
     """NotifierPort adapter that delivers messages via the Bale transport."""
 
-    def __init__(self, adapter: Any) -> None:
-        # ``adapter`` is a ``BaleAdapterService``; duck-typed to keep this module
-        # import-light and testable with a fake.
+    def __init__(self, adapter: BasePlatformAdapterService) -> None:
         self._adapter = adapter
 
     async def send_message(self, *, chat_id: str, text: str) -> None:
@@ -150,7 +152,7 @@ class RedisNotificationCooldown:
 
     _PREFIX = "billing:notify-cooldown:"
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: RedisClient) -> None:
         self._client = client
 
     async def try_acquire(self, key: str, *, ttl_sec: int) -> bool:
@@ -242,7 +244,7 @@ def build_billing_service(
     *,
     settings: Settings | None = None,
     event_publisher: EventPublisherPort | None = None,
-    usage_cost_recorder: Any = None,
+    usage_cost_recorder: UsageCostRecorderPort | None = None,
 ) -> BillingService:
     """Build a fully-wired :class:`BillingService` from a session."""
     from sootak.modules.billing.application.credit_service import BillingService
@@ -283,7 +285,7 @@ def build_entitlement_service(
 
 
 @lru_cache(maxsize=1)
-def _shared_zarinpal_http_client() -> Any:
+def _shared_zarinpal_http_client() -> httpx.AsyncClient:
     """Process-wide HTTP client for the Zarinpal gateway adapter.
 
     The adapter constructs a private ``httpx.AsyncClient`` pool; building a

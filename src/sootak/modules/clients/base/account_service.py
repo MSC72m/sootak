@@ -9,7 +9,6 @@ in bot, download limits) and in thin per-platform subclasses.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
@@ -21,6 +20,7 @@ from sootak.app.bootstrap.billing_adapters import (
 from sootak.modules.clients.base.command_helpers import (
     SUPPORT_CONTACT,
     _PENDING_TRANSCRIPTION_PREFIX,
+    HostBase,
 )
 from sootak.modules.clients.base.contracts import (
     DeliveryMarkup,
@@ -36,23 +36,7 @@ from sootak.platform.db.session import get_async_session
 logger = logging.getLogger(__name__)
 
 
-
-
-
-
-
-
-
-
-if TYPE_CHECKING:
-    from sootak.modules.clients.base.command_helpers import CommandServiceHost
-
-    _HostBase = CommandServiceHost
-else:
-    _HostBase = object  # type: ignore[valid-type, assignment]
-
-
-class AccountCommandMixin(_HostBase):
+class AccountCommandMixin(HostBase):
     """Extracted method cluster of PlatformCommandService (see command_service)."""
 
     async def _grant_welcome_credits_if_needed(self, *, chat_id: str) -> None:

@@ -96,7 +96,7 @@ async def test_grace_is_spendable_and_terminal_subscription_is_reactivated_in_pl
     await _seed(db_session, "spend-renew", SubscriptionStatus.EXPIRED)
     payment = PaymentService(db_session, {}, config=BillingConfig(), clock=SystemClock(), id_generator=_Ids())
     plan = await payment._plan_repo.get_plan("basic-spend-renew")
-    action, expiry = await payment._create_or_update_subscription("spend-renew", plan, "txn-renew")
+    action, expiry = await payment._create_or_update_subscription("spend-renew", plan)
     assert action == "activated"
     assert expiry is not None
     assert expiry > datetime.now(UTC)

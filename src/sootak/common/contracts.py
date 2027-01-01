@@ -31,6 +31,9 @@ def parse_json_object(raw: str | None) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+_SYSTEM_CLOCK = SystemClock()
+
+
 def utcnow() -> datetime:
     """Current UTC time via the shared SystemClock (single implementation)."""
-    return SystemClock().now()
+    return _SYSTEM_CLOCK.now()

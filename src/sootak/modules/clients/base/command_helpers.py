@@ -80,6 +80,12 @@ class CommandServiceHost(Protocol):
         self, *, chat_id: str, limit: int = 5
     ) -> list[dict[str, str]]: ...
 
+
+if TYPE_CHECKING:
+    HostBase = CommandServiceHost
+else:
+    HostBase = object  # type: ignore[valid-type, assignment]
+
 # One shared metrics store for the whole clients/base cluster (DbMetricsStore
 # auto-starts its flusher on first record; separate instances would each
 # spawn their own queue/flusher task).

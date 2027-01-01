@@ -55,6 +55,26 @@ class AuthService:
         self._jwt_secret = jwt_secret
         self._jwt_expiration_hours = jwt_expiration_hours
 
+    @staticmethod
+    def _hash_token(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    @staticmethod
+    def _exchange_failed(message: str) -> TokenExchangeResult:
+        return TokenExchangeResult(
+            success=False,
+            provider_user_id=None,
+            user_data=None,
+            error_message=message,
+        )
+
+    async def _store_token(self, session: AsyncSession, *, user_id: str, token: str) -> None:
+        await AuthRepository(session).store_token(
+            user_id=user_id,
+            token_hash=self._hash_token(token),
+            expires_at=datetime.now(UTC) + timedelta(hours=self._jwt_expiration_hours),
+        )
+
     def _select_adapter(self, provider_name: str | None) -> AuthAdapterPort | None:
         if provider_name is None:
             return self._adapter
@@ -93,73 +113,40 @@ class AuthService:
         adapter = self._select_adapter(provider_name)
         if adapter is None:
             logger.warning(f"Unknown auth provider requested: {provider_name}")
-            return TokenExchangeResult(
-                success=False,
-                provider_user_id=None,
-                user_data=None,
-                error_message="Unknown auth provider",
-            )
+            return self._exchange_failed("Unknown auth provider")
         resolved_provider = adapter.get_provider_name()
 
         validation_request = CredentialValidationRequest(credentials=credentials)
         validation_result = await adapter.validate_credentials(validation_request)
 
         if not validation_result.valid:
-            logger.warning(
-                f"Credential validation failed: {validation_result.error_message}"
-            )
-            return TokenExchangeResult(
-                success=False,
-                provider_user_id=None,
-                user_data=None,
-                error_message=validation_result.error_message or "Invalid credentials",
-            )
+            logger.warning(f"Credential validation failed: {validation_result.error_message}")
+            return self._exchange_failed(validation_result.error_message or "Invalid credentials")
 
         provider_user_id = validation_result.provider_user_id
         user_data = validation_result.user_data or {}
 
         if not provider_user_id:
             logger.error("Validation succeeded but provider_user_id is None")
-            return TokenExchangeResult(
-                success=False,
-                provider_user_id=None,
-                user_data=None,
-                error_message="Provider user ID not found",
-            )
+            return self._exchange_failed("Provider user ID not found")
 
-        # Get or create user
         user_id = await self._get_or_create_user(
             provider_user_id, session, provider_name=resolved_provider
         )
 
-        # Generate JWT token
-        provider_name = resolved_provider
-        token = self._generate_jwt(user_id, provider_user_id, provider_name)
-
-        # Store token hash
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
-        expires_at = datetime.now(UTC) + timedelta(hours=self._jwt_expiration_hours)
-
-        auth_repo = AuthRepository(session)
-        await auth_repo.store_token(
-            user_id=user_id,
-            token_hash=token_hash,
-            expires_at=expires_at,
-        )
+        token = self._generate_jwt(user_id, provider_user_id, resolved_provider)
+        await self._store_token(session, user_id=user_id, token=token)
 
         await session.commit()
 
-        logger.info(
-            f"Token exchange successful: user_id={user_id}, "
-            f"provider={provider_name}"
-        )
+        logger.info(f"Token exchange successful: user_id={user_id}, provider={resolved_provider}")
 
         # Return token in user_data for compatibility
         result_user_data = {
             **user_data,
             "token": token,
             "user_id": user_id,
-            "provider": provider_name,
+            "provider": resolved_provider,
             "provider_user_id": provider_user_id,
         }
 
@@ -170,9 +157,7 @@ class AuthService:
             error_message=None,
         )
 
-    async def validate_token(
-        self, token: str, session: AsyncSession
-    ) -> dict[str, Any] | None:
+    async def validate_token(self, token: str, session: AsyncSession) -> dict[str, Any] | None:
         """Validate JWT session token.
 
         Process:
@@ -189,15 +174,13 @@ class AuthService:
             Decoded token payload if valid, None otherwise
         """
         try:
-            # Decode JWT
             payload = jwt.decode(
                 token,
                 self._jwt_secret,
                 algorithms=["HS256"],
             )
 
-            # Check if token is revoked
-            token_hash = hashlib.sha256(token.encode()).hexdigest()
+            token_hash = self._hash_token(token)
             auth_repo = AuthRepository(session)
 
             if not await auth_repo.token_exists(token_hash):
@@ -220,25 +203,11 @@ class AuthService:
         provider_name: str,
         session: AsyncSession,
     ) -> tuple[str, str]:
-        user_id = f"{provider_name}:{provider_user_id}"
-        if await session.get(UserModel, user_id) is None:
-            user = UserModel(
-                id=user_id,
-                preferred_language="fa",
-                is_active=True,
-            )
-            session.add(user)
-            await session.flush()
-
-        token = self._generate_jwt(user_id, provider_user_id, provider_name)
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
-        expires_at = datetime.now(UTC) + timedelta(hours=self._jwt_expiration_hours)
-        auth_repo = AuthRepository(session)
-        await auth_repo.store_token(
-            user_id=user_id,
-            token_hash=token_hash,
-            expires_at=expires_at,
+        user_id = await self._get_or_create_user(
+            provider_user_id, session, provider_name=provider_name
         )
+        token = self._generate_jwt(user_id, provider_user_id, provider_name)
+        await self._store_token(session, user_id=user_id, token=token)
         await session.commit()
         return user_id, token
 
@@ -249,15 +218,13 @@ class AuthService:
             token: JWT token string
             session: Database session
         """
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        token_hash = self._hash_token(token)
         auth_repo = AuthRepository(session)
         await auth_repo.revoke_token(token_hash)
         await session.commit()
         logger.info(f"Token revoked: hash={token_hash[:16]}...")
 
-    def _generate_jwt(
-        self, user_id: str, provider_user_id: str, provider_name: str
-    ) -> str:
+    def _generate_jwt(self, user_id: str, provider_user_id: str, provider_name: str) -> str:
         """Generate JWT token with claims.
 
         Args:
@@ -285,7 +252,6 @@ class AuthService:
             algorithm="HS256",
         )
 
-
     async def _get_or_create_user(
         self,
         provider_user_id: str,
@@ -310,7 +276,6 @@ class AuthService:
         if user := await session.get(UserModel, user_id):
             return user.id
 
-        # Create new user
         user = UserModel(
             id=user_id,
             preferred_language="fa",  # Default to Persian
