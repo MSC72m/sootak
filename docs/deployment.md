@@ -27,7 +27,7 @@ Before deploying the Sootak service, ensure you have the following prerequisites
 
 - **Docker Compose**: Version 2.0 or later
   - Installation: https://docs.docker.com/compose/install/
-  - Verify: `docker-compose --version`
+  - Verify: `docker compose --version`
 
 - **SSH Access**: For remote server deployment
   - SSH key configured for target server
@@ -365,14 +365,14 @@ The backend deployment process pulls the latest Docker image, runs migrations, a
 4. **Run Database Migrations**
 
    ```bash
-   docker-compose -f docker-compose.deploy.yml exec app alembic upgrade heads
+   docker compose -f docker-compose.deploy.yml exec app alembic upgrade heads
    ```
 
 5. **Restart Containers**
 
    ```bash
-   docker-compose -f docker-compose.deploy.yml down
-   docker-compose -f docker-compose.deploy.yml up -d
+   docker compose -f docker-compose.deploy.yml down
+   docker compose -f docker-compose.deploy.yml up -d
    ```
 
 ### Automated Backend Deployment
@@ -436,26 +436,26 @@ alembic/versions/
 
 ```bash
 # Upgrade to latest version
-docker-compose -f docker-compose.deploy.yml exec app alembic upgrade heads
+docker compose -f docker-compose.deploy.yml exec app alembic upgrade heads
 
 # Upgrade to specific version
-docker-compose -f docker-compose.deploy.yml exec app alembic upgrade 0010
+docker compose -f docker-compose.deploy.yml exec app alembic upgrade 0010
 
 # Downgrade to previous version
-docker-compose -f docker-compose.deploy.yml exec app alembic downgrade -1
+docker compose -f docker-compose.deploy.yml exec app alembic downgrade -1
 
 # Show current version
-docker-compose -f docker-compose.deploy.yml exec app alembic current
+docker compose -f docker-compose.deploy.yml exec app alembic current
 
 # Show migration history
-docker-compose -f docker-compose.deploy.yml exec app alembic history
+docker compose -f docker-compose.deploy.yml exec app alembic history
 ```
 
 ### Creating New Migrations
 
 ```bash
 # Create a new migration
-docker-compose -f docker-compose.deploy.yml exec app alembic revision --autogenerate -m "Description of changes"
+docker compose -f docker-compose.deploy.yml exec app alembic revision --autogenerate -m "Description of changes"
 
 # Review the generated migration file
 # Edit if necessary
@@ -490,7 +490,7 @@ curl http://localhost:8000/v1/miniapp/plans
 
 ```bash
 # Check all containers
-docker-compose -f docker-compose.deploy.yml ps
+docker compose -f docker-compose.deploy.yml ps
 
 # Expected output:
 # NAME                COMMAND                  SERVICE             STATUS
@@ -505,13 +505,13 @@ docker-compose -f docker-compose.deploy.yml ps
 
 ```bash
 # View logs for all services
-docker-compose -f docker-compose.deploy.yml logs -f
+docker compose -f docker-compose.deploy.yml logs -f
 
 # View logs for specific service
-docker-compose -f docker-compose.deploy.yml logs -f app
+docker compose -f docker-compose.deploy.yml logs -f app
 
 # View logs for last 100 lines
-docker-compose -f docker-compose.deploy.yml logs --tail=100 app
+docker compose -f docker-compose.deploy.yml logs --tail=100 app
 ```
 
 ### Performance Metrics
@@ -521,7 +521,7 @@ docker-compose -f docker-compose.deploy.yml logs --tail=100 app
 docker stats
 
 # Check database connections
-docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -c "SELECT count(*) FROM pg_stat_activity;"
+docker compose -f docker-compose.deploy.yml exec postgres psql -U postgres -c "SELECT count(*) FROM pg_stat_activity;"
 
 # Check RabbitMQ queue status
 # Access RabbitMQ management UI at http://localhost:15672
@@ -551,7 +551,7 @@ If automatic rollback fails or you need to manually rollback:
 1. **Stop Current Containers**
 
    ```bash
-   docker-compose -f docker-compose.deploy.yml down
+   docker compose -f docker-compose.deploy.yml down
    ```
 
 2. **Restore Previous Configuration**
@@ -568,7 +568,7 @@ If automatic rollback fails or you need to manually rollback:
 3. **Restart Containers**
 
    ```bash
-   docker-compose -f docker-compose.deploy.yml up -d
+   docker compose -f docker-compose.deploy.yml up -d
    ```
 
 4. **Verify Health**
@@ -583,10 +583,10 @@ If database migrations fail:
 
 ```bash
 # Downgrade to previous migration
-docker-compose -f docker-compose.deploy.yml exec app alembic downgrade -1
+docker compose -f docker-compose.deploy.yml exec app alembic downgrade -1
 
 # Verify database state
-docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -d sootak -c "\dt"
+docker compose -f docker-compose.deploy.yml exec postgres psql -U postgres -d sootak -c "\dt"
 ```
 
 ### Frontend Rollback
@@ -598,7 +598,7 @@ If frontend deployment fails:
 cp -r src/sootak/app/static.backup/* src/sootak/app/static/
 
 # Restart app container
-docker-compose -f docker-compose.deploy.yml restart app
+docker compose -f docker-compose.deploy.yml restart app
 ```
 
 ## Troubleshooting
@@ -628,16 +628,16 @@ echo $GITHUB_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
 **Solution**:
 ```bash
 # Verify database is running
-docker-compose -f docker-compose.deploy.yml ps postgres
+docker compose -f docker-compose.deploy.yml ps postgres
 
 # Check database logs
-docker-compose -f docker-compose.deploy.yml logs postgres
+docker compose -f docker-compose.deploy.yml logs postgres
 
 # Verify connection string
 echo $POSTGRES_DSN
 
 # Test connection manually
-docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -c "SELECT 1"
+docker compose -f docker-compose.deploy.yml exec postgres psql -U postgres -c "SELECT 1"
 ```
 
 #### Migrations Fail
@@ -647,16 +647,16 @@ docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -c "S
 **Solution**:
 ```bash
 # Check current migration version
-docker-compose -f docker-compose.deploy.yml exec app alembic current
+docker compose -f docker-compose.deploy.yml exec app alembic current
 
 # Check migration history
-docker-compose -f docker-compose.deploy.yml exec app alembic history
+docker compose -f docker-compose.deploy.yml exec app alembic history
 
 # Downgrade to previous version
-docker-compose -f docker-compose.deploy.yml exec app alembic downgrade -1
+docker compose -f docker-compose.deploy.yml exec app alembic downgrade -1
 
 # Check database state
-docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -d sootak -c "\dt"
+docker compose -f docker-compose.deploy.yml exec postgres psql -U postgres -d sootak -c "\dt"
 ```
 
 #### Health Checks Fail
@@ -666,13 +666,13 @@ docker-compose -f docker-compose.deploy.yml exec postgres psql -U postgres -d so
 **Solution**:
 ```bash
 # Check API logs
-docker-compose -f docker-compose.deploy.yml logs app
+docker compose -f docker-compose.deploy.yml logs app
 
 # Check if app is running
-docker-compose -f docker-compose.deploy.yml ps app
+docker compose -f docker-compose.deploy.yml ps app
 
 # Restart app container
-docker-compose -f docker-compose.deploy.yml restart app
+docker compose -f docker-compose.deploy.yml restart app
 
 # Wait for app to start
 sleep 10
@@ -720,7 +720,7 @@ docker stats
 #         memory: 2G
 
 # Restart containers
-docker-compose -f docker-compose.deploy.yml restart
+docker compose -f docker-compose.deploy.yml restart
 ```
 
 #### Network Issues
@@ -736,7 +736,7 @@ docker network ls
 docker network inspect sootak_default
 
 # Verify DNS resolution
-docker-compose -f docker-compose.deploy.yml exec app ping postgres
+docker compose -f docker-compose.deploy.yml exec app ping postgres
 
 # Check firewall rules
 sudo iptables -L -n
@@ -751,10 +751,10 @@ Enable debug mode for more detailed logging:
 export APP_DEBUG=true
 
 # Restart containers
-docker-compose -f docker-compose.deploy.yml restart app
+docker compose -f docker-compose.deploy.yml restart app
 
 # View debug logs
-docker-compose -f docker-compose.deploy.yml logs -f app
+docker compose -f docker-compose.deploy.yml logs -f app
 ```
 
 ### Getting Help
@@ -762,7 +762,7 @@ docker-compose -f docker-compose.deploy.yml logs -f app
 If you encounter issues not covered here:
 
 1. Check deployment report: `deployment_report_*.txt`
-2. Review container logs: `docker-compose logs -f`
+2. Review container logs: `docker compose logs -f`
 3. Check GitHub issues: https://github.com/msc72m/sootak/issues
 4. Contact support with deployment report and logs
 

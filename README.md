@@ -176,7 +176,9 @@ and alert rules (`monitoring/alerts.yml`: instance down, 5xx burn, p95
 latency, queue lag, dead-lettered tasks). Set `GRAFANA_ADMIN_PASSWORD`
 in `.env` before first boot; if `PROMETHEUS_TOKEN` is set on the app,
 add the matching `X-Prometheus-Token` http_header to
-`monitoring/prometheus.yml` or scrapes will 401.
+`monitoring/prometheus.yml` or scrapes will 401. Alert responses,
+backups, secret rotation, edge TLS, and log format are documented
+in [`docs/operations.md`](docs/operations.md).
 
 ## Testing
 

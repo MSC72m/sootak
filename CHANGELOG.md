@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Production-hardening refactor (behavior-preserving):** deep-module
+  cleanup across platform and modules (queue contracts/publisher/worker
+  deduplication, ASR platform consolidation, command-service mixin split,
+  ingress registrar decomposition), honest quality gates (F401/C901/ARG
+  enforced on `src/`, both type checkers at zero errors repo-wide).
+- **Observability:** `/metrics` now surfaces curated DB-backed worker/ASR/
+  queue gauges; Grafana dashboard rebuilt with fixed datasource UID,
+  units, thresholds and 16 panels; Prometheus alert rules added
+  (`monitoring/alerts.yml`); Compose monitoring profile documented.
+- **Ops:** Dockerfile healthcheck, `restart: unless-stopped` on all
+  services, Alertmanager routing, JSON structured logging for the API
+  (opt-in via `LOG_FORMAT=json`), Caddy edge profile for TLS, backup/
+  restore scripts, and a load-test script (`scripts/load_test.py`).
+
+
 ### Added
 
 - **Telegram bot support** (full parity with Bale): ingress/delivery/

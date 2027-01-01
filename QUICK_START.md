@@ -28,13 +28,13 @@ BALE_MINIAPP_URL=http://localhost:8000/miniapp
 ### 3. Start Services
 ```bash
 # Build and start all services (frontend is built into image)
-docker-compose up --build
+docker compose up --build
 
 # Or run in background
-docker-compose up -d
+docker compose up -d
 
 # View logs
-docker-compose logs -f app
+docker compose logs -f app
 ```
 
 ### 4. Access Services
@@ -46,6 +46,10 @@ docker-compose logs -f app
 | Miniapp | http://localhost:8000/miniapp | Built miniapp (production-like) |
 | RabbitMQ | http://localhost:15672 | Management UI (admin/admin) |
 | PostgreSQL | localhost:5432 | Database (postgres/postgres) |
+| Redis | localhost:6379 | Cache / rate-limit state |
+| MinIO | http://localhost:9001 | S3-compatible storage console |
+| Prometheus | http://localhost:9090 | Metrics (`--profile monitoring`) |
+| Grafana | http://localhost:3001 | Dashboards (`--profile monitoring`) |
 
 ### 5. Test the Miniapp
 
@@ -61,7 +65,7 @@ docker-compose logs -f app
 
 ```bash
 # 1. Start services
-docker-compose up -d
+docker compose up -d
 
 # 2. Expose to internet with ngrok
 ngrok http 8000
@@ -84,7 +88,7 @@ If you're actively developing the frontend:
 
 ```bash
 # Start with dev override for hot-reload
-docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 # Frontend dev server: http://localhost:3000 (hot-reload)
 # Backend + miniapp: http://localhost:8000/miniapp (production build)
@@ -94,80 +98,80 @@ Changes to frontend code will auto-reload at port 3000.
 
 ### Backend Development
 ```bash
-# Backend runs automatically with docker-compose up
+# Backend runs automatically with docker compose up
 # Code changes require restart
 
 # Restart backend only
-docker-compose restart app
+docker compose restart app
 
 # View backend logs
-docker-compose logs -f app
+docker compose logs -f app
 ```
 
 ### Run Tests
 ```bash
 # All tests
-docker-compose exec app pytest
+docker compose exec app pytest
 
 # Specific test category
-docker-compose exec app pytest -m unit
-docker-compose exec app pytest -m integration
+docker compose exec app pytest -m unit
+docker compose exec app pytest -m integration
 
 # With coverage
-docker-compose exec app pytest --cov=src/sootak
+docker compose exec app pytest --cov=src/sootak
 ```
 
 ### Database Migrations
 ```bash
 # Run migrations
-docker-compose exec app alembic upgrade heads
+docker compose exec app alembic upgrade heads
 
 # Create new migration
-docker-compose exec app alembic revision --autogenerate -m "description"
+docker compose exec app alembic revision --autogenerate -m "description"
 
 # Rollback
-docker-compose exec app alembic downgrade -1
+docker compose exec app alembic downgrade -1
 ```
 
 ## Common Tasks
 
 ### Reset Database
 ```bash
-docker-compose down -v
-docker-compose up -d postgres
-docker-compose exec app alembic upgrade heads
+docker compose down -v
+docker compose up -d postgres
+docker compose exec app alembic upgrade heads
 ```
 
 ### View Logs
 ```bash
 # All services
-docker-compose logs -f
+docker compose logs -f
 
 # Specific service
-docker-compose logs -f app
-docker-compose logs -f worker
-docker-compose logs -f frontend
+docker compose logs -f app
+docker compose logs -f worker
+docker compose logs -f frontend
 ```
 
 ### Rebuild Services
 ```bash
 # Rebuild all
-docker-compose build
+docker compose build
 
 # Rebuild specific service
-docker-compose build app
+docker compose build app
 
 # Rebuild and restart
-docker-compose up -d --build
+docker compose up -d --build
 ```
 
 ### Stop Services
 ```bash
 # Stop all
-docker-compose down
+docker compose down
 
 # Stop and remove volumes
-docker-compose down -v
+docker compose down -v
 ```
 
 ## Troubleshooting
@@ -175,51 +179,51 @@ docker-compose down -v
 ### Frontend not loading
 ```bash
 # Check if frontend was built into image
-docker-compose exec app ls -la /app/src/sootak/app/static/
+docker compose exec app ls -la /app/src/sootak/app/static/
 
 # If empty, rebuild image
-docker-compose build app
-docker-compose up -d app
+docker compose build app
+docker compose up -d app
 
 # For dev mode with hot-reload
-docker-compose -f docker-compose.yml -f docker-compose.dev.yml up frontend-dev
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up frontend-dev
 ```
 
 ### Backend errors
 ```bash
 # Check backend logs
-docker-compose logs app
+docker compose logs app
 
 # Check database connection
-docker-compose exec app python -c "from sootak.platform.db.session import engine; print(engine)"
+docker compose exec app python -c "from sootak.platform.db.session import engine; print(engine)"
 
 # Run migrations
-docker-compose exec app alembic upgrade heads
+docker compose exec app alembic upgrade heads
 ```
 
 ### Database connection issues
 ```bash
 # Check postgres is running
-docker-compose ps postgres
+docker compose ps postgres
 
 # Restart postgres
-docker-compose restart postgres
+docker compose restart postgres
 
 # Check connection
-docker-compose exec postgres psql -U postgres -d sootak -c "SELECT 1"
+docker compose exec postgres psql -U postgres -d sootak -c "SELECT 1"
 ```
 
 ### RabbitMQ issues
 ```bash
 # Check RabbitMQ is running
-docker-compose ps rabbitmq
+docker compose ps rabbitmq
 
 # Access management UI
 open http://localhost:15672
 # Login: admin/admin
 
 # Restart RabbitMQ
-docker-compose restart rabbitmq
+docker compose restart rabbitmq
 ```
 
 ## Testing in Bale

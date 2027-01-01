@@ -20,6 +20,8 @@ class _AppSettingsMixin(_SettingsMixinRoot):
     app_name: str = "sootak"
     app_env: Literal["dev", "test", "prod"] = "dev"
     app_debug: bool = True
+    log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
     api_v1_prefix: str = "/v1"
 
 

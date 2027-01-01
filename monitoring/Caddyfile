@@ -1,0 +1,20 @@
+# Edge reverse proxy (Compose profile "edge"): TLS termination in front of
+# the API. Caddy obtains/renews certificates automatically for EDGE_DOMAIN.
+#
+# Local/internal use: set EDGE_DOMAIN to an internal hostname Caddy can
+# reach, or use `localhost` (Caddy serves an internal-CA certificate).
+# The API remains bound directly on :8000 for local dev; publish only the
+# proxy ports (80/443) in production and keep app:8000 private.
+
+{$EDGE_DOMAIN:localhost} {
+	encode zstd gzip
+
+	reverse_proxy app:8000
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}

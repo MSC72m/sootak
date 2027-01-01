@@ -1,0 +1,27 @@
+# Alertmanager routing for Sootak.
+#
+# The default receiver is a PLACEHOLDER webhook: replace the URL with your
+# Slack/Telegram/PagerDuty bridge (or point it at a small forwarder you run)
+# before relying on alerts in production. Grouping keeps one notification
+# per alert cluster; inhibition suppresses downstream alerts while the API
+# instance itself is down.
+
+route:
+  receiver: sootak-oncall
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: sootak-oncall
+    webhook_configs:
+      - url: "http://127.0.0.1:5001/alert"
+        send_resolved: true
+
+inhibit_rules:
+  - source_match:
+      alertname: InstanceDown
+    target_match:
+      severity: warning
+    equal: []

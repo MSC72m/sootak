@@ -413,6 +413,32 @@ services:
       - prometheus-data:/prometheus
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
 
+  alertmanager:
+    image: prom/prometheus-alertmanager:v0.28.1
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
+
+  edge:
+    image: caddy:2-alpine
+    profiles: ["edge"]
+    restart: unless-stopped
+    environment:
+      EDGE_DOMAIN: ${EDGE_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./monitoring/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
   grafana:
     restart: unless-stopped
     image: grafana/grafana:12
@@ -430,6 +456,8 @@ services:
       - prometheus
 
 volumes:
+  caddy-data:
+  caddy-config:
   postgres-data:
   redis-data:
   minio-data:

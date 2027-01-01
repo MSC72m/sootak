@@ -53,8 +53,8 @@ For non-trivial work:
 Read these first when relevant:
 
 - `.agents/agents.md`
-- `docs/spec-driven-development-crash-course-v1.md`
-- `docs/ai-engineering-playbook-v1.md`
+- `docs/archive/spec-driven-development-crash-course-v1.md`
+- `docs/archive/ai-engineering-playbook-v1.md`
 - module-local `MODULE.md`
 
 ## After Coding

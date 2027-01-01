@@ -295,7 +295,7 @@ When changing architecture:
 
 ## 14. Practical Reading Order For New Contributors
 
-1. `docs/project-onboarding-takeover-v1.md`
+1. `docs/archive/project-onboarding-takeover-v1.md`
 2. `AGENT.md`
 3. `.agents/agents.md`
 4. this file

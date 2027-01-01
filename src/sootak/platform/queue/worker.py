@@ -30,6 +30,7 @@ from sootak.app.bootstrap.providers import (
     get_storage,
 )
 from sootak.common.config import get_settings
+from sootak.common.logging_setup import configure_logging
 from sootak.modules.billing.workers.notification_worker import handle_notification_message
 from sootak.modules.billing.workers.scheduled_jobs import (
     run_cleanup_expired_tokens_job,
@@ -94,6 +95,7 @@ from sootak.platform.text import TranscriptSectioner, build_token_counter
 
 
 settings = get_settings()
+configure_logging()
 metrics_store = get_metrics_store()
 logger = logging.getLogger(__name__)
 
