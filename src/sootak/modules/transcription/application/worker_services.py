@@ -29,6 +29,7 @@ from sootak.modules.transcription.application.transcript_text import (
     is_blank_audio_marker,
     normalize_transcript,
 )
+from sootak.modules.transcription.domain.entities import Transcription
 from sootak.modules.transcription.domain.enums import SourceChannel, TranscriptionStatus
 from sootak.modules.transcription.domain.events import TranscriptionEvent
 from sootak.modules.transcription.domain.failures import FailureCause
@@ -480,7 +481,7 @@ class TranscribeChunkWorkerService:
             tags={"phase": phase, "bill_decision": "credit"},
         )
 
-    async def _publish_adapter_orchestrate(self, *, entity: Any, payload: ChunkPayload, envelope: MessageEnvelope) -> None:
+    async def _publish_adapter_orchestrate(self, *, entity: Transcription, payload: ChunkPayload, envelope: MessageEnvelope) -> None:
         assert self._publisher is not None
         if entity.source_channel == SourceChannel.TELEGRAM:
             await self._publisher.publish_adapter_telegram_orchestrate(
@@ -497,7 +498,7 @@ class TranscribeChunkWorkerService:
                 force=False,
             )
 
-    async def _maybe_publish_cleanup(self, *, entity: Any, payload: ChunkPayload, envelope: MessageEnvelope) -> None:
+    async def _maybe_publish_cleanup(self, *, entity: Transcription | None, payload: ChunkPayload, envelope: MessageEnvelope) -> None:
         # Claim the cleanup stage in the database before publishing so duplicate
         # final-chunk deliveries cannot enqueue duplicate cleanup work.
         if not (
@@ -523,13 +524,13 @@ class TranscribeChunkWorkerService:
             )
             raise
 
-    async def _record_first_text_metric(self, entity: Any) -> None:
+    async def _record_first_text_metric(self, entity: Transcription | None) -> None:
         if entity is None or entity.partial_revision != 1:
             return
         started_at = entity.created_at
         ttft_ms = max(
             0.0,
-            (entity.updated_at.astimezone(entity.updated_at.tzinfo) - started_at).total_seconds() * 1000.0,
+            (entity.updated_at - started_at).total_seconds() * 1000.0,
         )
         await metrics_store.record(
             metric_name="time_to_first_text_ms",
@@ -609,7 +610,6 @@ class TranscribeChunkWorkerService:
         )
         entity = await self._repository.get_by_id(payload.transcription_id)
 
-        # Settle actual cost on completion / release on failure (Req 8.2, 8.3).
         if entity is not None:
             await self._finalize_billing(entity=entity)
         if (
@@ -672,7 +672,6 @@ class TranscribeChunkWorkerService:
             },
         )
         entity = await self._repository.get_by_id(payload.transcription_id)
-        # Release the reservation if this failure drove the job terminal (Req 8.3).
         if entity is not None:
             await self._finalize_billing(entity=entity)
         if (
@@ -946,7 +945,7 @@ class TranscribeChunkWorkerService:
             error_message=self._ORPHANED_CHUNK_ERROR,
         )
 
-    async def _finalize_billing(self, *, entity) -> None:
+    async def _finalize_billing(self, *, entity: Transcription) -> None:
         """Settle actual cost on completion, release reservation on failure.
 
         Replaces the old post-paid emit-usage-event flow. On COMPLETED, the

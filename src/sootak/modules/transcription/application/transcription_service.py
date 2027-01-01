@@ -64,10 +64,6 @@ class UploadedSessionContext:
 
 
 class TranscriptionService:
-    _ORPHANED_CHUNK_ERROR = (
-        "chunk worker stalled after claim and was recovered by orphan sweep"
-    )
-
     def __init__(
         self,
         *,
@@ -373,7 +369,7 @@ class TranscriptionService:
         if self._cache:
             cached = await self._cache.get(key=cache_key)
             if cached:
-                return PartialResponse.model_validate(cached) if cached else None
+                return PartialResponse.model_validate(cached)
 
         entity = await self._repository.get_by_id(transcription_id)
         if entity is None:
@@ -497,8 +493,6 @@ class TranscriptionService:
         )
         if entity is None:
             raise NotFoundError("transcription not found")
-        if entity.status in {TranscriptionStatus.COMPLETED, TranscriptionStatus.FAILED}:
-            raise ConflictError("transcription cannot be canceled in current state")
         if entity.status != TranscriptionStatus.CANCELED:
             raise ConflictError("transcription cannot be canceled in current state")
         canceled_at = entity.canceled_at or entity.updated_at
@@ -558,17 +552,6 @@ class TranscriptionService:
                 result_url=f"/v1/transcriptions/{entity_id}/result",
             ),
         )
-
-    async def _recover_orphaned_chunks(self, *, transcription_id: str) -> int:
-        settings = get_settings()
-        if not settings.worker_chunk_orphan_recovery_enabled:
-            return 0
-        recovered = await self._repository.recover_orphaned_chunks(
-            transcription_id=transcription_id,
-            older_than_seconds=settings.worker_chunk_orphan_recovery_age_sec,
-            error_message=self._ORPHANED_CHUNK_ERROR,
-        )
-        return int(recovered)
 
     async def _recover_and_requeue_stale_chunks(self, *, transcription_id: str) -> int:
         settings = get_settings()

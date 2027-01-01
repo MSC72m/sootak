@@ -45,22 +45,21 @@ class UploadService:
         return session
 
     async def _assert_signable(self, *, session: UploadSession) -> None:
-        upload_status = session.status
-        match upload_status:
-            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED | UploadStatus.UPLOADED:
-                raise ValidationError(f"cannot sign parts for upload in status {upload_status}")
-            case _:
-                pass
+        if session.status in {
+            UploadStatus.FAILED,
+            UploadStatus.ABORTED,
+            UploadStatus.EXPIRED,
+            UploadStatus.UPLOADED,
+        }:
+            raise ValidationError(f"cannot sign parts for upload in status {session.status}")
 
     async def _assert_completable(self, *, session: UploadSession) -> None:
-        upload_status = session.status
-        match upload_status:
-            case UploadStatus.UPLOADED:
-                return  # ok, return early
-            case UploadStatus.FAILED | UploadStatus.ABORTED | UploadStatus.EXPIRED:
-                raise ValidationError(f"cannot complete upload in status {upload_status}")
-            case _:
-                pass
+        if session.status in {
+            UploadStatus.FAILED,
+            UploadStatus.ABORTED,
+            UploadStatus.EXPIRED,
+        }:
+            raise ValidationError(f"cannot complete upload in status {session.status}")
 
     @staticmethod
     def _validate_initiate_input(data: InitiateUploadInput) -> None:
@@ -97,9 +96,7 @@ class UploadService:
         self._validate_initiate_input(data)
 
         upload_id = new_id("upl")
-        user_id = data.user_id or new_id("usr")
-        if not user_id.strip():
-            user_id = new_id("usr")
+        user_id = data.user_id if (data.user_id and data.user_id.strip()) else new_id("usr")
 
         if data.idempotency_key:
             existing_upload_id = await self._repository.find_upload_session_by_idempotency_key(
