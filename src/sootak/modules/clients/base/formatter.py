@@ -21,8 +21,40 @@ def plan_name_persian(tier: str) -> str:
     return _PLAN_NAMES_PERSIAN.get(tier, tier)
 
 
-class BaseStatusFormatter:
-    stage_labels: ClassVar[dict[RequestStage, str]] = {}
+
+
+_STAGE_LABELS: dict[RequestStage, str] = {
+    RequestStage.UPLOADING: "در حال بارگذاری",
+    RequestStage.QUEUED: "در صف پردازش",
+    RequestStage.PROCESSING: "در حال پردازش",
+    RequestStage.PARTIAL_AVAILABLE: "متن اولیه آماده است",
+    RequestStage.COMPLETED: "تکمیل شد",
+    RequestStage.FAILED: "ناموفق",
+    RequestStage.CANCELED: "لغو شد",
+}
+
+
+_REPLY_KEYBOARD: list[list[str]] = [
+    ["🎙 شروع رونویسی", "📂 آرشیو من"],
+    ["🧠 هوش مصنوعی", "💳 کیف پول"],
+    ["❓ راهنما"],
+]
+
+
+def reply_keyboard() -> list[list[str]]:
+    return _REPLY_KEYBOARD
+
+
+_WELCOME_TEXT = (
+    "سلام! به سوتک خوش اومدی 🎉\n\n"
+    "🎙 کافیه یه ویس یا فایل صوتی بفرستی تا متنش رو تحویل بگیری.\n\n"
+    "🎁 حساب جدید؟ اعتبار هدیه گرفتی — اولین رونویسی‌هات رایگانه!\n"
+    "بعدش می‌تونی متن رو خلاصه کنی، ترجمه کنی یا وظایفش رو استخراج کنی."
+)
+
+
+class PlatformStatusFormatter:
+    stage_labels: ClassVar[dict[RequestStage, str]] = _STAGE_LABELS
     title_text: ClassVar[str] = "درخواست رونویسی"
     status_prefix: ClassVar[str] = "وضعیت"
     progress_prefix: ClassVar[str] = "پیشرفت"
@@ -70,76 +102,6 @@ class BaseStatusFormatter:
         days = hours // 24
         return f"{days} روز پیش"
 
-    def render_status_card(self, *, view: RequestStatusView) -> tuple[str, DeliveryMarkup]:
-        stage_label = self.stage_label(view.stage)
-        lines = [
-            self.title_text,
-            f"{self.status_prefix}: {stage_label}",
-            f"{self.progress_prefix}: {view.progress_percentage}%",
-            (
-                f"{self.chunks_prefix}: {view.chunk_done}/{view.chunk_total} "
-                f"({self.failed_chunks_prefix}: {view.chunk_failed})"
-            ),
-            f"{self.updated_prefix}: {self.format_updated_at_human(view.updated_at_iso)}",
-        ]
-        text = "\n".join(lines)
-
-        rows: list[list[DeliveryMarkupButton]] = [
-            [
-                DeliveryMarkupButton(
-                    label=self.refresh_label, action=f"refresh:{view.transcription_id}"
-                )
-            ],
-        ]
-        if view.stage in {
-            RequestStage.UPLOADING,
-            RequestStage.QUEUED,
-            RequestStage.PROCESSING,
-            RequestStage.PARTIAL_AVAILABLE,
-        }:
-            rows.append(
-                [
-                    DeliveryMarkupButton(
-                        label=self.cancel_label, action=f"cancel:{view.transcription_id}"
-                    )
-                ]
-            )
-
-        return text, DeliveryMarkup(rows=rows)
-
-
-_STAGE_LABELS: dict[RequestStage, str] = {
-    RequestStage.UPLOADING: "در حال بارگذاری",
-    RequestStage.QUEUED: "در صف پردازش",
-    RequestStage.PROCESSING: "در حال پردازش",
-    RequestStage.PARTIAL_AVAILABLE: "متن اولیه آماده است",
-    RequestStage.COMPLETED: "تکمیل شد",
-    RequestStage.FAILED: "ناموفق",
-    RequestStage.CANCELED: "لغو شد",
-}
-
-
-_REPLY_KEYBOARD: list[list[str]] = [
-    ["🎙 شروع رونویسی", "📂 آرشیو من"],
-    ["🧠 هوش مصنوعی", "💳 کیف پول"],
-    ["❓ راهنما"],
-]
-
-
-def reply_keyboard() -> list[list[str]]:
-    return _REPLY_KEYBOARD
-
-
-_WELCOME_TEXT = (
-    "سلام! به سوتک خوش اومدی 🎉\n\n"
-    "🎙 کافیه یه ویس یا فایل صوتی بفرستی تا متنش رو تحویل بگیری.\n\n"
-    "🎁 حساب جدید؟ اعتبار هدیه گرفتی — اولین رونویسی‌هات رایگانه!\n"
-    "بعدش می‌تونی متن رو خلاصه کنی، ترجمه کنی یا وظایفش رو استخراج کنی."
-)
-
-
-class PlatformStatusFormatter(BaseStatusFormatter):
-    stage_labels = _STAGE_LABELS
     credits_used_prefix = "اعتبار مصرف شده"
 
     def render_status_card(self, *, view: RequestStatusView) -> tuple[str, DeliveryMarkup]:
