@@ -22,7 +22,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 import random
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -57,6 +57,7 @@ from sootak.modules.clients.bale.delivery import BaleDelivery
 from sootak.modules.clients.bale.ingress import _dispatcher
 from sootak.modules.clients.bale.service import BaleAdapterService
 from sootak.modules.clients.bale.worker_services import BaleCommandService
+from sootak.platform.queue.publisher import QueuePublisher
 
 
 if TYPE_CHECKING:
@@ -640,7 +641,7 @@ async def test_low_balance_notification_appears_in_chat(
             self.messages.append(notification)
 
     queue = FakeQueue()
-    publisher = QueueEventPublisher(publisher=queue)
+    publisher = QueueEventPublisher(publisher=cast(QueuePublisher, queue))
 
     # A deduction that crosses the low-balance threshold.
     async with session_maker() as session:

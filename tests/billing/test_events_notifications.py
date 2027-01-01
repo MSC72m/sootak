@@ -26,6 +26,8 @@ harness smoke test covers separately):
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
@@ -47,6 +49,8 @@ from sootak.modules.billing.domain.events import (
 )
 from sootak.modules.billing.workers import notification_worker
 from sootak.modules.billing.workers.notification_worker import handle_notification_message
+from sootak.modules.clients.base.adapter import BasePlatformAdapterService
+from sootak.platform.queue.publisher import QueuePublisher
 
 
 pytestmark = [pytest.mark.billing, pytest.mark.integration]
@@ -254,7 +258,7 @@ async def test_settlement_crossing_threshold_emits_low_balance(session_maker, se
 # --------------------------------------------------------------------------- #
 async def test_queue_event_publisher_enqueues_low_balance_notification() -> None:
     queue = FakeQueue()
-    adapter = QueueEventPublisher(publisher=queue)
+    adapter = QueueEventPublisher(publisher=cast(QueuePublisher, queue))
 
     await adapter.publish(
         LowBalanceDetected(
@@ -278,7 +282,7 @@ async def test_queue_event_publisher_enqueues_low_balance_notification() -> None
 async def test_queue_event_publisher_ignores_non_low_balance_events() -> None:
     """CreditAdded/CreditDeducted must not produce a queued notification."""
     queue = FakeQueue()
-    adapter = QueueEventPublisher(publisher=queue)
+    adapter = QueueEventPublisher(publisher=cast(QueuePublisher, queue))
 
     await adapter.publish(CreditAdded(event_id="e", user_id="u", amount=10))
     await adapter.publish(CreditDeducted(event_id="e", user_id="u", amount=5))
@@ -336,7 +340,7 @@ async def test_worker_respects_cooldown() -> None:
 async def test_bale_notifier_adapter_delivers_via_transport() -> None:
     """BaleNotifierAdapter forwards to the Bale transport without billing importing it."""
     bale = FakeBaleAdapter()
-    notifier = BaleNotifierAdapter(adapter=bale)
+    notifier = BaleNotifierAdapter(adapter=cast(BasePlatformAdapterService, bale))
 
     await notifier.send_message(chat_id="bale:7", text="hello")
 
@@ -355,7 +359,7 @@ async def test_low_balance_end_to_end_deduction_to_delivery(session_maker, setti
     """
     user_id = await _seed_user(session_maker)
     queue = FakeQueue()
-    event_publisher = QueueEventPublisher(publisher=queue)
+    event_publisher = QueueEventPublisher(publisher=cast(QueuePublisher, queue))
     threshold = settings.billing_low_balance_threshold
 
     # 1) A deduction crossing the threshold enqueues a low-balance notification.
